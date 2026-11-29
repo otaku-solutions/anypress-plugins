@@ -84,7 +84,7 @@ check(yearly.codes[1] === '', 'running the order-paid step again makes no second
 check(yearly.mails.length === 1, 'one email', JSON.stringify(yearly.mails.map((m) => m.subject)));
 const mail = yearly.mails[0] ?? { message: '' };
 check(mail.to === 'yearly@example.com' && mail.subject === 'Your first month of Care is free', 'it goes to the buyer: "Your first month of Care is free"', `${mail.to} / ${mail.subject}`);
-const link = ((mail.message.match(/href="([^"]*instant_checkout[^"]*)"/) || [])[1] || '').replace(/&amp;/g, '&');
+const link = ((mail.message.match(/href="([^"]*instant_checkout[^"]*)"/) || [])[1] || '').replace(/&(amp|#038);/g, '&');
 const url = link ? new URL(link) : null;
 check(url && url.searchParams.get('coupons') === code && url.searchParams.get('item_id') === String(ids.care_monthly) && url.searchParams.get('anypress_website') === String(yearly.website),
     'the link is Care Monthly\'s checkout with the code and the new website', link);
