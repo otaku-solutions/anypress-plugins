@@ -69,7 +69,7 @@ const validate = (email, hash) => php(`
 
 // The cart hash PHP printed. Anything else in the output (a notice) is shown, so a bad run says why.
 const cartHash = (out) => {
-    const hash = (out.match(/[a-f0-9]{32}/) || [])[0];
+    const hash = (out.match(/[a-f0-9]{32}/) || [])[0];
     if (!hash || out.trim() !== hash) console.log('cart setup printed:', JSON.stringify(out.slice(0, 600)));
     if (!hash) throw new Error('no cart hash');
     return hash;
