@@ -67,6 +67,14 @@ const validate = (email, hash) => php(`
     echo wp_json_encode(['errors' => $errors, 'trial_days' => (int) ($line['other_info']['trial_days'] ?? -1)]);
 `);
 
+// The cart hash PHP printed. Anything else in the output (a notice) is shown, so a bad run says why.
+const cartHash = (out) => {
+    const hash = (out.match(/[a-f0-9]{32}/) || [])[0];
+    if (!hash || out.trim() !== hash) console.log('cart setup printed:', JSON.stringify(out.slice(0, 600)));
+    if (!hash) throw new Error('no cart hash');
+    return hash;
+};
+
 const { chromium } = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch();
 for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]]) {
@@ -75,12 +83,12 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
         const page = await context.newPage();
         // A cart with the plan in it, made with FluentCart's own line builder, handed to the browser as FluentCart's
         // cart cookie. (FluentCart's instant-checkout link takes a database lock that Playground's SQLite lacks.)
-        const hash = (await php(`
+        const hash = cartHash(await php(`
             $variation = \\FluentCart\\App\\Models\\ProductVariation::query()->with(['product', 'product_detail'])->find(${ids.variation});
             $hash = md5('trial-${label}-${who}');
             \\FluentCart\\App\\Models\\Cart::query()->create(['cart_hash' => $hash, 'cart_group' => 'global', 'stage' => 'draft', 'cart_data' => [\\FluentCart\\App\\Helpers\\CartHelper::generateCartItemFromVariation($variation, 1)]]);
             echo $hash;
-        `)).trim();
+        `));
         await context.addCookies([{ name: 'fct_cart_hash', value: hash, url: base }]);
         const checkoutUrl = (await php("echo get_permalink((new \\FluentCart\\Api\\StoreSettings())->get('checkout_page_id'));")).trim();
         await page.goto(checkoutUrl, { waitUntil: 'networkidle' });
@@ -107,12 +115,12 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
     {
         const context = await browser.newContext({ viewport: { width, height } });
         const page = await context.newPage();
-        const hash = (await php(`
+        const hash = cartHash(await php(`
             $variation = \\FluentCart\\App\\Models\\ProductVariation::query()->with(['product', 'product_detail'])->find(${ids.care});
             $hash = md5('trial-${label}-care');
             \\FluentCart\\App\\Models\\Cart::query()->create(['cart_hash' => $hash, 'cart_group' => 'global', 'stage' => 'draft', 'cart_data' => [\\FluentCart\\App\\Helpers\\CartHelper::generateCartItemFromVariation($variation, 1)]]);
             echo $hash;
-        `)).trim();
+        `));
         await context.addCookies([{ name: 'fct_cart_hash', value: hash, url: base }]);
         const checkoutUrl = (await php("echo get_permalink((new \\FluentCart\\Api\\StoreSettings())->get('checkout_page_id'));")).trim();
         await page.goto(checkoutUrl, { waitUntil: 'networkidle' });
