@@ -27,9 +27,9 @@ const cli = await runCLI({
             { step: 'cp', fromPath: '/wordpress/wp-content/anypress-shop/sqlite-json.php', toPath: '/wordpress/wp-content/mu-plugins/0-sqlite-json.php' },
             { step: 'cp', fromPath: '/wordpress/wp-content/anypress-design/anypress-shop.php', toPath: '/wordpress/wp-content/mu-plugins/anypress-shop.php' },
             { step: 'activatePlugin', pluginPath: 'anypress-host/anypress-host.php' },
-        // Playground's SQLite has no MySQL GET_LOCK/RELEASE_LOCK, which FluentCart's checkout rate limiter uses (stores
-        // run MariaDB, which has them); without this every order attempt here is answered 429.
-        { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-sqlite-locks.php', data: "<?php add_action('init', function () { $GLOBALS['wpdb']->hide_errors(); }); add_filter('query', function ($q) { return preg_match('/^\\s*SELECT (GET|RELEASE)_LOCK\\(/i', $q) ? \"SELECT '1'\" : $q; });\n" },
+            // Playground's SQLite has no MySQL GET_LOCK/RELEASE_LOCK, which FluentCart's checkout rate limiter uses (stores
+            // run MariaDB, which has them); without this every order attempt here is answered 429.
+            { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-sqlite-locks.php', data: "<?php add_action('init', function () { $GLOBALS['wpdb']->hide_errors(); }); add_filter('query', function ($q) { return preg_match('/^\\s*SELECT (GET|RELEASE)_LOCK\\(/i', $q) ? \"SELECT '1'\" : $q; });\n" },
         ],
     },
     mount: [
