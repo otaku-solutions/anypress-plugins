@@ -27,6 +27,9 @@ const cli = await runCLI({
             { step: 'cp', fromPath: '/wordpress/wp-content/anypress-shop/sqlite-json.php', toPath: '/wordpress/wp-content/mu-plugins/0-sqlite-json.php' },
             { step: 'cp', fromPath: '/wordpress/wp-content/anypress-design/anypress-shop.php', toPath: '/wordpress/wp-content/mu-plugins/anypress-shop.php' },
             { step: 'activatePlugin', pluginPath: 'anypress-host/anypress-host.php' },
+        // Playground's SQLite has no MySQL GET_LOCK/RELEASE_LOCK, which FluentCart's checkout rate limiter uses (stores
+        // run MariaDB, which has them); without this every order attempt here is answered 429.
+        { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-sqlite-locks.php', data: "<?php add_action('init', function () { $GLOBALS['wpdb']->hide_errors(); }); add_filter('query', function ($q) { return preg_match('/^\\s*SELECT (GET|RELEASE)_LOCK\\(/i', $q) ? \"SELECT '1'\" : $q; });\n" },
         ],
     },
     mount: [
@@ -105,7 +108,7 @@ const page = async (href) => (await fetch(href, { redirect: 'follow' })).text();
 const html = await page(link.replace(/^https?:\/\/[^/]+/, base));
 check(html.includes(`${code} (100%)`), 'the link opens checkout with the code applied', html.includes('Care') ? 'Care shown, no code' : html.slice(0, 200));
 const yearlyHtml = await page(`${base}/?fluent-cart=instant_checkout&item_id=${ids.care_yearly}&quantity=1&coupons=${code}`);
-check(!yearlyHtml.includes(`${code} (100%)`), 'the code does nothing on Care Yearly');
+check(yearlyHtml.includes('Care') && !yearlyHtml.includes(`${code} (100%)`), 'the code does nothing on Care Yearly', yearlyHtml.slice(0, 200));
 
 // 3. Orders that get nothing.
 for (const [label, variation, placed, opts] of [
