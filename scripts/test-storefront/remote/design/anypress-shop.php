@@ -2,7 +2,7 @@
 /**
  * Plugin Name: AnyPress shop
  * Description: The shop's block styles (sketch panels, tick lists, size table) and two small shortcodes for the plan pages (the size switcher and the way back to the plans), and the AnyPress logo and support address in AnyPress Host's emails. Installed by the shop's `design` step.
- * Version: 1.4.1
+ * Version: 1.4.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -161,6 +161,48 @@ add_filter(
 	},
 	10,
 	2
+);
+
+/**
+ * Whether the shopper's cart holds a plan that starts with free days. An empty cart counts as yes: the line then
+ * describes the plans in general.
+ */
+function anypress_shop_cart_has_trial() {
+	if ( ! class_exists( '\FluentCart\App\Helpers\CartHelper' ) ) {
+		return true;
+	}
+	$cart  = \FluentCart\App\Helpers\CartHelper::getCart();
+	$items = $cart ? (array) $cart->cart_data : array();
+	if ( ! $items ) {
+		return true;
+	}
+	foreach ( $items as $item ) {
+		$info = (array) ( $item['other_info'] ?? array() );
+		if ( 'subscription' === ( $info['payment_type'] ?? '' ) && (int) ( $info['trial_days'] ?? 0 ) > 0 ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * The cart and checkout pages end with the shop's promises, and "7 days free to start" (marked anypress-trial-note)
+ * is only true for a plan with free days. It is left out when nothing in the cart has them: Care, services, packs, or a
+ * plan whose trial was taken out for a returning customer.
+ */
+add_filter(
+	'render_block_core/list-item',
+	static function ( $html ) {
+		if ( false === strpos( $html, 'anypress-trial-note' ) || ! class_exists( '\FluentCart\Api\StoreSettings' ) ) {
+			return $html;
+		}
+		$settings = new \FluentCart\Api\StoreSettings();
+		$pages    = array( (int) $settings->get( 'cart_page_id' ), (int) $settings->get( 'checkout_page_id' ) );
+		if ( ! in_array( (int) get_queried_object_id(), $pages, true ) ) {
+			return $html;
+		}
+		return anypress_shop_cart_has_trial() ? $html : '';
+	}
 );
 
 /**

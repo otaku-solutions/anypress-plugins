@@ -955,3 +955,43 @@ jobs:
         env:
           FLUENT_SUPPORT: ${{ matrix.fluent-support }}
         run: npm run support
+
+  playground-trial:
+    # One free trial per person (AnyPress Host) and the checkout's "7 days free to start" line (the AnyPress shop
+    # plugin): a new customer keeps the 7 free days, a returning one is charged today, and Care's checkout makes no
+    # free-days promise.
+    name: anypress-host trial and checkout promises on WordPress Playground
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-host
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground and Playwright
+        working-directory: scripts/playground
+        run: |
+          npm ci
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Trial and checkout promises test
+        working-directory: scripts/playground
+        run: npm run trial
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial
+          path: scripts/playground/shots/trial/

@@ -1,7 +1,8 @@
 // One free trial per person (AnyPress Host, FluentCartTrialLimit) on WordPress Playground: a website plan with 7 free
 // days shows the trial at checkout; for a customer who had a plan before, checkout takes the trial out of the cart,
 // stops once with a note to reload, and the reloaded page charges the plan today. A new customer, and one who only left
-// a checkout unfinished, keep the trial.
+// a checkout unfinished, keep the trial. The checkout's "7 days free to start" line (the shop design's promises, shown by
+// the AnyPress shop plugin) is there only while the cart has free days: not for Care, nor once the trial is taken out.
 //
 //   npm run trial   # screenshots in shots/trial/
 
@@ -28,6 +29,7 @@ const cli = await runCLI({
             { step: 'installPlugin', pluginData: { resource: 'wordpress.org/plugins', slug: 'fluent-cart' }, options: { activate: true } },
             { step: 'mkdir', path: '/wordpress/wp-content/mu-plugins' },
             { step: 'cp', fromPath: '/wordpress/wp-content/anypress-shop/sqlite-json.php', toPath: '/wordpress/wp-content/mu-plugins/0-sqlite-json.php' },
+            { step: 'cp', fromPath: '/wordpress/wp-content/anypress-design/anypress-shop.php', toPath: '/wordpress/wp-content/mu-plugins/anypress-shop.php' },
             { step: 'activatePlugin', pluginPath: 'anypress-host/anypress-host.php' },
         ],
     },
@@ -35,6 +37,7 @@ const cli = await runCLI({
         { hostPath: HOST, vfsPath: '/wordpress/wp-content/plugins/anypress-host' },
         { hostPath: resolve(HERE, 'trial'), vfsPath: '/wordpress/wp-content/anypress-preview' },
         { hostPath: resolve(HERE, 'shop-preview'), vfsPath: '/wordpress/wp-content/anypress-shop' },
+        { hostPath: resolve(HERE, '../test-storefront/remote/design'), vfsPath: '/wordpress/wp-content/anypress-design' },
     ],
     verbosity: 'quiet',
 });
@@ -83,6 +86,7 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
         await page.goto(checkoutUrl, { waitUntil: 'networkidle' });
         const before = await page.innerText('body');
         check(before.includes('Free Trial: 7 days'), `${label} ${who}: checkout shows the trial`, before.includes('Free Trial') ? '' : before.slice(0, 300));
+        check(before.includes('7 days free to start'), `${label} ${who}: checkout promises 7 free days`);
         const result = JSON.parse(await validate(email, hash));
         const stopped = Boolean(result.errors?.anypress_trial?.used);
         check(stopped === !keeps, `${label} ${who}: checkout ${keeps ? 'goes through' : 'stops once to reload'}`, JSON.stringify(result.errors));
@@ -91,16 +95,38 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
         await page.reload({ waitUntil: 'networkidle' });
         const after = await page.innerText('body');
         check(after.includes('Free Trial: 7 days') === keeps, `${label} ${who}: reloaded checkout ${keeps ? 'still shows' : 'no longer shows'} the trial`);
+        check(after.includes('7 days free to start') === keeps, `${label} ${who}: reloaded checkout ${keeps ? 'still promises' : 'no longer promises'} 7 free days`);
+        check(after.includes('30-day money-back guarantee'), `${label} ${who}: the other promises stay`);
         if (!keeps) {
             check(JSON.parse(await validate(email, hash)).errors?.anypress_trial === undefined, `${label} ${who}: placing the order again goes through`);
         }
         await page.screenshot({ path: resolve(OUT, `${label}-${who}-checkout.png`), fullPage: true });
         await context.close();
     }
+    // Care has no free days, so its checkout makes no such promise.
+    {
+        const context = await browser.newContext({ viewport: { width, height } });
+        const page = await context.newPage();
+        const hash = (await php(`
+            $variation = \FluentCart\App\Models\ProductVariation::query()->with(['product', 'product_detail'])->find(${ids.care});
+            $hash = md5('trial-${label}-care');
+            \FluentCart\App\Models\Cart::query()->create(['cart_hash' => $hash, 'cart_group' => 'global', 'stage' => 'draft', 'cart_data' => [\FluentCart\App\Helpers\CartHelper::generateCartItemFromVariation($variation, 1)]]);
+            echo $hash;
+        `)).trim();
+        await context.addCookies([{ name: 'fct_cart_hash', value: hash, url: base }]);
+        const checkoutUrl = (await php("echo get_permalink((new \FluentCart\Api\StoreSettings())->get('checkout_page_id'));")).trim();
+        await page.goto(checkoutUrl, { waitUntil: 'networkidle' });
+        const body = await page.innerText('body');
+        check(body.includes('Care'), `${label} care: checkout shows Care`, body.slice(0, 300));
+        check(!body.includes('7 days free to start'), `${label} care: checkout makes no free-days promise`);
+        check(body.includes('30-day money-back guarantee'), `${label} care: the other promises stay`);
+        await page.screenshot({ path: resolve(OUT, `${label}-care-checkout.png`), fullPage: true });
+        await context.close();
+    }
 }
 await browser.close();
 
 const log = await php("echo @file_get_contents('/tmp/debug.log');");
-check(!/Fatal|anypress-host[^\n]*(Warning|Notice)/.test(log), 'no PHP errors from AnyPress Host', log.slice(0, 400));
+check(!/Fatal|(anypress-host|anypress-shop)[^\n]*(Warning|Notice)/.test(log), 'no PHP errors from AnyPress Host or the shop plugin', log.slice(0, 400));
 await cli[Symbol.asyncDispose]?.();
 process.exit(failed ? 1 : 0);

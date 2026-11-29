@@ -44,7 +44,7 @@ $ap_brand = array_replace(
 			array( 'paint', 'Sign in and make it yours', 'We email you, and your account opens your site with one click. You add your words and photos.' ),
 		),
 		'plansLead'    => 'Pick what you need your website to do, then a size. Everything comes included: no add-ons to buy and no cut of your sales. Pay monthly, or yearly and get two months free. Every plan starts with 7 days free (one free trial per person), and the first payment has a 30-day money-back guarantee.',
-		'trust'        => array( array( '<strong>7 days free to start</strong>', '<strong>30-day money-back guarantee</strong>' ), array( '<strong>Cancel any time</strong> from your account' ), array( '<strong>Set up for you</strong>, ready minutes after you pay' ) ),
+		'trust'        => array( array( '<strong class="anypress-trial-note">7 days free to start</strong>', '<strong>30-day money-back guarantee</strong>' ), array( '<strong>Cancel any time</strong> from your account' ), array( '<strong>Set up for you</strong>, ready minutes after you pay' ) ),
 		'promises'     => array( 'Everything included, nothing else to buy', 'Pay yearly and get two months free', '30-day money-back guarantee', 'Cancel any time from your account', 'A free anypress.site address, or your own domain', 'Secure card checkout' ),
 		'examples'     => true,
 		'menu'         => array( array( 'Plans', 'plans' ), array( 'Compare sizes', 'sizes' ), array( 'Help', '/docs/' ), array( 'Sell websites', 'https://anypress.io/sell' ) ),
