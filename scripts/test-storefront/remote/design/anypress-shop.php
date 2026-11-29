@@ -2,7 +2,7 @@
 /**
  * Plugin Name: AnyPress shop
  * Description: The shop's block styles (sketch panels, tick lists, size table) and two small shortcodes for the plan pages (the size switcher and the way back to the plans), and the AnyPress logo and support address in AnyPress Host's emails. Installed by the shop's `design` step.
- * Version: 1.4.1
+ * Version: 1.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -276,3 +276,166 @@ add_filter(
 	'privacy_policy_url',
 	static fn ( $url ) => 'shop.anypress.io' === wp_parse_url( home_url(), PHP_URL_HOST ) ? 'https://anypress.io/privacy' : $url
 );
+
+/**
+ * Black Friday 2026 on AnyPress's own shop: pay yearly for a website plan between Fri Nov 27 and Mon Nov 30, 11:59 PM
+ * PT, and the first month of Care is free. Each such order gets its own one-use code (100% off Care Monthly's first
+ * payment only; FluentCart turns it into a one-month trial with the card saved, then Care bills at full price) and an
+ * email with a link that opens Care's checkout with the code applied and the new website chosen.
+ *
+ * The deal: start and end (when the order was placed) and the moment the code stops working, all UTC. Only AnyPress's
+ * own shop and its staging copy run it; the anypress_shop_care_deal filter turns it on elsewhere (tests) or off (null).
+ */
+function anypress_shop_care_deal() {
+	$host = wp_parse_url( home_url(), PHP_URL_HOST );
+	$deal = in_array( $host, array( 'shop.anypress.io', 'shop-staging.anypress.io' ), true )
+		? array(
+			'start'   => '2026-11-27 08:00:00',
+			'end'     => '2026-12-01 07:59:59',
+			'expires' => '2027-02-01 07:59:59',
+		)
+		: null;
+	return apply_filters( 'anypress_shop_care_deal', $deal );
+}
+
+/** Care Monthly's variation id (the Care product, slug "care"), or 0. */
+function anypress_shop_care_monthly() {
+	$care = get_page_by_path( 'care', OBJECT, 'fluent-products' );
+	if ( ! $care || 'publish' !== $care->post_status ) {
+		return 0;
+	}
+	foreach ( \FluentCart\App\Models\ProductVariation::query()->where( 'post_id', $care->ID )->get() as $variation ) {
+		$info = (array) $variation->other_info;
+		if ( 'subscription' === $variation->payment_type && 'monthly' === ( $info['repeat_interval'] ?? '' ) ) {
+			return (int) $variation->id;
+		}
+	}
+	return 0;
+}
+
+/**
+ * The website (subscription id) a yearly website plan in the order made: 0 when the order has no such plan, -1 when it
+ * has one but its subscription can't be found (the link then lets the buyer pick the website).
+ */
+function anypress_shop_yearly_plan_website( $order ) {
+	foreach ( \FluentCart\App\Models\OrderItem::query()->where( 'order_id', $order->id )->get() as $item ) {
+		$variation = \FluentCart\App\Models\ProductVariation::query()->find( (int) $item->object_id );
+		$feed      = \FluentCart\App\Models\ProductMeta::query()->where( 'object_id', (int) $item->post_id )->where( 'meta_key', 'anypress_provisioning' )->value( 'meta_value' );
+		if ( is_string( $feed ) ) {
+			$feed = json_decode( $feed, true );
+		}
+		if ( ! $variation || 'yearly' !== ( ( (array) $variation->other_info )['repeat_interval'] ?? '' ) || ! is_array( $feed ) ) {
+			continue;
+		}
+		if ( ! \AnyPressHost\Commerce\FluentCart\AnyPressProvisioningIntegration::is_plan( $feed ) ) {
+			continue;
+		}
+		$website = (int) \FluentCart\App\Models\Subscription::query()->where( 'parent_order_id', $order->id )->where( 'variation_id', (int) $variation->id )->value( 'id' );
+		return $website ? $website : -1;
+	}
+	return 0;
+}
+
+/**
+ * fluent_cart/order_paid_done: the code and the email, once per order.
+ *
+ * @param array $data FluentCart's order-paid data; 'order' is the Order.
+ * @return string The code made, or '' when the order doesn't qualify or already has one.
+ */
+function anypress_shop_care_deal_order_paid( $data ) {
+	$deal  = anypress_shop_care_deal();
+	$order = is_array( $data ) ? ( $data['order'] ?? null ) : null;
+	if ( ! $deal || ! $order || ! class_exists( '\AnyPressHost\Commerce\FluentCart\AnyPressProvisioningIntegration' ) ) {
+		return '';
+	}
+	// When the order was placed, as stored (UTC), not the model's date object.
+	$placed = (string) ( $order->getAttributes()['created_at'] ?? '' );
+	if ( $placed < $deal['start'] || $placed > $deal['end'] ) {
+		return '';
+	}
+	if ( \FluentCart\App\Models\OrderMeta::query()->where( 'order_id', $order->id )->where( 'meta_key', '_anypress_bf_care_code' )->exists() ) {
+		return '';
+	}
+	$website = anypress_shop_yearly_plan_website( $order );
+	$care    = anypress_shop_care_monthly();
+	if ( ! $website || ! $care ) {
+		return '';
+	}
+
+	$code   = 'BFCARE-' . strtoupper( wp_generate_password( 8, false ) );
+	$coupon = \FluentCart\App\Models\Coupon::create(
+		array(
+			'title'            => 'Black Friday: first month of Care free, order ' . $order->id,
+			'code'             => $code,
+			'status'           => 'active',
+			'type'             => 'percentage',
+			'amount'           => 100,
+			'stackable'        => 'no',
+			'priority'         => 0,
+			'use_count'        => 0,
+			'show_on_checkout' => 'no',
+			'notes'            => 'Made for order ' . $order->id . ' by the AnyPress shop plugin',
+			'start_date'       => $deal['start'],
+			'end_date'         => $deal['expires'],
+			'conditions'       => array(
+				'is_recurring'        => 'no',
+				'max_uses'            => 1,
+				'max_per_customer'    => 0,
+				'apply_to_whole_cart' => 'no',
+				'apply_to_quantity'   => 'no',
+				'included_products'   => array( $care ),
+				'excluded_products'   => array(),
+				'included_categories' => array(),
+				'excluded_categories' => array(),
+				'min_purchase_amount' => 0,
+				'max_discount_amount' => 0,
+				'max_purchase_amount' => 0,
+				'min_amount_basis'    => 'subtotal',
+			),
+		)
+	);
+	\FluentCart\App\Models\OrderMeta::query()->create(
+		array(
+			'order_id'   => $order->id,
+			'meta_key'   => '_anypress_bf_care_code', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- FluentCart's own order meta table.
+			'meta_value' => $code, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+		)
+	);
+
+	$args = array(
+		'fluent-cart' => 'instant_checkout',
+		'item_id'     => $care,
+		'quantity'    => 1,
+		'coupons'     => $code,
+	);
+	if ( $website > 0 ) {
+		$args['anypress_website'] = $website;
+	}
+	$link     = add_query_arg( $args, site_url( '/' ) );
+	$last_day = wp_date( 'F j, Y', strtotime( $deal['expires'] . ' UTC' ), new DateTimeZone( 'America/Los_Angeles' ) );
+	$customer = $order->customer;
+	$name     = $customer ? trim( (string) $customer->first_name ) : '';
+	$subject  = 'Your first month of Care is free';
+	$body     = '<p>Hi ' . esc_html( $name ? $name : 'there' ) . ',</p>'
+		. '<p>Thanks for paying yearly. As promised, your first month of Care is free ($79 value).</p>'
+		. '<p>Add Care to your website with this link. The first month is $0, then $79 a month until you cancel:</p>'
+		. '<p><a href="' . esc_url( $link ) . '">Add Care for free</a></p>'
+		. '<p>Your code is <strong>' . esc_html( $code ) . '</strong>. It works once, until ' . esc_html( $last_day ) . '.</p>';
+	$to = $customer ? (string) $customer->email : '';
+	if ( $to && class_exists( '\AnyPressHost\Features\Notifications' ) ) {
+		wp_mail( $to, $subject, \AnyPressHost\Features\Notifications::wrap_html( $body, $subject ), \AnyPressHost\Features\Notifications::headers() );
+	}
+	if ( function_exists( 'fluent_cart_add_log' ) ) {
+		fluent_cart_add_log(
+			'Black Friday Care code',
+			'Made ' . $code . ' (coupon ' . $coupon->id . ') and emailed the link to ' . $to . '.',
+			'info',
+			array(
+				'module_name' => 'order',
+				'module_id'   => $order->id,
+			)
+		);
+	}
+	return $code;
+}
+add_action( 'fluent_cart/order_paid_done', 'anypress_shop_care_deal_order_paid', 30, 1 );
