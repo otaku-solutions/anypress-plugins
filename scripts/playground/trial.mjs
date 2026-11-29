@@ -108,13 +108,13 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
         const context = await browser.newContext({ viewport: { width, height } });
         const page = await context.newPage();
         const hash = (await php(`
-            $variation = \FluentCart\App\Models\ProductVariation::query()->with(['product', 'product_detail'])->find(${ids.care});
+            $variation = \\FluentCart\\App\\Models\\ProductVariation::query()->with(['product', 'product_detail'])->find(${ids.care});
             $hash = md5('trial-${label}-care');
-            \FluentCart\App\Models\Cart::query()->create(['cart_hash' => $hash, 'cart_group' => 'global', 'stage' => 'draft', 'cart_data' => [\FluentCart\App\Helpers\CartHelper::generateCartItemFromVariation($variation, 1)]]);
+            \\FluentCart\\App\\Models\\Cart::query()->create(['cart_hash' => $hash, 'cart_group' => 'global', 'stage' => 'draft', 'cart_data' => [\\FluentCart\\App\\Helpers\\CartHelper::generateCartItemFromVariation($variation, 1)]]);
             echo $hash;
         `)).trim();
         await context.addCookies([{ name: 'fct_cart_hash', value: hash, url: base }]);
-        const checkoutUrl = (await php("echo get_permalink((new \FluentCart\Api\StoreSettings())->get('checkout_page_id'));")).trim();
+        const checkoutUrl = (await php("echo get_permalink((new \\FluentCart\\Api\\StoreSettings())->get('checkout_page_id'));")).trim();
         await page.goto(checkoutUrl, { waitUntil: 'networkidle' });
         const body = await page.innerText('body');
         check(body.includes('Care'), `${label} care: checkout shows Care`, body.slice(0, 300));
