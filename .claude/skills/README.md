@@ -1,7 +1,7 @@
 # WordPress agent skills
 
 These are copies of every skill in [WordPress/agent-skills](https://github.com/WordPress/agent-skills) (GPL-2.0-or-later),
-taken at commit `7374e6f1`. They teach coding agents WordPress's own conventions; Claude Code loads them from this folder.
+taken at commit `2410a9f5`. They teach coding agents WordPress's own conventions; Claude Code loads them from this folder.
 
 | Skill | Use it for |
 |---|---|
