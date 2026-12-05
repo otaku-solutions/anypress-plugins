@@ -76,6 +76,25 @@ jobs:
           composer install --no-dev --no-interaction --no-progress --ignore-platform-req=php
           composer check-platform-reqs --no-dev
 
+  dolt-history:
+    # AnyPress Client's History and Undo on a real Dolt database (scripts/dolt/history-check.sh).
+    name: anypress-client History on Dolt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: History check
+        run: scripts/dolt/history-check.sh
+
   release-scripts:
     # Builds, stamps, signs and verifies all three plugins with a throwaway key, and runs publish and
     # promote against a fake bucket. Nothing is uploaded.
