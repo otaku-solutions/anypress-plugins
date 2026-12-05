@@ -94,7 +94,7 @@ class FluentCartCareEmailsTest extends TestCase
         $this->emails->maybe_send_low(self::WEBSITE);
         $this->assertCount(1, $this->sent);
         $this->assertSame('30 min of care time left this month', $this->sent[0][1]);
-        $this->assertSame('2026-11', $this->meta[self::WEBSITE][FluentCartCareEmails::LOW_SENT_META]);
+        $this->assertSame(gmdate('Y-m'), $this->meta[self::WEBSITE][FluentCartCareEmails::LOW_SENT_META]);
     }
 
     public function test_extra_time_alone_sends_nothing(): void
