@@ -3,7 +3,7 @@
 namespace AnyPressClient\Features;
 
 /**
- * History and Undo, on stores whose database is Dolt (the AnyPress API sets ANYPRESS_HISTORY when a store turns it on).
+ * History and Undo, on stores whose database is Dolt (the store's compose sets ANYPRESS_HISTORY when it turns History on).
  *
  * - Every edit made in wp-admin, the editor or the Customizer saves a point at the end of its request, named after
  *   what changed and who changed it. A save point holds only the content and settings tables (pages, posts, menus,
@@ -57,9 +57,10 @@ class History
         add_action('admin_post_' . self::UNDO, [$this, 'undo_request']);
     }
 
+    /** On when the store's compose sets ANYPRESS_HISTORY (a store whose database is Dolt), or the constant of that name. */
     public static function is_on(): bool
     {
-        return in_array(PluginBootstrap::constant(self::CONSTANT), [true, 'true', '1', 1], true);
+        return getenv(self::CONSTANT) === 'true' || in_array(PluginBootstrap::constant(self::CONSTANT), [true, 'true', '1', 1], true);
     }
 
     /** @return \wpdb|object */
