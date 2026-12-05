@@ -29,8 +29,18 @@
       "path": "/tmp/wp-cli.phar",
       "data": {
         "resource": "url",
-        "url": "https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar"
+        "url": "https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar"
       }
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-cli.yml",
+      "data": "require:\n  - /tmp/wp-cli-no-pager.php\n"
+    },
+    {
+      "step": "writeFile",
+      "path": "/tmp/wp-cli-no-pager.php",
+      "data": "<?php putenv('PAGER=');\n"
     },
     {
       "step": "installPlugin",
