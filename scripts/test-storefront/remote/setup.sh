@@ -12,7 +12,7 @@ TITLE=${SITE_TITLE:-AnyPress Storefront (test)}
 case "${1:-}" in
   bootstrap)
     mkdir -p /opt/wpcli
-    curl -fsSL -o /opt/wpcli/wp-cli.phar https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
+    curl -fsSL -o /opt/wpcli/wp-cli.phar https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar
     $WP --version ;;
   install)
     $WP core is-installed && { echo already installed; exit 0; }
