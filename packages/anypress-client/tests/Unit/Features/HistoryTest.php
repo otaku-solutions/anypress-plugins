@@ -61,7 +61,7 @@ class HistoryTest extends TestCase
         if (!defined('ANYPRESS_CLIENT_VERSION')) {
             define('ANYPRESS_CLIENT_VERSION', 'test');
         }
-        Functions\when('get_option')->justReturn('test');
+        Functions\when('get_option')->justReturn(ANYPRESS_CLIENT_VERSION);
         $user = new class {
             public string $display_name = 'Jo Smith';
             public string $user_login = 'jo';

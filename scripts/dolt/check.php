@@ -28,8 +28,11 @@ switch ($step) {
         echo 'UNSAVED ' . (int) $db->get_var('SELECT COUNT(*) FROM dolt_status') . "\n";
         break;
     case 'nightly':
+        $before = $db->get_var('SELECT COUNT(*) FROM dolt_log');
         $history->nightly();
-        echo 'AFTER ' . (int) $db->get_var('SELECT COUNT(*) FROM dolt_log') . "\n";
+        $after = $db->get_var('SELECT COUNT(*) FROM dolt_log');
+        // The clean-up keeps every save point (one more at most: the hourly save before it).
+        echo $before !== null && $after !== null && (int) $after >= (int) $before && (int) $before > 0 ? "KEPT ok\n" : "KEPT failed before=$before after=$after\n";
         break;
     case 'defaults': // a plugin's table with a NOT NULL column and no default, then an insert that leaves it out
         $db->query("CREATE TABLE {$db->prefix}check_customers (id INT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(100) NOT NULL, notes TEXT NOT NULL)");
@@ -43,6 +46,8 @@ switch ($step) {
         ob_start();
         $history->render();
         $html = (string) ob_get_clean();
-        echo 'PAGE rows=' . substr_count($html, '<tr>') . ' undo=' . substr_count($html, 'name="hash"') . "\n";
+        $rows = substr_count($html, '<tr>');
+        $undo = substr_count($html, 'name="hash"');
+        echo $rows > 1 && $undo > 0 ? "PAGE ok rows=$rows undo=$undo\n" : "PAGE failed rows=$rows undo=$undo\n";
         break;
 }

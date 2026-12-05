@@ -23,6 +23,8 @@ class History
     public const HOURLY = 'anypress_history_hourly';
     public const NIGHTLY = 'anypress_history_nightly';
     public const DEFAULTS_DONE = 'anypress_history_defaults';
+    /** The save point made of unsaved changes just before an undo; not offered for undo, like the hourly save. */
+    public const BEFORE_UNDO = 'Saved before an undo';
     /** Tables a save point holds, without the table prefix. */
     public const CONTENT_TABLES = ['posts', 'postmeta', 'terms', 'term_taxonomy', 'term_relationships', 'termmeta', 'options', 'comments', 'commentmeta'];
     /** How many save points Tools > History lists. */
@@ -43,6 +45,9 @@ class History
         add_action('wp_trash_post', [$this, 'post_trashed']);
         add_action('wp_update_nav_menu', [$this, 'menu_saved']);
         add_action('saved_term', [$this, 'term_saved'], 10, 4);
+        add_action('pre_delete_term', [$this, 'term_deleting'], 10, 2);
+        add_action('edit_comment', [$this, 'comment_changed']);
+        add_action('wp_set_comment_status', [$this, 'comment_changed']);
         add_action('customize_save_after', fn () => $this->note(__('Saved changes in the Customizer', 'anypress-client')));
         add_action('switch_theme', fn ($name) => $this->note(sprintf(/* translators: %s: theme name */ __('Switched the theme to %s', 'anypress-client'), $name)));
         add_action('activated_plugin', [$this, 'plugin_switched']);
@@ -87,7 +92,7 @@ class History
         if (wp_is_post_revision($id) || wp_is_post_autosave($id) || !is_object($post) || in_array($post->post_status, ['auto-draft', 'inherit', 'trash'], true)) {
             return;
         }
-        if (in_array($post->post_type, ['nav_menu_item', 'customize_changeset', 'oembed_cache', 'user_request'], true)) {
+        if (in_array($post->post_type, ['nav_menu_item', 'customize_changeset', 'oembed_cache', 'user_request'], true) || str_starts_with($post->post_type, 'shop_order')) {
             return;
         }
         $this->note(sprintf(/* translators: 1: kind of item, such as page, 2: its title */ __('Edited the %1$s “%2$s”', 'anypress-client'), self::kind($post->post_type), self::title($post)));
@@ -125,6 +130,23 @@ class History
         $this->note(sprintf(/* translators: %s: category or tag name */ __('Edited “%s” in categories and tags', 'anypress-client'), $name));
     }
 
+    /** Before the term is gone, while its name can still be read. */
+    public function term_deleting(int $term_id, string $taxonomy): void
+    {
+        if ($taxonomy === 'nav_menu') {
+            return;
+        }
+        $term = get_term($term_id, $taxonomy);
+        $name = $term && !is_wp_error($term) ? $term->name : (string) $term_id;
+        $this->note(sprintf(/* translators: %s: category or tag name */ __('Deleted “%s” from categories and tags', 'anypress-client'), $name));
+    }
+
+    /** A comment edited, approved, held, marked as spam or trashed in wp-admin. */
+    public function comment_changed(): void
+    {
+        $this->note(__('Edited or moderated comments', 'anypress-client'));
+    }
+
     public function plugin_switched(string $plugin): void
     {
         $this->defaults_due = true;
@@ -154,8 +176,11 @@ class History
     public function save_point(): void
     {
         if ($this->defaults_due || get_option(self::DEFAULTS_DONE) !== ANYPRESS_CLIENT_VERSION) {
-            $this->mariadb_defaults();
-            update_option(self::DEFAULTS_DONE, ANYPRESS_CLIENT_VERSION, true);
+            // Marked done only when every column took its default, so a pass that failed part way runs again.
+            delete_option(self::DEFAULTS_DONE);
+            if ($this->mariadb_defaults() !== false) {
+                update_option(self::DEFAULTS_DONE, ANYPRESS_CLIENT_VERSION, true);
+            }
         }
         if (!$this->changes) {
             return;
@@ -202,6 +227,9 @@ class History
         if (!self::undoable($message)) {
             return __('Hourly saves hold orders, bookings and contacts, so they are not undone.', 'anypress-client');
         }
+        // Dolt refuses a revert while a table it touches has unsaved changes (an editor's lock on another page, say):
+        // save them first, as a point that isn't offered for undo.
+        $this->call('DOLT_COMMIT', ['-Am', self::BEFORE_UNDO, '--skip-empty']);
         if ($this->call('DOLT_REVERT', ['--author', self::author(), $hash]) === false) {
             $error = (string) ($this->db()->last_error ?? '');
             return stripos($error, 'nothing to commit') !== false
@@ -248,9 +276,11 @@ class History
     /**
      * Gives every NOT NULL column without a default the value MariaDB fills in when an insert leaves it out, as
      * WordPress and plugins expect with strict mode off. Dates and JSON are left: MariaDB's zero value has no Dolt
-     * equivalent. Returns how many columns it changed.
+     * equivalent. Returns how many columns it changed, or false when it couldn't read the columns or change one.
+     *
+     * @return int|false
      */
-    public function mariadb_defaults(): int
+    public function mariadb_defaults()
     {
         $db = $this->db();
         $columns = $db->get_results($db->prepare(
@@ -259,8 +289,12 @@ class History
             $db->esc_like($db->prefix) . '%',
             '%auto_increment%'
         ));
+        if (!is_array($columns)) {
+            return false;
+        }
         $changed = 0;
-        foreach (is_array($columns) ? $columns : [] as $col) {
+        $failed = false;
+        foreach ($columns as $col) {
             $default = self::mariadb_default((string) $col->data, (string) $col->type);
             if ($default === null || !preg_match('/^\w+$/', (string) $col->t . (string) $col->c)) {
                 continue;
@@ -269,9 +303,11 @@ class History
             // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- names and type come from information_schema and are checked above.
             if ($db->query("ALTER TABLE `{$col->t}` MODIFY `{$col->c}` {$col->type}{$collate} NOT NULL DEFAULT {$default}") !== false) {
                 $changed++;
+            } else {
+                $failed = true;
             }
         }
-        return $changed;
+        return $failed ? false : $changed;
     }
 
     /** The SQL default MariaDB uses for a NOT NULL column left out of an insert; null for types left alone. */
@@ -394,7 +430,7 @@ class History
     /** Hourly saves and the store's starting point hold orders and the like: those aren't offered for undo. */
     public static function undoable(string $message): bool
     {
-        return !in_array($message, [__('Hourly save', 'anypress-client'), 'Initialize data repository'], true)
+        return !in_array($message, [__('Hourly save', 'anypress-client'), self::BEFORE_UNDO, 'Initialize data repository'], true)
             && !str_starts_with($message, 'Store ');
     }
 }

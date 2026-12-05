@@ -34,7 +34,10 @@ tables=$(step tables 'Edited the page')
 check "a save point holds the page" "$tables" 'wp_posts'
 grep -q check_orders <<< "$tables" && fail "a save point holds orders: $tables" || ok "a save point leaves orders out"
 
-check "undo an edit" "$(step undo 'Edited the page')" 'UNDO ok'
+# An unsaved change to the same table on another page (the editor's lock when a page is opened) doesn't block an undo.
+other=$(wp post create --post_type=page --post_title=Other --post_status=publish --user=admin --porcelain)
+sql "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES ($other, '_edit_lock', '1:1')" >/dev/null
+check "undo an edit" "$(step undo 'Edited the page “About”')" 'UNDO ok'
 check "the page is back and both orders are kept" "$(step state)" '{"about":"One","orders":2}'
 check "the undo is a save point too" "$(step points)" 'Revert'
 check "undo the undo" "$(step undo 'Revert')" 'UNDO ok'
@@ -48,9 +51,9 @@ check "and changes nothing" "$(step state)" '"about":"Four"'
 check "hourly saves are not undone" "$(step undo 'Store moved')" 'not undone'
 
 check "the hourly save leaves nothing unsaved" "$(step hourly)" 'UNSAVED 0'
-check "the nightly clean-up keeps the history" "$(step nightly)" 'AFTER'
+check "the nightly clean-up keeps the history" "$(step nightly)" 'KEPT ok'
 check "MariaDB-style defaults let an insert leave a NOT NULL column out" "$(step defaults)" 'insert=ok'
-check "Tools > History lists the save points with Undo" "$(step page)" 'undo='
+check "Tools > History lists the save points with Undo" "$(step page)" 'PAGE ok'
 
 [ "$FAILED" = 0 ] && echo "History check passed"
 exit "$FAILED"
