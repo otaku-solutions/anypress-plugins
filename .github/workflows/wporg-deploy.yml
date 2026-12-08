@@ -2,7 +2,9 @@ name: Deploy to wordpress.org
 # Puts Otaku Migration for Fluent on wordpress.org (plugins.svn.wordpress.org/otaku-migration-for-fluent): the
 # same zip "Release plugin" builds, unpacked into trunk and tags/<version>, with the icon and banners from
 # packages/otaku-migration-for-fluent/.wordpress-org. Runs when an otaku-migration-for-fluent-v<x.y.z> tag is
-# pushed, and by hand for a tag that already exists (dry run by default). Beta tags never go to wordpress.org.
+# pushed by hand, when "Tag and release plugin" releases a stable otaku-migration-for-fluent tag (its own tag push
+# starts no workflow, so it calls this one), and by hand for a tag that already exists (dry run by default). Beta tags
+# never go to wordpress.org.
 #
 # Secrets: SVN_PASSWORD, the SVN password made under "Account & Security" on the otakusolutions
 # wordpress.org profile. The SVN username, otakusolutions, is public.
@@ -19,6 +21,17 @@ on:
         description: 'Build and compare with SVN, but commit nothing'
         type: boolean
         default: true
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      dry-run:
+        type: boolean
+        default: false
+    secrets:
+      SVN_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -52,7 +65,7 @@ jobs:
         # wordpress.org keeps one set of art for every version, so it comes from main, not from the tag.
         run: |
           git fetch -q --depth=1 origin main
-          git checkout FETCH_HEAD -- packages/otaku-migration-for-fluent/.wordpress-org
+          git checkout --no-overlay FETCH_HEAD -- packages/otaku-migration-for-fluent/.wordpress-org
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2

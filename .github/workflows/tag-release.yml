@@ -69,3 +69,13 @@ jobs:
       tag: ${{ inputs.tag }}
       publish: true
     secrets: inherit
+
+  wordpress-org:
+    # Stable Otaku Migration for Fluent releases also go to wordpress.org.
+    needs: release
+    if: startsWith(inputs.tag, 'otaku-migration-for-fluent-v') && !contains(inputs.tag, '-beta')
+    uses: ./.github/workflows/wporg-deploy.yml
+    with:
+      tag: ${{ inputs.tag }}
+      dry-run: false
+    secrets: inherit
