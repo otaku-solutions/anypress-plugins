@@ -1,0 +1,79 @@
+{
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "meta": {
+    "title": "Otaku Migration for Fluent",
+    "description": "A plain WordPress with a Tutor LMS course and three students, FluentCommunity and Otaku Migration for Fluent, to move the course across with Check, Switch and Undo.",
+    "author": "Otaku Solutions"
+  },
+  "landingPage": "/wp-admin/admin.php?page=tutor",
+  "preferredVersions": {
+    "php": "8.3",
+    "wp": "latest"
+  },
+  "features": {
+    "networking": true
+  },
+  "login": true,
+  "steps": [
+    {
+      "step": "setSiteOptions",
+      "options": {
+        "blogname": "Hearth Bakery School",
+        "permalink_structure": "/%postname%/"
+      }
+    },
+    {
+      "step": "installTheme",
+      "themeData": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/otaku-solutions/anypress-plugins/main/scripts/playground/preview-zips/anypress.zip"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "wordpress.org/plugins",
+        "slug": "tutor"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "wordpress.org/plugins",
+        "slug": "fluent-community"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/otaku-solutions/anypress-plugins/main/scripts/playground/preview-zips/otaku-migration-for-fluent.zip"
+      },
+      "options": {
+        "activate": true,
+        "targetFolderName": "otaku-migration-for-fluent"
+      }
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/otaku-migration-demo-seed.php",
+      "data": {
+        "resource": "url",
+        "url": "https://raw.githubusercontent.com/otaku-solutions/anypress-plugins/main/scripts/playground/move-demo/seed.php"
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-content/otaku-migration-demo-seed.php';"
+    }
+  ]
+}

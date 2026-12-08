@@ -1,0 +1,91 @@
+name: Deploy to wordpress.org
+# Puts Otaku Migration for Fluent on wordpress.org (plugins.svn.wordpress.org/otaku-migration-for-fluent): the
+# same zip "Release plugin" builds, unpacked into trunk and tags/<version>, with the icon and banners from
+# packages/otaku-migration-for-fluent/.wordpress-org. Runs when an otaku-migration-for-fluent-v<x.y.z> tag is
+# pushed, and by hand for a tag that already exists (dry run by default). Beta tags never go to wordpress.org.
+#
+# Secrets: SVN_PASSWORD, the SVN password made under "Account & Security" on the otakusolutions
+# wordpress.org profile. The SVN username, otakusolutions, is public.
+on:
+  push:
+    tags:
+      - 'otaku-migration-for-fluent-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to deploy, like otaku-migration-for-fluent-v1.6.0'
+        required: true
+      dry-run:
+        description: 'Build and compare with SVN, but commit nothing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wporg-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: ${{ inputs.tag || github.ref_name }}${{ inputs.dry-run && ' (dry run)' || '' }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Read the tag
+        id: tag
+        run: |
+          if [[ ! $TAG =~ ^otaku-migration-for-fluent-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::$TAG is not otaku-migration-for-fluent-v<x.y.z> (beta tags don't go to wordpress.org)"
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Icon and banners from main
+        # wordpress.org keeps one set of art for every version, so it comes from main, not from the tag.
+        run: |
+          git fetch -q --depth=1 origin main
+          git checkout FETCH_HEAD -- packages/otaku-migration-for-fluent/.wordpress-org
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+
+      - name: Build the release zip
+        run: scripts/release/build.sh otaku-migration-for-fluent ${{ steps.tag.outputs.version }} dist
+
+      - name: The readme's Stable tag is this version
+        run: |
+          stable=$(sed -n 's/^Stable tag: *//p' packages/otaku-migration-for-fluent/readme.txt | tr -d '\r')
+          [ "$stable" = "${{ steps.tag.outputs.version }}" ] || { echo "::error::readme.txt says Stable tag $stable, the tag is ${{ steps.tag.outputs.version }}"; exit 1; }
+
+      - name: Unpack
+        run: |
+          mkdir -p "$RUNNER_TEMP/build"
+          unzip -q dist/otaku-migration-for-fluent.zip -d "$RUNNER_TEMP/build"
+          ls "$RUNNER_TEMP/build/otaku-migration-for-fluent"
+
+      - name: Subversion
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq subversion
+
+      - name: Deploy
+        uses: 10up/action-wordpress-plugin-deploy@stable
+        with:
+          dry-run: ${{ inputs.dry-run || false }}
+        env:
+          SVN_USERNAME: otakusolutions
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+          SLUG: otaku-migration-for-fluent
+          VERSION: ${{ steps.tag.outputs.version }}
+          BUILD_DIR: ${{ runner.temp }}/build/otaku-migration-for-fluent
+          ASSETS_DIR: packages/otaku-migration-for-fluent/.wordpress-org
