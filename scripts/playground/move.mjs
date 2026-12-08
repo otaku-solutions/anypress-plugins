@@ -27,7 +27,7 @@ const WP = process.env.PLAYGROUND_WP || '7.1.3';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9408);
 const SERVE = process.argv.includes('--serve');
-const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.12.0';
+const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 const TUTOR = process.env.TUTOR || 'latest-stable';
 const SWITCHES = ['forms', 'shop', 'edd', 'crm', 'support', 'affiliate', 'community', 'course', 'circle', 'skool', 'calendly', 'memberpress'];
 

@@ -39,7 +39,7 @@ const PORT = Number(process.env.PLAYGROUND_PORT || 9407);
 const SERVE = process.argv.includes('--serve');
 const SITE_TYPE = 'community';
 // The version the store template installs (templates/anypress-store/build.sh).
-const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.12.0';
+const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 // The version the store template installs (templates/anypress-store/build.sh).
 const FLUENT_CRM = process.env.FLUENT_CRM || '3.3.1';
 // The version the store template installs (templates/anypress-store/build.sh).
