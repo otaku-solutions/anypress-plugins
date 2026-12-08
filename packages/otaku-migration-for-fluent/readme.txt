@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.6.0
+Stable tag: 1.7.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,7 +49,17 @@ This plugin connects to two outside services, each only when you run its switch:
 
 No other switch sends anything off your site. The Skool switch reads only the CSV file you upload, which is used for that run and never saved. The Shop switch links to FluentCart's own page for its free Migrator add-on but never downloads it; you install it yourself.
 
+== Screenshots ==
+
+1. Tools > Migrate to Fluent: what this site holds comes first, then the switches that read an online service, then the rest.
+2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
+
 == Changelog ==
+
+= 1.7.0 =
+* A new Tools > Migrate to Fluent page. Switches whose old plugin is on this site come first, then Circle, Skool and Calendly, which read an online service. The rest are folded under "Not on this site".
+* Each switch opens on its own page, with its steps (Check, Switch, then Undo if needed) and its report in one place.
+* Switch and Undo ask first in the page, saying what will happen, instead of a browser pop-up.
 
 = 1.6.0 =
 * The plugin is named Otaku Migration for Fluent, with the slug and text domain otaku-migration-for-fluent.

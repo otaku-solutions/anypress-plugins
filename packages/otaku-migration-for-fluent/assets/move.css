@@ -1,0 +1,55 @@
+/* Tools > Migrate to Fluent. WordPress admin colours and spacing only, so it sits with core's own screens. */
+.otaku-migration { max-width: 920px; }
+.otaku-migration h1 .dashicons { font-size: 28px; width: 28px; height: 28px; margin-right: 4px; color: var(--wp-admin-theme-color, #3858e9); }
+.otaku-migration-intro { font-size: 14px; max-width: 70ch; }
+.otaku-migration-help { color: #646970; }
+.otaku-migration-group { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; margin: 20px 0; overflow: hidden; }
+.otaku-migration-group > h2, .otaku-migration-group > summary { margin: 0; padding: 14px 20px; font-size: 15px; }
+.otaku-migration-group > summary { cursor: pointer; }
+.otaku-migration-group > summary h2 { display: inline; font-size: 15px; margin: 0; }
+.otaku-migration-empty { margin: 0; padding: 0 20px 16px; color: #646970; }
+.otaku-migration-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 20px; border-top: 1px solid #f0f0f1; }
+.otaku-migration-icon { width: 40px; height: 40px; font-size: 22px; line-height: 40px; text-align: center; border-radius: 8px; background: #f0f6fc; color: var(--wp-admin-theme-color, #3858e9); }
+.otaku-migration-icon.otaku-migration-off { background: #f6f7f7; color: #8c8f94; }
+.otaku-migration-icon.otaku-migration-done { background: #edfaef; color: #008a20; }
+.otaku-migration-name { flex: 1 1 260px; min-width: 0; }
+.otaku-migration-name strong { font-size: 14px; }
+.otaku-migration-name span { color: #646970; }
+.otaku-migration-name p { margin: 2px 0 0; color: #50575e; }
+.otaku-migration-state { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; background: #f0f0f1; color: #50575e; }
+.otaku-migration-state.otaku-migration-ready { background: #edfaef; color: #00650f; }
+.otaku-migration-state.otaku-migration-done { background: #f0f6fc; color: #135e96; }
+.otaku-migration-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; list-style: none; margin: 20px 0; padding: 0; }
+.otaku-migration-steps li { margin: 0; padding-top: 8px; border-top: 4px solid #dcdcde; color: #646970; }
+.otaku-migration-steps li.is-done { border-color: var(--wp-admin-theme-color, #3858e9); color: #1d2327; }
+.otaku-migration-steps li.is-current { border-color: #1d2327; color: #1d2327; font-weight: 600; }
+.otaku-migration-panel, .otaku-migration-report { background: #fff; border: 1px solid #dcdcde; border-radius: 8px; margin: 0 0 20px; }
+.otaku-migration-panel { padding: 4px 24px 20px; }
+.otaku-migration-actions .button { min-height: 36px; }
+.otaku-migration-undo { border-top: 1px solid #f0f0f1; margin-top: 16px; padding-top: 4px; }
+.otaku-migration-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; padding: 12px 16px; border: 1px solid var(--wp-admin-theme-color, #3858e9); border-radius: 6px; background: #f0f6fc; }
+.otaku-migration-confirm.is-undo { border-color: #d63638; background: #fcf0f1; }
+.otaku-migration-confirm p { flex: 1 1 280px; margin: 0; }
+.otaku-migration-report { overflow: hidden; }
+.otaku-migration-report:focus { outline: 2px solid var(--wp-admin-theme-color, #3858e9); }
+.otaku-migration-report-head { padding: 12px 24px; background: #edfaef; }
+.otaku-migration-report-head h2 { margin: 4px 0; font-size: 16px; }
+.otaku-migration-report-head p { margin: 4px 0; }
+.otaku-migration-report-head.is-check { background: #f0f6fc; }
+.otaku-migration-report-head.is-undo { background: #f6f7f7; }
+.otaku-migration-report-head.is-warning { background: #fcf9e8; }
+.otaku-migration-report-head.is-error { background: #fcf0f1; }
+.otaku-migration-report-body { padding: 4px 24px 16px; }
+.otaku-migration-report-body h3 { font-size: 14px; margin: 16px 0 4px; }
+.otaku-migration-report-body ul { list-style: disc; margin: 0 0 0 2em; }
+.otaku-migration-table { overflow-x: auto; margin: 12px 0; }
+.otaku-migration-table .num { text-align: right; white-space: nowrap; }
+.otaku-migration-report pre { white-space: pre-wrap; background: #f6f7f7; padding: 12px; }
+@media (max-width: 600px) {
+  .otaku-migration-row .button { width: 100%; text-align: center; }
+  .otaku-migration-steps { font-size: 12px; }
+  .otaku-migration-panel, .otaku-migration-report-body, .otaku-migration-report-head { padding-left: 16px; padding-right: 16px; }
+}
+.otaku-migration-state.otaku-migration-need { background: #fcf9e8; color: #6e4a00; }
+.otaku-migration-undo .button.button-link-delete { color: #b32d2e; border-color: #b32d2e; }
+.otaku-migration-confirm .button.button-link-delete { color: #fff; background: #b32d2e; border-color: #b32d2e; }

@@ -119,9 +119,8 @@ const expect = (condition, message) => {
 const short = (value) => String(JSON.stringify(value)).slice(0, 900);
 
 /** The Migrate to Fluent page as an administrator sees it. */
-const page = () => php(`require_once ABSPATH . 'wp-admin/includes/admin.php'; set_current_screen('tools_page_otaku-migration-for-fluent'); do_action('admin_menu');
+const page = (key = '') => php(`require_once ABSPATH . 'wp-admin/includes/admin.php'; set_current_screen('tools_page_otaku-migration-for-fluent'); do_action('admin_menu'); ${key ? `$_GET['switch'] = '${key}';` : ''}
     $hook = get_plugin_page_hook('otaku-migration-for-fluent', 'tools.php'); ob_start(); if ($hook) { do_action($hook); } echo json_encode(['hook' => $hook, 'html' => ob_get_clean()]);`);
-/** Presses one of the page's buttons, as the form posts it to admin-post.php. */
 const press = (key, act) => php(`$_POST = $_REQUEST = ['action' => 'otaku_migration', 'switch' => '${key}', 'act' => '${act}', 'from' => 'tutor', '_wpnonce' => wp_create_nonce('otaku_migration'), '_wp_http_referer' => '/wp-admin/tools.php?page=otaku-migration-for-fluent'];
     add_filter('wp_redirect', function ($to) { echo json_encode(['redirect' => $to, 'result' => get_transient('otaku_migration_result_1')]); return false; });
     do_action('admin_post_otaku_migration');`);
@@ -174,27 +173,41 @@ await check('the course switch checks from WP-CLI and changes nothing', async ()
     expect(!(await course()).course, 'a course was made');
 });
 
-await check('Tools, Migrate to Fluent lists every switch with Check, Switch and Undo', async () => {
+await check('Tools, Migrate to Fluent lists every switch, Tutor LMS found on this site first', async () => {
     const { hook, html } = await page();
     expect(hook && html.includes('Migrate to Fluent'), short({ hook, html: html?.slice(0, 300) }));
-    for (const k of SWITCHES) expect(html.includes(`id="switch-${k}"`), `no ${k} card`);
-    expect((html.match(/value="check"/g) || []).length === SWITCHES.length, 'a Check button per switch');
-    expect(html.includes('type="password" id="circle-token"') && html.includes('type="password" id="calendly-token"'), 'the Circle and Calendly tokens are password fields');
-    expect(html.includes('type="file" accept=".csv,text/csv" id="skool-csv"') && html.includes('type="number" id="skool-space"') && html.includes('enctype="multipart/form-data"'), 'the Skool card takes the members CSV as a file upload and a space id');
+    for (const k of SWITCHES) expect(html.includes(`id="switch-${k}"`), `no ${k} row`);
+    const site = html.slice(html.indexOf('Found on this site'), html.indexOf('From an online service'));
+    expect(site.includes('id="switch-course"') && site.includes('Found: Tutor LMS'), `the course switch is under Found on this site: ${site.slice(0, 600)}`);
+    expect(html.includes('Not on this site') && /page=otaku-migration-for-fluent(&amp;|&#038;|&)switch=course/.test(html), 'the others fold away and each row opens its switch');
+    expect(!html.includes('<form'), 'the list runs nothing');
     expect(!/ (onclick|style)=/.test(html), 'no inline script or style attributes (they are enqueued)');
+});
+
+await check('Each switch opens on its own with Check, Switch and Undo, and its fields', async () => {
+    for (const k of SWITCHES) {
+        const { html } = await page(k);
+        expect(['check', 'switch', 'undo'].every((a) => html.includes(`name="act" value="${a}"`)), `${k}: Check, Switch and Undo`);
+        expect(html.includes('All switches') && html.includes('otaku-migration-steps'), `${k}: back link and steps`);
+        expect(!/ (onclick|style)=/.test(html), `${k}: no inline script or style attributes`);
+    }
+    expect((await page('circle')).html.includes('type="password" id="circle-token"') && (await page('calendly')).html.includes('type="password" id="calendly-token"'), 'the Circle and Calendly tokens are password fields');
+    const skool = (await page('skool')).html;
+    expect(skool.includes('type="file" accept=".csv,text/csv" id="skool-csv"') && skool.includes('type="number" id="skool-space"') && skool.includes('enctype="multipart/form-data"'), 'the Skool switch takes the members CSV as a file upload and a space id');
 });
 
 await check('Check on the page says what would come across and changes nothing', async () => {
     const pressed = await press('course', 'check');
-    expect(pressed.redirect?.includes('page=otaku-migration-for-fluent#switch-course'), short(pressed));
+    expect(pressed.redirect?.includes('page=otaku-migration-for-fluent&switch=course#report'), short(pressed));
     const report = pressed.result?.result;
     expect(report?.dry_run === true && report.preflight?.ready === true, short(report));
     expect(report.preflight.sources.tutor.counts.courses === 1, short(report.preflight.sources.tutor));
     const after = await course();
     expect(!after.course, `a course was made: ${short(after)}`);
-    const { html } = await page();
+    const { html } = await page('course');
     expect(html.includes('Check: nothing was changed') && html.includes('Dry run: nothing was changed.'), 'the result shows on the page');
-    expect(!(await page()).html.includes('Check: nothing was changed'), 'the result shows once');
+    expect(html.includes('class="is-current" aria-current="step">2. Switch'), 'the steps move on to Switch');
+    expect(!(await page('course')).html.includes('Check: nothing was changed'), 'the result shows once');
 });
 
 await check('Switch on the page makes the FluentCommunity course with the student and progress', async () => {

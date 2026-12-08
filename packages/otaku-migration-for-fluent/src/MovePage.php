@@ -53,34 +53,75 @@ class MovePage
         }
     }
 
-    /** The page's few lines of style and its "are you sure?" prompts, on this page only. */
+    /** The page's stylesheet and its in-page "are you sure?" step, on this page only. */
     private function assets(): void
     {
-        wp_register_style(self::SLUG, false, [], OTAKU_MIGRATION_VERSION);
-        wp_enqueue_style(self::SLUG);
-        wp_add_inline_style(self::SLUG, '.otaku-migration-card{max-width:none}.otaku-migration-card table{margin:8px 0}.otaku-migration-card ul{list-style:disc;margin-left:2em}.otaku-migration-card pre{white-space:pre-wrap}');
-        wp_register_script(self::SLUG, false, [], OTAKU_MIGRATION_VERSION, ['in_footer' => true]);
-        wp_enqueue_script(self::SLUG);
-        wp_add_inline_script(self::SLUG, 'document.addEventListener("click",function(e){var b=e.target.closest(".otaku-migration-card button[data-ask]");if(b&&!window.confirm(b.dataset.ask)){e.preventDefault();}});');
+        $main = dirname(__DIR__) . '/otaku-migration-for-fluent.php';
+        wp_enqueue_style(self::SLUG, plugins_url('assets/move.css', $main), [], OTAKU_MIGRATION_VERSION);
+        wp_enqueue_script(self::SLUG, plugins_url('assets/move.js', $main), [], OTAKU_MIGRATION_VERSION, ['in_footer' => true]);
     }
 
-    /** @return array<string, array{0: string, 1: string}> key => [title, what it brings across]. */
+    /**
+     * Every switch: key => [title, the Fluent plugin it fills, what it brings across, its Dashicon, the group it sits in
+     * when nothing is found ('online' for switches that read a service rather than a plugin), what it reads or needs].
+     *
+     * @return array<string, array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>
+     */
     private function switches(): array
     {
         return [
-            'forms' => [__('Forms', 'otaku-migration-for-fluent'), __('Contact Form 7, WPForms, Ninja Forms and Gravity Forms forms and entries into Fluent Forms, and the pages that show them.', 'otaku-migration-for-fluent')],
-            'shop' => [__('Shop', 'otaku-migration-for-fluent'), __('A WooCommerce shop into FluentCart with the FluentCart Migrator add-on: products, orders, customers, coupons and gallery images.', 'otaku-migration-for-fluent')],
-            'edd' => [__('Digital shop', 'otaku-migration-for-fluent'), __('An Easy Digital Downloads 3 shop into FluentCart with the FluentCart Migrator add-on: downloads, orders, customers, coupons, subscriptions and licences, and the pages that show them.', 'otaku-migration-for-fluent')],
-            'crm' => [__('Contacts', 'otaku-migration-for-fluent'), __('WooCommerce buyers (guests too), MailPoet and Newsletter subscribers into FluentCRM, with their lists and tags.', 'otaku-migration-for-fluent')],
-            'support' => [__('Help desk', 'otaku-migration-for-fluent'), __('Awesome Support, SupportCandy or JS Help Desk tickets into Fluent Support, with replies, attachments, customers and agents.', 'otaku-migration-for-fluent')],
-            'affiliate' => [__('Affiliates', 'otaku-migration-for-fluent'), __('AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into an empty FluentAffiliate.', 'otaku-migration-for-fluent')],
-            'community' => [__('Community', 'otaku-migration-for-fluent'), __('A BuddyPress or BuddyBoss community into an empty FluentCommunity: groups as spaces with members, posts, comments and reactions.', 'otaku-migration-for-fluent')],
-            'course' => [__('Courses', 'otaku-migration-for-fluent'), __('LearnDash, Tutor LMS or LifterLMS courses into FluentCommunity courses, with sections, lessons, students and their progress.', 'otaku-migration-for-fluent')],
-            'circle' => [__('Circle', 'otaku-migration-for-fluent'), __('A Circle community into an empty FluentCommunity through Circle\'s Admin API: spaces, members, posts, comments and courses.', 'otaku-migration-for-fluent')],
-            'skool' => [__('Skool', 'otaku-migration-for-fluent'), __('A Skool group\'s members into FluentCommunity, from the members CSV you export from the group\'s Members tab: WordPress users in one space or course, tagged in FluentCRM with their answers to the membership questions. Skool has no export for the classroom or posts, so those are rebuilt.', 'otaku-migration-for-fluent')],
-            'calendly' => [__('Calendly', 'otaku-migration-for-fluent'), __('A Calendly account into FluentBooking through Calendly\'s API: availability schedules, event types as booking types, and upcoming bookings.', 'otaku-migration-for-fluent')],
-            'memberpress' => [__('MemberPress', 'otaku-migration-for-fluent'), __('Everyone with an active MemberPress membership into the FluentCommunity space or course it opens, with a FluentCRM tag. Payments stay in MemberPress.', 'otaku-migration-for-fluent')],
+            'course' => [__('Courses', 'otaku-migration-for-fluent'), 'FluentCommunity', __('LearnDash, Tutor LMS or LifterLMS courses into FluentCommunity courses, with sections, lessons, students and their progress.', 'otaku-migration-for-fluent'), 'welcome-learn-more', 'site', __('Reads LearnDash, Tutor LMS or LifterLMS.', 'otaku-migration-for-fluent')],
+            'community' => [__('Community', 'otaku-migration-for-fluent'), 'FluentCommunity', __('A BuddyPress or BuddyBoss community into an empty FluentCommunity: groups as spaces with members, posts, comments and reactions.', 'otaku-migration-for-fluent'), 'groups', 'site', __('Reads BuddyPress or BuddyBoss.', 'otaku-migration-for-fluent')],
+            'memberpress' => [__('MemberPress', 'otaku-migration-for-fluent'), 'FluentCommunity', __('Everyone with an active MemberPress membership into the FluentCommunity space or course it opens, with a FluentCRM tag. Payments stay in MemberPress.', 'otaku-migration-for-fluent'), 'id-alt', 'site', __('Reads MemberPress memberships.', 'otaku-migration-for-fluent')],
+            'forms' => [__('Forms', 'otaku-migration-for-fluent'), 'Fluent Forms', __('Contact Form 7, WPForms, Ninja Forms and Gravity Forms forms and entries into Fluent Forms, and the pages that show them.', 'otaku-migration-for-fluent'), 'feedback', 'site', __('Reads Contact Form 7, WPForms, Ninja Forms or Gravity Forms.', 'otaku-migration-for-fluent')],
+            'shop' => [__('Shop', 'otaku-migration-for-fluent'), 'FluentCart', __('A WooCommerce shop into FluentCart with the FluentCart Migrator add-on: products, orders, customers, coupons and gallery images.', 'otaku-migration-for-fluent'), 'cart', 'site', __('Reads WooCommerce.', 'otaku-migration-for-fluent')],
+            'edd' => [__('Digital shop', 'otaku-migration-for-fluent'), 'FluentCart', __('An Easy Digital Downloads 3 shop into FluentCart with the FluentCart Migrator add-on: downloads, orders, customers, coupons, subscriptions and licences, and the pages that show them.', 'otaku-migration-for-fluent'), 'download', 'site', __('Reads Easy Digital Downloads 3.', 'otaku-migration-for-fluent')],
+            'crm' => [__('Contacts', 'otaku-migration-for-fluent'), 'FluentCRM', __('WooCommerce buyers (guests too), MailPoet and Newsletter subscribers into FluentCRM, with their lists and tags.', 'otaku-migration-for-fluent'), 'email-alt', 'site', __('Reads WooCommerce buyers, MailPoet or Newsletter.', 'otaku-migration-for-fluent')],
+            'support' => [__('Help desk', 'otaku-migration-for-fluent'), 'Fluent Support', __('Awesome Support, SupportCandy or JS Help Desk tickets into Fluent Support, with replies, attachments, customers and agents.', 'otaku-migration-for-fluent'), 'sos', 'site', __('Reads Awesome Support, SupportCandy or JS Help Desk.', 'otaku-migration-for-fluent')],
+            'affiliate' => [__('Affiliates', 'otaku-migration-for-fluent'), 'FluentAffiliate', __('AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into an empty FluentAffiliate.', 'otaku-migration-for-fluent'), 'megaphone', 'site', __('Reads AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro.', 'otaku-migration-for-fluent')],
+            'circle' => [__('Circle', 'otaku-migration-for-fluent'), 'FluentCommunity', __('A Circle community into an empty FluentCommunity through Circle\'s Admin API: spaces, members, posts, comments and courses. Needs an Admin API token, used for that run only.', 'otaku-migration-for-fluent'), 'admin-site-alt3', 'online', __('Needs an Admin API token from Circle, used once and never saved.', 'otaku-migration-for-fluent')],
+            'skool' => [__('Skool', 'otaku-migration-for-fluent'), 'FluentCommunity', __('A Skool group\'s members into FluentCommunity, from the members CSV you export from the group\'s Members tab: WordPress users in one space or course, tagged in FluentCRM with their answers to the membership questions. Skool has no export for the classroom or posts, so those are rebuilt.', 'otaku-migration-for-fluent'), 'media-spreadsheet', 'online', __('Needs the members CSV from your Skool group\'s Members tab.', 'otaku-migration-for-fluent')],
+            'calendly' => [__('Calendly', 'otaku-migration-for-fluent'), 'FluentBooking', __('A Calendly account into FluentBooking through Calendly\'s API: availability schedules, event types as booking types, and upcoming bookings. Needs a personal access token, used for that run only.', 'otaku-migration-for-fluent'), 'calendar-alt', 'online', __('Needs a personal access token from Calendly, used once and never saved.', 'otaku-migration-for-fluent')],
         ];
+    }
+
+    /**
+     * The old plugins on this site that a switch reads (names), from quick checks only: no counting, so the list page
+     * stays fast. Empty for a switch with nothing to read here, and for the online ones.
+     *
+     * @return string[]
+     */
+    private function found(string $key): array
+    {
+        if (isset($this->imports[$key]) && !in_array($key, ['community', 'memberpress', 'circle', 'skool', 'calendly'], true)) {
+            return array_values($this->imports[$key]->source_choices());
+        }
+        $checks = [
+            'forms' => ['Contact Form 7' => class_exists('WPCF7'), 'WPForms' => function_exists('wpforms'), 'Ninja Forms' => class_exists('Ninja_Forms'), 'Gravity Forms' => class_exists('GFForms')],
+            'shop' => ['WooCommerce' => class_exists('WooCommerce')],
+            'edd' => ['Easy Digital Downloads' => class_exists('Easy_Digital_Downloads')],
+            'crm' => ['WooCommerce' => class_exists('WooCommerce'), 'MailPoet' => defined('MAILPOET_VERSION'), 'Newsletter' => defined('NEWSLETTER_VERSION')],
+            'community' => [defined('BP_PLATFORM_VERSION') ? 'BuddyBoss' : 'BuddyPress' => function_exists('bp_is_active')],
+            'memberpress' => ['MemberPress' => defined('MEPR_VERSION')],
+        ];
+
+        return array_keys(array_filter($checks[$key] ?? []));
+    }
+
+    /** Whether the switch has run here and not been undone; null where that can't be told cheaply. */
+    private function switched(string $key): ?bool
+    {
+        if ($key === 'forms') {
+            return FormsSwitch::state()['forms'] !== [];
+        }
+        if ($key === 'crm') {
+            return CrmSwitch::state()['contacts'] !== [];
+        }
+        if (isset($this->imports[$key])) {
+            return $this->imports[$key]->state() !== [];
+        }
+
+        return null;
     }
 
     /** Extra fields a switch takes (name => JSON schema), besides "from". */
@@ -112,7 +153,7 @@ class MovePage
         }
         $result = $this->act($key, $act, $input);
         set_transient(self::RESULT . get_current_user_id(), ['switch' => $key, 'act' => $act, 'result' => $result], HOUR_IN_SECONDS);
-        wp_safe_redirect(add_query_arg(['page' => self::SLUG], admin_url('tools.php')) . '#switch-' . $key);
+        wp_safe_redirect(add_query_arg(['page' => self::SLUG, 'switch' => $key], admin_url('tools.php')) . '#report');
         exit;
     }
 
@@ -183,30 +224,150 @@ class MovePage
         return $import->run($dry, (string) $input['from']);
     }
 
+
     public function render(): void
     {
         if (!current_user_can('manage_options')) {
             return;
         }
-        $last = get_transient(self::RESULT . get_current_user_id());
-        if ($last) {
-            delete_transient(self::RESULT . get_current_user_id());
-        }
-        echo '<div class="wrap"><h1>' . esc_html__('Migrate to Fluent', 'otaku-migration-for-fluent') . '</h1>';
-        echo '<p>' . esc_html__('Each switch copies one plugin\'s data into the Fluent plugin that replaces it. Check first: it says what would come across, what can\'t, and anything in the way, and changes nothing. The old plugin and its data are never changed, emails are held while a switch runs, and Undo takes out only what the switch added.', 'otaku-migration-for-fluent') . '</p>';
-        echo '<p>' . esc_html__('Take a backup before you switch. Each switch also runs from WP-CLI as `wp otaku-migration <switch> switch`.', 'otaku-migration-for-fluent') . '</p>';
-        foreach ($this->switches() as $key => [$title, $what]) {
-            $this->card($key, $title, $what, is_array($last) && $last['switch'] === $key ? $last : null);
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which switch to show; nothing is changed.
+        $key = isset($_GET['switch']) ? sanitize_key(wp_unslash($_GET['switch'])) : '';
+        echo '<div class="wrap otaku-migration">';
+        if (isset($this->switches()[$key])) {
+            $last = get_transient(self::RESULT . get_current_user_id());
+            if (is_array($last) && $last['switch'] === $key) {
+                delete_transient(self::RESULT . get_current_user_id());
+            } else {
+                $last = null;
+            }
+            $this->detail($key, $last);
+        } else {
+            $this->overview();
         }
         echo '</div>';
     }
 
-    private function card(string $key, string $title, string $what, ?array $last): void
+    /** The list: what this site holds first, then the switches that read an online service, then the rest, folded. */
+    private function overview(): void
     {
-        echo '<div class="card otaku-migration-card" id="switch-' . esc_attr($key) . '"><h2 class="title">' . esc_html($title) . '</h2><p>' . esc_html($what) . '</p>';
-        echo '<form method="post" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '">';
+        echo '<h1>' . esc_html__('Migrate to Fluent', 'otaku-migration-for-fluent') . '</h1>';
+        echo '<p class="otaku-migration-intro">' . esc_html__('Copy what an old plugin holds into the Fluent plugin that replaces it. Check first: it changes nothing. The old plugin is never touched, and Undo takes out only what a switch added.', 'otaku-migration-for-fluent') . '</p>';
+        $groups = ['site' => [], 'online' => [], 'other' => []];
+        foreach ($this->switches() as $key => $switch) {
+            $found = $this->found($key);
+            $groups[$switch[4] === 'online' ? 'online' : ($found ? 'site' : 'other')][$key] = $found;
+        }
+        $this->group(__('Found on this site', 'otaku-migration-for-fluent'), $groups['site'], __('No plugin a switch reads is active on this site.', 'otaku-migration-for-fluent'));
+        $this->group(__('From an online service', 'otaku-migration-for-fluent'), $groups['online'], '');
+        if ($groups['other']) {
+            /* translators: %d: how many switches. */
+            echo '<details class="otaku-migration-group otaku-migration-other"><summary><h2>' . esc_html(sprintf(__('Not on this site (%d)', 'otaku-migration-for-fluent'), count($groups['other']))) . '</h2></summary>';
+            $this->rows($groups['other']);
+            echo '</details>';
+        }
+        echo '<p class="otaku-migration-help">' . esc_html__('Take a backup before you switch. Each switch also runs from WP-CLI as `wp otaku-migration <switch> switch`.', 'otaku-migration-for-fluent') . '</p>';
+    }
+
+    /** @param array<string, string[]> $rows */
+    private function group(string $title, array $rows, string $empty): void
+    {
+        echo '<section class="otaku-migration-group"><h2>' . esc_html($title) . '</h2>';
+        if (!$rows) {
+            echo '<p class="otaku-migration-empty">' . esc_html($empty) . '</p>';
+        }
+        $this->rows($rows);
+        echo '</section>';
+    }
+
+    /** @param array<string, string[]> $rows key => the old plugins found. */
+    private function rows(array $rows): void
+    {
+        foreach ($rows as $key => $found) {
+            [$title, $target, , $icon, $kind, $short] = $this->switches()[$key];
+            $switched = $this->switched($key);
+            if ($switched) {
+                [$state, $class] = [__('Switched', 'otaku-migration-for-fluent'), 'done'];
+            } elseif ($kind === 'online') {
+                [$state, $class] = [$key === 'skool' ? __('Needs a CSV', 'otaku-migration-for-fluent') : __('Needs a token', 'otaku-migration-for-fluent'), 'need'];
+            } elseif ($found) {
+                [$state, $class] = [__('Ready', 'otaku-migration-for-fluent'), 'ready'];
+            } else {
+                [$state, $class] = [__('Not found', 'otaku-migration-for-fluent'), 'off'];
+            }
+            /* translators: %s: plugin names, such as "Tutor LMS". */
+            $line = $found ? sprintf(__('Found: %s', 'otaku-migration-for-fluent'), implode(', ', $found)) : $short;
+            echo '<div class="otaku-migration-row" id="switch-' . esc_attr($key) . '">';
+            echo '<span class="otaku-migration-icon otaku-migration-' . esc_attr($class) . ' dashicons dashicons-' . esc_attr($icon) . '" aria-hidden="true"></span>';
+            /* translators: 1: a switch, such as Courses. 2: a Fluent plugin, such as FluentCommunity. */
+            echo '<div class="otaku-migration-name"><strong>' . esc_html($title) . '</strong> <span>' . esc_html(sprintf(__('into %s', 'otaku-migration-for-fluent'), $target)) . '</span><p>' . esc_html($line) . '</p></div>';
+            echo '<span class="otaku-migration-state otaku-migration-' . esc_attr($class) . '">' . esc_html($state) . '</span>';
+            echo '<a class="button' . ($class === 'ready' ? ' button-primary' : '') . '" href="' . esc_url($this->url($key)) . '">' . esc_html($class === 'off' ? __('Details', 'otaku-migration-for-fluent') : __('Open', 'otaku-migration-for-fluent')) . '<span class="screen-reader-text"> ' . esc_html($title) . '</span></a>';
+            echo '</div>';
+        }
+    }
+
+    private function url(string $key = ''): string
+    {
+        return add_query_arg($key === '' ? ['page' => self::SLUG] : ['page' => self::SLUG, 'switch' => $key], admin_url('tools.php'));
+    }
+
+    /** One switch: its steps (Check, Switch, then Undo if needed), its form, and the last result. */
+    private function detail(string $key, ?array $last): void
+    {
+        [$title, $target, $what, $icon, $kind, $short] = $this->switches()[$key];
+        $found = $this->found($key);
+        $act = $last['act'] ?? '';
+        $ok = $last && !is_wp_error($last['result']);
+        if ($ok && $act !== 'undo') {
+            $step = $act === 'switch' ? 3 : 2;
+        } else {
+            $step = !$last && $this->switched($key) ? 3 : 1;
+        }
+        echo '<p><a href="' . esc_url($this->url()) . '">&larr; ' . esc_html__('All switches', 'otaku-migration-for-fluent') . '</a></p>';
+        /* translators: 1: a switch, such as Courses. 2: a Fluent plugin, such as FluentCommunity. */
+        echo '<h1><span class="dashicons dashicons-' . esc_attr($icon) . '" aria-hidden="true"></span> ' . esc_html(sprintf(__('%1$s into %2$s', 'otaku-migration-for-fluent'), $title, $target)) . '</h1>';
+        echo '<p class="otaku-migration-intro">' . esc_html($what) . '</p>';
+        echo '<ol class="otaku-migration-steps">';
+        foreach ([__('Check', 'otaku-migration-for-fluent'), __('Switch', 'otaku-migration-for-fluent'), __('Done (Undo if needed)', 'otaku-migration-for-fluent')] as $i => $label) {
+            $n = $i + 1;
+            echo '<li class="' . ($n < $step ? 'is-done' : ($n === $step ? 'is-current' : '')) . '"' . ($n === $step ? ' aria-current="step"' : '') . '>' . esc_html($n . '. ' . $label) . '</li>';
+        }
+        echo '</ol>';
+
+        echo '<div class="otaku-migration-panel">';
+        if ($kind === 'online') {
+            echo '<p>' . esc_html($short) . '</p>';
+        } else {
+            echo '<p>' . ($found
+                /* translators: %s: plugin names, such as "Tutor LMS". */
+                ? esc_html(sprintf(__('Found on this site: %s.', 'otaku-migration-for-fluent'), implode(', ', $found)))
+                : esc_html__('None of the plugins this switch reads is active on this site. Check says what it needs.', 'otaku-migration-for-fluent')) . '</p>';
+        }
+        echo '<form method="post" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '" data-no="' . esc_attr__('Not now', 'otaku-migration-for-fluent') . '">';
         wp_nonce_field(self::ACTION);
         echo '<input type="hidden" name="action" value="' . esc_attr(self::ACTION) . '"><input type="hidden" name="switch" value="' . esc_attr($key) . '">';
+        $this->inputs($key);
+        echo '<p class="otaku-migration-actions">';
+        echo '<button class="button' . ($step === 1 ? ' button-primary' : '') . '" name="act" value="check">' . esc_html__('Check (changes nothing)', 'otaku-migration-for-fluent') . '</button> ';
+        /* translators: %s: a Fluent plugin, such as FluentCommunity. */
+        $ask = sprintf(__('Copy this into %s now? Emails are held while it runs, and the old plugin is not changed.', 'otaku-migration-for-fluent'), $target);
+        echo '<button class="button' . ($step === 2 ? ' button-primary' : '') . '" name="act" value="switch" data-ask="' . esc_attr($ask) . '" data-yes="' . esc_attr__('Copy it', 'otaku-migration-for-fluent') . '">' . esc_html__('Switch', 'otaku-migration-for-fluent') . '</button>';
+        echo '</p>';
+        echo '<div class="otaku-migration-undo"><p><strong>' . esc_html__('Undo', 'otaku-migration-for-fluent') . '</strong> ' . esc_html__('Takes out only what this switch added. Anything made in the Fluent plugin since stays.', 'otaku-migration-for-fluent') . '</p>';
+        /* translators: %s: a Fluent plugin, such as FluentCommunity. */
+        $ask = sprintf(__('Take out everything this switch added to %s? The old plugin stays as it is.', 'otaku-migration-for-fluent'), $target);
+        echo '<button class="button button-link-delete" name="act" value="undo" data-ask="' . esc_attr($ask) . '" data-yes="' . esc_attr__('Take it out', 'otaku-migration-for-fluent') . '">' . esc_html__('Undo this switch', 'otaku-migration-for-fluent') . '</button></div>';
+        echo '</form></div>';
+        if ($last) {
+            $this->result($last['act'], $last['result']);
+        }
+        /* translators: %s: a WP-CLI command. */
+        echo '<p class="otaku-migration-help">' . esc_html__('Take a backup before you switch.', 'otaku-migration-for-fluent') . ' ' . esc_html(sprintf(__('This switch also runs from WP-CLI as %s.', 'otaku-migration-for-fluent'), 'wp otaku-migration ' . $key . ' switch')) . '</p>';
+    }
+
+    /** The fields a switch takes besides its buttons: which plugin to move from, and any token, file or mapping. */
+    private function inputs(string $key): void
+    {
         $choices = isset($this->imports[$key]) ? $this->imports[$key]->source_choices() : [];
         if (count($choices) > 1) {
             // Only asked when there is a choice: with one source the switch finds it by itself.
@@ -237,15 +398,6 @@ class MovePage
                     : __('Admin V2 API token (Circle: Settings, Developers, Tokens). Used for this run only, never saved.', 'otaku-migration-for-fluent'));
             $this->field($key . '-' . $name, $name, $label, $object ? 'text' : 'password');
         }
-        echo '<p class="submit">';
-        echo '<button class="button" name="act" value="check">' . esc_html__('Check', 'otaku-migration-for-fluent') . '</button> ';
-        echo '<button class="button button-primary" name="act" value="switch" data-ask="' . esc_attr__('Run this switch now?', 'otaku-migration-for-fluent') . '">' . esc_html__('Switch', 'otaku-migration-for-fluent') . '</button> ';
-        echo '<button class="button button-link-delete" name="act" value="undo" data-ask="' . esc_attr__('Take out everything this switch added?', 'otaku-migration-for-fluent') . '">' . esc_html__('Undo', 'otaku-migration-for-fluent') . '</button>';
-        echo '</p></form>';
-        if ($last) {
-            $this->result($last['act'], $last['result']);
-        }
-        echo '</div>';
     }
 
     private function field(string $id, string $name, string $label, string $type): void
@@ -256,23 +408,28 @@ class MovePage
     /** @param array|WP_Error $result */
     private function result(string $act, $result): void
     {
+        echo '<div class="otaku-migration-report" id="report" tabindex="-1">';
         if (is_wp_error($result)) {
-            echo '<div class="notice notice-error inline"><p>' . esc_html($result->get_error_message()) . '</p></div>';
+            echo '<div class="otaku-migration-report-head is-error"><h2>' . esc_html__('It didn\'t run', 'otaku-migration-for-fluent') . '</h2><p>' . esc_html($result->get_error_message()) . '</p></div></div>';
             return;
         }
         $result = (array) $result;
-        $heading = ['check' => __('Check: nothing was changed', 'otaku-migration-for-fluent'), 'switch' => __('Switched', 'otaku-migration-for-fluent'), 'undo' => __('Undone', 'otaku-migration-for-fluent')][$act];
         $blockers = (array) ($result['preflight']['blockers'] ?? $result['blockers'] ?? []);
-        echo '<div class="notice ' . ($blockers ? 'notice-warning' : 'notice-success') . ' inline"><p><strong>' . esc_html($heading) . '</strong></p>';
+        $heading = ['check' => __('Check: nothing was changed', 'otaku-migration-for-fluent'), 'switch' => __('Switched', 'otaku-migration-for-fluent'), 'undo' => __('Undone', 'otaku-migration-for-fluent')][$act];
+        echo '<div class="otaku-migration-report-head ' . ($blockers ? 'is-warning' : 'is-' . esc_attr($act)) . '"><h2>' . esc_html($heading) . '</h2>';
+        if ($act === 'check' && !$blockers) {
+            echo '<p>' . esc_html__('Nothing in the way. The table says what Switch would bring across.', 'otaku-migration-for-fluent') . '</p>';
+        }
+        echo '</div><div class="otaku-migration-report-body">';
         self::items(__('In the way', 'otaku-migration-for-fluent'), $blockers);
         self::items(__('Good to know', 'otaku-migration-for-fluent'), (array) ($result['preflight']['warnings'] ?? $result['warnings'] ?? []));
         self::items('', (array) ($result['notes'] ?? []));
         $compare = array_values(array_filter((array) ($result['compare'] ?? []), 'is_array'));
         if ($compare) {
             $columns = array_keys((array) $compare[0]);
-            echo '<table class="widefat striped"><thead><tr>';
+            echo '<div class="otaku-migration-table"><table class="widefat striped"><thead><tr>';
             foreach ($columns as $column) {
-                echo '<th>' . esc_html(self::columns()[$column] ?? self::words((string) $column)) . '</th>';
+                echo '<th scope="col"' . ($column === 'item' ? '' : ' class="num"') . '>' . esc_html(self::columns()[$column] ?? self::words((string) $column)) . '</th>';
             }
             echo '</tr></thead><tbody>';
             foreach ($compare as $row) {
@@ -280,14 +437,14 @@ class MovePage
                 foreach ($columns as $column) {
                     $cell = $row[$column] ?? '';
                     $text = $column === 'item' ? self::words((string) $cell) : (is_scalar($cell) ? (string) $cell : (string) wp_json_encode($cell));
-                    echo '<td>' . esc_html($text) . '</td>';
+                    echo '<td' . ($column === 'item' ? '' : ' class="num"') . '>' . esc_html($text) . '</td>';
                 }
                 echo '</tr>';
             }
-            echo '</tbody></table>';
+            echo '</tbody></table></div>';
         }
         self::items(__('Can\'t come across', 'otaku-migration-for-fluent'), array_filter((array) ($result['lost'] ?? []), 'is_string'));
-        echo '<details><summary>' . esc_html__('Full report', 'otaku-migration-for-fluent') . '</summary><pre>' . esc_html((string) wp_json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . '</pre></details></div>';
+        echo '<details><summary>' . esc_html__('Full report', 'otaku-migration-for-fluent') . '</summary><pre>' . esc_html((string) wp_json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) . '</pre></details></div></div>';
     }
 
     /** The report table's columns, in plain words. */
@@ -316,7 +473,7 @@ class MovePage
             return;
         }
         if ($label !== '') {
-            echo '<p>' . esc_html($label) . ':</p>';
+            echo '<h3>' . esc_html($label) . '</h3>';
         }
         echo '<ul>';
         foreach ($items as $item) {
