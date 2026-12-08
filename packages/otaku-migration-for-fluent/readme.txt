@@ -27,7 +27,7 @@ Each switch copies one plugin's data into the Fluent plugin that replaces it, us
 * Calendly: a Calendly account into FluentBooking, through Calendly's API: availability schedules, event types and upcoming bookings.
 * MemberPress: active members into FluentCommunity spaces and courses, with FluentCRM tags. Tick billing and active Stripe subscriptions move to FluentCart, where they keep renewing in Stripe; PayPal and other gateways stay in MemberPress.
 
-Open Tools > Migrate to Fluent. Check says what would come across, what can't, and anything in the way, and changes nothing. Switch runs it. Undo takes out only what the switch added. The old plugin and its data are never changed, and emails are held while a switch runs, so nobody gets a welcome email for a copied account. Take a backup before you switch.
+Open Tools > Migrate to Fluent. Check says what would come across, what can't, and anything in the way, and changes nothing. Switch runs it. Undo takes out what the switch added; check the Fluent plugin afterwards if you added to it by hand since. The old plugin and its data are never changed, and emails are held while a switch runs, so nobody gets a welcome email for a copied account. Take a backup before you switch.
 
 The same switches run from WP-CLI (`wp otaku-migration course switch --dry-run`, `wp otaku-migration forms switch`, and so on). They run only for an administrator signed in to this site or a WP-CLI user on its server; the plugin registers no WordPress abilities and no REST routes for them.
 

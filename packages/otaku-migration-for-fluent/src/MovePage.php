@@ -256,7 +256,7 @@ class MovePage
     private function overview(): void
     {
         echo '<h1>' . esc_html__('Migrate to Fluent', 'otaku-migration-for-fluent') . '</h1>';
-        echo '<p class="otaku-migration-intro">' . esc_html__('Copy what an old plugin holds into the Fluent plugin that replaces it. Check first: it changes nothing. The old plugin is never touched, and Undo takes out only what a switch added.', 'otaku-migration-for-fluent') . '</p>';
+        echo '<p class="otaku-migration-intro">' . esc_html__('Copy what an old plugin holds into the Fluent plugin that replaces it. Check first: it changes nothing. The old plugin is never touched, and Undo takes out what a switch added, which can include things added by hand since.', 'otaku-migration-for-fluent') . '</p>';
         $groups = ['site' => [], 'online' => [], 'other' => []];
         foreach ($this->switches() as $key => $switch) {
             $found = $this->found($key);
