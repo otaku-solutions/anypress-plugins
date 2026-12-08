@@ -112,13 +112,18 @@ class MovePage
     private function switched(string $key): ?bool
     {
         if ($key === 'forms') {
-            return FormsSwitch::state()['forms'] !== [];
+            // Undo puts the old shortcodes back but keeps the converted forms for next time, so only switched pages and
+            // widgets count.
+            $state = FormsSwitch::state();
+
+            return $state['pages'] !== [] || $state['widgets'] !== [];
         }
         if ($key === 'crm') {
             return CrmSwitch::state()['contacts'] !== [];
         }
         if (isset($this->imports[$key])) {
-            return $this->imports[$key]->state() !== [];
+            // A run that stopped part way keeps done=false: not switched, though Undo still takes out what it added.
+            return !empty($this->imports[$key]->state()['done']);
         }
 
         return null;
@@ -317,7 +322,8 @@ class MovePage
         [$title, $target, $what, $icon, $kind, $short] = $this->switches()[$key];
         $found = $this->found($key);
         $act = $last['act'] ?? '';
-        $ok = $last && !is_wp_error($last['result']);
+        $result = $last ? $last['result'] : null;
+        $ok = is_array($result) && !($result['preflight']['blockers'] ?? $result['blockers'] ?? []);
         if ($ok && $act !== 'undo') {
             $step = $act === 'switch' ? 3 : 2;
         } else {
@@ -353,7 +359,7 @@ class MovePage
         $ask = sprintf(__('Copy this into %s now? Emails are held while it runs, and the old plugin is not changed.', 'otaku-migration-for-fluent'), $target);
         echo '<button class="button' . ($step === 2 ? ' button-primary' : '') . '" name="act" value="switch" data-ask="' . esc_attr($ask) . '" data-yes="' . esc_attr__('Copy it', 'otaku-migration-for-fluent') . '">' . esc_html__('Switch', 'otaku-migration-for-fluent') . '</button>';
         echo '</p>';
-        echo '<div class="otaku-migration-undo"><p><strong>' . esc_html__('Undo', 'otaku-migration-for-fluent') . '</strong> ' . esc_html__('Takes out only what this switch added. Anything made in the Fluent plugin since stays.', 'otaku-migration-for-fluent') . '</p>';
+        echo '<div class="otaku-migration-undo"><p><strong>' . esc_html__('Undo', 'otaku-migration-for-fluent') . '</strong> ' . esc_html__('Takes out what this switch added to the Fluent plugin. Check the Fluent plugin afterwards if you have added to it by hand since.', 'otaku-migration-for-fluent') . '</p>';
         /* translators: %s: a Fluent plugin, such as FluentCommunity. */
         $ask = sprintf(__('Take out everything this switch added to %s? The old plugin stays as it is.', 'otaku-migration-for-fluent'), $target);
         echo '<button class="button button-link-delete" name="act" value="undo" data-ask="' . esc_attr($ask) . '" data-yes="' . esc_attr__('Take it out', 'otaku-migration-for-fluent') . '">' . esc_html__('Undo this switch', 'otaku-migration-for-fluent') . '</button></div>';
@@ -410,7 +416,7 @@ class MovePage
     {
         echo '<div class="otaku-migration-report" id="report" tabindex="-1">';
         if (is_wp_error($result)) {
-            echo '<div class="otaku-migration-report-head is-error"><h2>' . esc_html__('It didn\'t run', 'otaku-migration-for-fluent') . '</h2><p>' . esc_html($result->get_error_message()) . '</p></div></div>';
+            echo '<div class="otaku-migration-report-head is-error"><h2>' . esc_html__('It stopped with an error', 'otaku-migration-for-fluent') . '</h2><p>' . esc_html($result->get_error_message()) . '</p></div></div>';
             return;
         }
         $result = (array) $result;
