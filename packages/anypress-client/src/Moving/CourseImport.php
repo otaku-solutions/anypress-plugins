@@ -16,10 +16,15 @@ use WP_REST_Request;
  * The course plugin doesn't need to be active: a store of the community site type turns it off, and each source (see
  * CourseSource) reads what its plugin leaves in WordPress directly. Courses already in FluentCommunity are left
  * alone, and undo removes only the courses this added.
+ *
+ * Where the course plugin sold its courses through a checkout of its own and FluentCart is active, its paid orders
+ * come into FluentCart too (CourseSales), so FluentCart's reports carry on from the move.
  */
 class CourseImport extends NativeImport
 {
     private const ROUTE = '/fluent-community/v2/admin/courses';
+    /** Each source's plain name, for order notes and warnings (its name() also says when it is switched off). */
+    private const LABELS = ['learndash' => 'LearnDash', 'tutor' => 'Tutor LMS', 'lifterlms' => 'LifterLMS'];
 
     /** @var CourseSource[] slug => source. */
     private array $readers;
@@ -80,6 +85,10 @@ class CourseImport extends NativeImport
                     $counts['completed_courses'] += count($course['finished']);
                 }
                 $counts += $reader->extra_counts();
+                $sales = $reader->sales();
+                if ($sales['orders'] || $sales['left']) {
+                    $counts += CourseSales::counts($sales);
+                }
             }
             $out[$slug] = ['name' => $reader->name(), 'found' => $found, 'counts' => $counts];
         }
@@ -91,7 +100,7 @@ class CourseImport extends NativeImport
     {
         $courses = self::rows('fcom_spaces', "type = 'course'");
 
-        return [
+        return CourseSales::target_counts() + [
             'courses' => self::count('fcom_spaces', "type = 'course'"),
             'sections' => self::count('fcom_posts', "type = 'course_section'"),
             'lessons' => self::count('fcom_posts', "type = 'course_lesson'"),
@@ -112,14 +121,25 @@ class CourseImport extends NativeImport
 
     protected function target_warnings(): array
     {
-        return [
+        $sales = [];
+        foreach ($this->readers as $slug => $reader) {
+            if ($reader->found()) {
+                $sales = array_merge($sales, CourseSales::warnings($reader->sales(), self::LABELS[$slug]));
+            }
+        }
+
+        return array_merge($sales, [
             __('Students are enrolled the way FluentCommunity enrols them, so an automation set to start when someone joins a course (in FluentCRM or AutomatorWP) starts for each of them. Pause such automations first if they shouldn\'t.', 'anypress-client'),
-        ];
+        ]);
     }
 
     protected function compare_keys(): array
     {
         $keys = ['courses', 'sections', 'lessons', 'students', 'completed_lessons', 'completed_courses'];
+        if (CourseSales::fluentcart_active()) {
+            // Orders and revenue (paid less refunded, in cents) as FluentCart counts them.
+            array_push($keys, 'orders', 'revenue_cents');
+        }
 
         return array_combine($keys, $keys);
     }
@@ -129,6 +149,7 @@ class CourseImport extends NativeImport
         $state = array_merge($this->state(), ['courses' => [], 'profiles_before' => self::profile_ids(), 'skipped' => 0]);
         update_option($this->option(), $state, false);
         $skipped = 0;
+        $moved = [];
         foreach ($this->readers[$source]->courses() as $source_id => $course) {
             $made = self::call('POST', '', [
                 'title' => $course['title'],
@@ -145,6 +166,7 @@ class CourseImport extends NativeImport
             // Recorded at once, so undo finds the course even if a later step stops the run.
             $state['courses'][$source_id] = $course_id;
             update_option($this->option(), $state, false);
+            $moved[$source_id] = ['id' => $course_id, 'price' => $this->readers[$source]->price((int) $source_id)] + array_intersect_key($course, array_flip(['title', 'description', 'privacy', 'status']));
 
             $lessons = self::build_outline($course_id, $course['sections']);
             // Students after the lessons, so publishing a lesson notifies nobody.
@@ -156,6 +178,15 @@ class CourseImport extends NativeImport
             self::restore_progress($course_id, $lessons, $course['completed'], $course['finished']);
         }
         $state['skipped'] = $skipped;
+        $sales = $this->readers[$source]->sales();
+        if ($sales['orders'] && CourseSales::fluentcart_active()) {
+            $save = function () use (&$state) {
+                update_option($this->option(), $state, false);
+            };
+            CourseSales::carry($sales, $moved, self::LABELS[$source], $state, $save);
+            /* translators: 1: a number of orders, 2: a number of products. */
+            $state['fixed'][] = sprintf(__('%1$d past orders are in FluentCart, with %2$d course products linked to their courses.', 'anypress-client'), count($state['sales']['orders']), count($state['sales']['products']));
+        }
 
         return $state;
     }
@@ -245,6 +276,9 @@ class CourseImport extends NativeImport
     protected function remove(array $state, bool $dry_run): array
     {
         $removed = array_fill_keys(['courses', 'sections', 'lessons', 'students', 'completed_lessons', 'completed_courses'], 0);
+        if (isset($state['sales'])) {
+            $removed += CourseSales::remove((array) $state['sales'], $dry_run);
+        }
         foreach (array_map('intval', (array) ($state['courses'] ?? [])) as $course_id) {
             if (!self::count('fcom_spaces', "id = %d AND type = 'course'", [$course_id])) {
                 continue;

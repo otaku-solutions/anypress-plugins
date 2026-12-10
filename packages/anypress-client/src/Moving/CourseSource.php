@@ -44,6 +44,25 @@ abstract class CourseSource
         return [];
     }
 
+    /**
+     * The plugin's paid orders for its courses, for FluentCart (see CourseSales):
+     * ['currency' => code or '', 'left' => paid orders that aren't for a course, 'orders' => [[
+     *   'id', 'user_id', 'date' (GMT), 'method', 'method_title', 'transaction', all amounts in cents:
+     *   'subtotal', 'discount', 'tax', 'total', 'refunded',
+     *   'refunds' => [['amount', 'date', 'reason'], ..], 'items' => [['course' => source course id, 'title', 'price', 'total'], ..],
+     * ], ..]]. Empty where the plugin doesn't sell through a checkout of its own.
+     */
+    public function sales(): array
+    {
+        return ['currency' => '', 'left' => 0, 'orders' => []];
+    }
+
+    /** The course's price now, in cents (0 when free or unknown). */
+    public function price(int $course): int
+    {
+        return 0;
+    }
+
     public function courses(): array
     {
         if ($this->courses === null) {

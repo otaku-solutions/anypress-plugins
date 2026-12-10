@@ -6,7 +6,9 @@
 // register the same post type, so they never run together), as a moved-in community store would have them. Checks:
 // with both found, the switch asks which; the check and dry run count right and change nothing; the switch makes the
 // courses, sections, lessons, students and progress, holds back email and leaves Tutor LMS's and LifterLMS's data
-// alone; running again is refused; undo removes only what it added; the other source then switches cleanly.
+// alone; Tutor LMS's paid orders (with a partial and a full refund) come into FluentCart with their dates, a published
+// course product linked to its course by FluentCommunity's paywall, in FluentCart's sales report; running again is
+// refused; undo removes only what it added; the other source then switches cleanly.
 //
 //   cd scripts/playground && npm ci
 //   npm run lms                           # exit 1 on a failure
@@ -36,6 +38,7 @@ const SERVE = process.argv.includes('--serve');
 const SITE_TYPE = 'community';
 // The version the store template installs (templates/anypress-store/build.sh).
 const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
+const FLUENT_CART = process.env.FLUENT_CART || '2.3.4';
 // Newest releases on wordpress.org unless set (checked 2026-11-11: Tutor LMS 4.2.1, LifterLMS 11.0.1).
 const TUTOR = process.env.TUTOR || 'latest-stable';
 const LIFTERLMS = process.env.LIFTERLMS || 'latest-stable';
@@ -64,6 +67,7 @@ const blueprint = {
         { step: 'writeFile', path: '/tmp/wp-cli-no-pager.php', data: "<?php putenv('PAGER=');\n" },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-community.${FLUENT_COMMUNITY}.zip` }, options: { activate: true } },
+        { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-cart.${FLUENT_CART}.zip` }, options: { activate: true } },
         // Installed, not active: each is switched on in turn to make its courses.
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/tutor.${TUTOR}.zip` }, options: { activate: false } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/lifterlms.${LIFTERLMS}.zip` }, options: { activate: false } },
@@ -87,6 +91,11 @@ add_filter('determine_current_user', function ($id) {
     $user = hash_equals('${USER_TOKEN}', $token) ? get_user_by('login', $login) : false;
     return $user ? $user->ID : $id;
 }, 30);
+// Playground's SQLite lacks MySQL's JSON_UNQUOTE, which FluentCart's customer stats and reports use; SQLite's
+// json_extract already returns strings unquoted, so passing the value through gives MySQL's answer.
+if (isset($GLOBALS['wpdb']->dbh) && is_object($GLOBALS['wpdb']->dbh) && method_exists($GLOBALS['wpdb']->dbh, 'get_connection')) {
+    $GLOBALS['wpdb']->dbh->get_connection()->get_pdo()->sqliteCreateFunction('JSON_UNQUOTE', fn ($v) => $v, 1);
+}
 $count = function () { update_option('lms_test_mail', (int) get_option('lms_test_mail', 0) + 1, false); };
 add_action('wp_mail_succeeded', $count);
 add_action('wp_mail_failed', $count);
@@ -109,7 +118,7 @@ const cli = await runCLI({
     verbosity: 'quiet',
 });
 const base = cli.serverUrl.replace(/\/$/, '');
-console.log(`WordPress ${WP} on PHP ${PHP} at ${base}, site type ${SITE_TYPE}, FluentCommunity ${FLUENT_COMMUNITY}, Tutor LMS ${TUTOR}, LifterLMS ${LIFTERLMS}`);
+console.log(`WordPress ${WP} on PHP ${PHP} at ${base}, site type ${SITE_TYPE}, FluentCommunity ${FLUENT_COMMUNITY}, FluentCart ${FLUENT_CART}, Tutor LMS ${TUTOR}, LifterLMS ${LIFTERLMS}`);
 
 async function php(code) {
     let out;
@@ -181,7 +190,8 @@ const expect = (condition, message) => {
 const short = (value) => String(JSON.stringify(value)).slice(0, 900);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const TARGET = ['fcom_spaces', 'fcom_posts', 'fcom_space_user', 'fcom_post_reactions', 'fcom_user_activities', 'fcom_xprofile'];
+const TARGET = ['fcom_spaces', 'fcom_posts', 'fcom_space_user', 'fcom_post_reactions', 'fcom_user_activities', 'fcom_xprofile',
+    'fct_orders', 'fct_order_items', 'fct_order_transactions', 'fct_order_operations', 'fct_customers', 'fct_product_meta', 'fct_product_details', 'fct_product_variations'];
 /** A fingerprint of FluentCommunity's tables, of Tutor LMS's and LifterLMS's data, and the mail counter. */
 async function snapshot() {
     return php(`global $wpdb; $p = $wpdb->prefix; $out = [];
@@ -189,6 +199,8 @@ async function snapshot() {
         $rows = $wpdb->get_results("SELECT * FROM {$p}{$t}", ARRAY_A);
         $out[$t] = ['rows' => count($rows), 'hash' => md5(json_encode($rows))];
     }
+    $products = $wpdb->get_results("SELECT ID, post_title, post_status FROM {$p}posts WHERE post_type = 'fluent-products' ORDER BY ID", ARRAY_A);
+    $out['products'] = ['rows' => count($products), 'hash' => md5(json_encode($products))];
     $types = "('courses', 'topics', 'lesson', 'tutor_quiz', 'tutor_enrolled', 'course', 'section', 'llms_quiz', 'llms_access_plan')";
     $source = [
         $wpdb->get_results("SELECT ID, post_type, post_status, post_title, post_content, post_parent, menu_order, post_author FROM {$p}posts WHERE post_type IN $types ORDER BY ID", ARRAY_A),
@@ -196,6 +208,9 @@ async function snapshot() {
         $wpdb->get_results("SELECT user_id, meta_key, meta_value FROM {$p}usermeta WHERE meta_key LIKE '\\\\_tutor%' ORDER BY umeta_id", ARRAY_A),
         $wpdb->get_results("SELECT comment_post_ID, user_id, comment_type FROM {$p}comments WHERE comment_type = 'course_completed' ORDER BY comment_ID", ARRAY_A),
         $wpdb->get_results("SELECT * FROM {$p}lifterlms_user_postmeta ORDER BY meta_id", ARRAY_A),
+        $wpdb->get_results("SELECT * FROM {$p}tutor_orders ORDER BY id", ARRAY_A),
+        $wpdb->get_results("SELECT * FROM {$p}tutor_order_items ORDER BY id", ARRAY_A),
+        $wpdb->get_results("SELECT * FROM {$p}tutor_ordermeta ORDER BY id", ARRAY_A),
     ];
     echo json_encode(['tables' => $out, 'source' => md5(json_encode($source)), 'mail' => (int) get_option('lms_test_mail', 0)]);`);
 }
@@ -239,7 +254,42 @@ foreach ([[$feed, $ana], [$mix, $ana], [$feed, $ben], [$ready, $ben], [$mix, $be
     \Tutor\Models\LessonModel::mark_lesson_complete($lesson, $who);
 }
 \Tutor\Models\CourseModel::mark_course_as_completed($a, $ben);
-echo json_encode(['seed' => compact('a', 'b', 'c', 'enrolments'), 'version' => TUTOR_VERSION, 'statuses' => array_map('get_post_status', $enrolments)]);
+// Sales through Tutor LMS's own checkout, made with its order model: Ana paid $49 by Stripe; Ben paid the $39 sale
+// price by PayPal and got $10 back; Cal paid $49 and got it all back; Eve's order was never paid; a subscription order
+// (Tutor LMS Pro's plans) stays in Tutor LMS.
+$tutor_opts = (array) get_option('tutor_option', []);
+update_option('tutor_option', array_merge($tutor_opts, ['monetize_by' => 'tutor', 'currency_code' => 'USD']));
+update_post_meta($a, 'tutor_course_price', 49);
+update_post_meta($a, 'tutor_course_sale_price', 39);
+// Tutor LMS adds its order item meta table in its upgrader, which a fresh install skips; run that step as an update would.
+require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+(new \TUTOR\Upgrader())->upgrade_to_3_8_0();
+$orders = new \Tutor\Models\OrderModel();
+$sell = function ($who, $type, $status, $total, $date, $method, $sale = null) use ($orders, $a) {
+    return $orders->create_order([
+        'user_id' => $who, 'order_type' => $type, 'order_status' => $status === 'unpaid' ? 'incomplete' : 'completed', 'payment_status' => $status,
+        'subtotal_price' => $total, 'pre_tax_price' => $total, 'total_price' => $total, 'net_payment' => $total,
+        'payment_method' => $method, 'transaction_id' => 'txn_' . $who . '_' . $type, 'created_at_gmt' => $date, 'created_by' => 1, 'updated_by' => 1,
+        'items' => [['item_id' => $a, 'regular_price' => 49, 'sale_price' => $sale]],
+    ]);
+};
+$refund = function ($order, $amount, $date, $reason) use ($orders) {
+    $key = $amount < (float) $orders->get_order_by_id($order)->net_payment ? 'partially-refund' : 'refund';
+    (new \Tutor\Models\OrderActivitiesModel())->add_order_meta((object) ['order_id' => $order, 'meta_key' => $key, 'meta_value' => wp_json_encode(['amount' => $amount, 'reason' => $reason, 'message' => 'Refunded'])]);
+    global $wpdb;
+    // The refund's date as if it was made then (add_order_meta stamps now).
+    $wpdb->update($wpdb->prefix . 'tutor_ordermeta', ['created_at_gmt' => $date], ['order_id' => $order, 'meta_key' => $key]);
+    $paid = $orders->get_refund_amount($order);
+    $orders->update_order($order, ['refund_amount' => $paid, 'net_payment' => (float) $orders->get_order_by_id($order)->total_price - $paid, 'payment_status' => $key === 'refund' ? 'refunded' : 'partially-refunded']);
+};
+$o1 = $sell($ana, 'single_order', 'paid', 49, '2026-03-01 10:00:00', 'stripe');
+$o2 = $sell($ben, 'single_order', 'paid', 39, '2026-04-10 12:00:00', 'paypal', '39');
+$refund($o2, 10, '2026-04-12 09:00:00', 'Late start');
+$o3 = $sell($cal, 'single_order', 'paid', 49, '2026-05-01 08:00:00', 'stripe');
+$refund($o3, 49, '2026-05-02 08:00:00', 'Changed mind');
+$o4 = $sell($eve, 'single_order', 'unpaid', 49, '2026-05-03 08:00:00', 'stripe');
+$o5 = $sell($dee, 'subscription', 'paid', 19, '2026-05-04 08:00:00', 'stripe');
+echo json_encode(['seed' => compact('a', 'b', 'c', 'enrolments'), 'orders' => array_map(fn ($o) => (array) $orders->get_order_by_id($o), [$o1, $o2, $o3]), 'version' => TUTOR_VERSION, 'statuses' => array_map('get_post_status', $enrolments)]);
 `);
 await php(`deactivate_plugins('tutor/tutor.php'); activate_plugin('lifterlms/lifterlms.php'); echo json_encode(['ok' => is_plugin_active('lifterlms/lifterlms.php')]);`);
 
@@ -294,14 +344,15 @@ keep('seed.json', { tutor, lifter, seed });
 
 await check('seed: Tutor LMS and LifterLMS made their courses, then were switched off, on a community store', async () => {
     expect(tutor.seed?.a > 0 && same(tutor.statuses, ['completed', 'completed', 'cancel', 'completed']), short(tutor));
+    expect(same(tutor.orders.map((o) => [o.payment_status, Number(o.net_payment)]), [['paid', 49], ['partially-refunded', 29], ['refunded', 0]]), short(tutor.orders));
     expect(lifter.seed?.a > 0 && lifter.ben_done && lifter.dee_done && lifter.cal !== 'enrolled', short(lifter));
     expect(seed.existing > 0 && same(seed.active, []), short(seed));
 });
 
 const start = await snapshot();
 const EXPECT = {
-    tutor: { courses: 3, sections: 3, lessons: 4, students: 3, completed_lessons: 6, completed_courses: 1 },
-    lifterlms: { courses: 3, sections: 3, lessons: 4, students: 3, completed_lessons: 5, completed_courses: 2 },
+    tutor: { courses: 3, sections: 3, lessons: 4, students: 3, completed_lessons: 6, completed_courses: 1, orders: 3, revenue_cents: 7800 },
+    lifterlms: { courses: 3, sections: 3, lessons: 4, students: 3, completed_lessons: 5, completed_courses: 2, orders: 0, revenue_cents: 0 },
 };
 
 await check('with both found, the check asks which one, and LearnDash isn\'t found', async () => {
@@ -313,7 +364,7 @@ await check('with both found, the check asks which one, and LearnDash isn\'t fou
 });
 
 async function detail() {
-    return php(`global $wpdb; $p = $wpdb->prefix;
+    return php(String.raw`global $wpdb; $p = $wpdb->prefix;
         $courses = $wpdb->get_results("SELECT id, title, privacy, status FROM {$p}fcom_spaces WHERE type = 'course' ORDER BY id", ARRAY_A);
         $out = [];
         foreach ($courses as $c) {
@@ -330,7 +381,7 @@ async function detail() {
         echo json_encode(['courses' => $out, 'feeding' => $video('Feeding the starter'), 'brushes' => $video('Your brushes')]);`);
 }
 
-async function switchFrom(from, expected, verify) {
+async function switchFrom(from, expected, verify, more = async () => {}) {
     await check(`${from}: the check counts what will come across and changes nothing`, async () => {
         const dry = await wp(`wp anypress course switch --from=${from} --dry-run --format=json --user=admin`);
         keep(`${from}-dry-run.json`, dry);
@@ -364,6 +415,8 @@ async function switchFrom(from, expected, verify) {
         expect(same(d.courses['Existing course'].students, ['eve']), short(d.courses['Existing course']));
     });
 
+    await more();
+
     await check(`${from}: running again is refused; undo removes only what it added`, async () => {
         const again = await ability('anypress/switch-course', { from });
         expect(again.status === 409, `switch-course: HTTP ${again.status} ${short(again.data)}`);
@@ -374,6 +427,28 @@ async function switchFrom(from, expected, verify) {
         expect(same(undone.tables, start.tables), `left behind: ${short(rows(undone))} (before ${short(rows(start))})`);
         expect(undone.source === start.source, 'the source\'s data changed');
     });
+}
+
+/** FluentCart's orders, products, the course's paywall and FluentCart's own sales report after the Tutor LMS switch. */
+async function sales() {
+    return php(String.raw`global $wpdb; $p = $wpdb->prefix;
+        $orders = $wpdb->get_results("SELECT o.id, o.status, o.payment_status, o.payment_method, o.total_amount, o.total_paid, o.total_refund, o.created_at, o.refunded_at, c.email FROM {$p}fct_orders o JOIN {$p}fct_customers c ON c.id = o.customer_id ORDER BY o.created_at", ARRAY_A);
+        $items = $wpdb->get_results("SELECT order_id, post_id, title, unit_price, line_total, refund_total FROM {$p}fct_order_items ORDER BY id", ARRAY_A);
+        $txns = $wpdb->get_results("SELECT order_id, transaction_type, status, total, created_at FROM {$p}fct_order_transactions ORDER BY id", ARRAY_A);
+        $ops = $wpdb->get_results("SELECT order_id, emails_sent, sales_recorded FROM {$p}fct_order_operations ORDER BY id", ARRAY_A);
+        $product = $wpdb->get_row("SELECT p.ID, p.post_title, p.post_status, v.item_price FROM {$p}posts p JOIN {$p}fct_product_variations v ON v.post_id = p.ID WHERE p.post_type = 'fluent-products'", ARRAY_A);
+        $course = \FluentCommunity\Modules\Course\Model\Course::where('title', 'Sourdough Basics')->first();
+        $feed = $product ? \FluentCart\App\Models\ProductMeta::where('object_id', $product['ID'])->where('meta_key', 'fluent_community')->first() : null;
+        $req = new WP_REST_Request('GET', '/fluent-cart/v2/reports/fetch-top-sold-products');
+        $req->set_query_params(['params' => ['startDate' => '2026-01-01', 'endDate' => '2026-12-31']]);
+        $report = rest_get_server()->response_to_data(rest_do_request($req), false);
+        echo json_encode(compact('orders', 'items', 'txns', 'ops', 'product') + [
+            'paywall' => $course ? array_map('intval', (array) ($course->settings['cart_product_ids'] ?? [])) : null,
+            'show_paywalls' => $course->settings['show_paywalls'] ?? null,
+            'course_id' => $course ? (int) $course->id : 0,
+            'feed' => $feed ? $feed->meta_value : null,
+            'report' => $report,
+        ]);`);
 }
 
 await switchFrom('tutor', EXPECT.tutor, (d) => {
@@ -390,7 +465,29 @@ await switchFrom('tutor', EXPECT.tutor, (d) => {
     expect(bc.privacy === 'public' && same(bc.sections, { 'Week one': ['Flour published'] }) && same(bc.students, ['dee']) && same(bc.done, ['dee: Flour']), short(bc));
     expect(c.Pastry.status === 'draft' && same(c.Pastry.sections, []), short(c.Pastry));
     expect(d.feeding.includes('<!-- wp:embed') && d.feeding.includes('youtube.com/watch?v=dQw4w9WgXcQ') && d.feeding.includes('twice a day'), short(d.feeding));
-});
+}, () => check('tutor: paid orders are in FluentCart with their dates and refunds, the course sells through its paywall', async () => {
+    const s = await sales();
+    keep('tutor-sales.json', s);
+    const o = s.orders.map((r) => [r.email, r.status, r.payment_status, r.payment_method, +r.total_paid, +r.total_refund, r.created_at]);
+    expect(same(o, [
+        ['ana@example.com', 'completed', 'paid', 'stripe', 4900, 0, '2026-03-01 10:00:00'],
+        ['ben@example.com', 'completed', 'partially_refunded', 'paypal', 3900, 1000, '2026-04-10 12:00:00'],
+        ['cal@example.com', 'canceled', 'refunded', 'stripe', 4900, 4900, '2026-05-01 08:00:00'],
+    ]), `orders ${short(o)}`);
+    expect(s.orders[2].refunded_at === '2026-05-02 08:00:00', short(s.orders[2]));
+    expect(s.items.length === 3 && s.items.every((i) => +i.post_id === +s.product.ID && i.title === 'Sourdough Basics' && +i.unit_price === 4900), short(s.items));
+    const t = s.txns.map((r) => [r.transaction_type, r.status, +r.total, r.created_at]);
+    expect(same(t, [
+        ['charge', 'succeeded', 4900, '2026-03-01 10:00:00'],
+        ['charge', 'succeeded', 3900, '2026-04-10 12:00:00'], ['refund', 'refunded', 1000, '2026-04-12 09:00:00'],
+        ['charge', 'succeeded', 4900, '2026-05-01 08:00:00'], ['refund', 'refunded', 4900, '2026-05-02 08:00:00'],
+    ]), `transactions ${short(t)}`);
+    expect(s.ops.length === 3 && s.ops.every((r) => +r.emails_sent === 1 && +r.sales_recorded === 1), `no purchase event left to fire: ${short(s.ops)}`);
+    expect(s.product.post_title === 'Sourdough Basics' && s.product.post_status === 'publish' && +s.product.item_price === 3900, short(s.product));
+    expect(same(s.paywall, [+s.product.ID]) && s.show_paywalls === 'yes', `paywall ${short(s.paywall)} ${s.show_paywalls}`);
+    expect(s.feed?.enabled === 'yes' && (s.feed.course_ids || []).map(Number).includes(s.course_id) && s.feed.event_trigger.includes('order_paid_done'), `feed ${short(s.feed)}`);
+    expect(JSON.stringify(s.report).includes('Sourdough Basics'), `FluentCart's top sold products report: ${short(s.report)}`);
+}));
 
 await switchFrom('lifterlms', EXPECT.lifterlms, (d) => {
     const c = d.courses;
