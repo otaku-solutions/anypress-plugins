@@ -124,7 +124,6 @@ class LifterCourses extends CourseSource
             'meta_query' => $meta, // phpcs:ignore WordPress.DB.SlowDBQuery -- one admin run.
             'orderby' => ['date' => 'ASC', 'ID' => 'ASC'],
             'numberposts' => -1,
-            'suppress_filters' => true,
         ]);
 
         return array_values(array_filter($posts, fn ($post) => in_array($post->post_status, $statuses, true)));
