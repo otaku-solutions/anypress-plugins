@@ -48,9 +48,24 @@ class CourseSales
      */
     public static function counts(array $sales): array
     {
-        $paid = array_sum(array_map(fn ($order) => $order['total'] - $order['refunded'], $sales['orders']));
+        $paid = array_sum(array_map(fn ($order) => self::currency($order, $sales) === self::store_currency() ? $order['total'] - $order['refunded'] : 0, $sales['orders']));
 
         return ['orders' => count($sales['orders']), 'revenue_cents' => (int) $paid, 'orders_left' => (int) $sales['left']];
+    }
+
+    /**
+     * The currency a sale was made in: its own, else the source's, else the store's. Revenue is only compared in the
+     * store's currency, since amounts in different currencies don't add up.
+     */
+    private static function currency(array $sale, array $sales): string
+    {
+        foreach ([$sale['currency'] ?? '', $sales['currency'] ?? '', self::store_currency()] as $code) {
+            if ((string) $code !== '') {
+                return strtoupper((string) $code);
+            }
+        }
+
+        return '';
     }
 
     /** Warnings for the check, when the source has sales. */
@@ -105,7 +120,7 @@ class CourseSales
 
         return [
             'orders' => (int) Order::query()->count(),
-            'revenue_cents' => (int) Order::query()->sum('total_paid') - (int) Order::query()->sum('total_refund'),
+            'revenue_cents' => (int) Order::query()->where('currency', self::store_currency())->sum('total_paid') - (int) Order::query()->where('currency', self::store_currency())->sum('total_refund'),
         ];
     }
 
@@ -117,25 +132,24 @@ class CourseSales
      */
     public static function carry(array $sales, array $courses, string $source, array &$state, callable $save): void
     {
-        $state['sales'] = ['products' => [], 'customers' => [], 'orders' => [], 'recount' => []];
-        $currency = $sales['currency'] !== '' ? strtoupper($sales['currency']) : self::store_currency();
+        $state['sales'] = ['products' => [], 'customers' => [], 'orders' => [], 'recount' => [], 'no_buyer' => 0];
         foreach ($sales['orders'] as $sale) {
             $items = array_values(array_filter($sale['items'], fn ($item) => isset($courses[$item['course']])));
             if (!$items) {
                 continue;
             }
-            $customer = self::customer((int) $sale['user_id'], $state);
+            $customer = self::customer((int) $sale['user_id'], $state, $save);
             if (!$customer) {
+                // The buyer's WordPress account is gone, so there is no one to give the order to.
+                $state['sales']['no_buyer']++;
                 continue;
             }
             foreach ($items as $item) {
                 if (!isset($state['sales']['products'][$item['course']])) {
-                    $state['sales']['products'][$item['course']] = self::product($courses[$item['course']]);
-                    $save();
+                    self::product($courses[$item['course']], (int) $item['course'], $state, $save);
                 }
             }
-            $order = self::order($sale, $items, $customer, $currency, $source, $state['sales']['products']);
-            $state['sales']['orders'][] = $order;
+            self::order($sale, $items, $customer, self::currency($sale, $sales), $source, $state, $save);
             $state['sales']['recount'][] = $customer;
             $save();
         }
@@ -149,12 +163,19 @@ class CourseSales
         $save();
     }
 
-    /** One order with its items, charge and refunds; returns its id. */
-    private static function order(array $sale, array $items, int $customer, string $currency, string $source, array $products): int
+    /** One order with its items, charge and refunds, recorded for undo before its items are written. */
+    private static function order(array $sale, array $items, int $customer, string $currency, string $source, array &$state, callable $save): void
     {
+        $products = $state['sales']['products'];
         $refunded = min((int) $sale['refunded'], (int) $sale['total']);
         $payment = $refunded <= 0 ? 'paid' : ($refunded >= (int) $sale['total'] ? 'refunded' : 'partially_refunded');
         $last_refund = $sale['refunds'] ? max(array_column($sale['refunds'], 'date')) : null;
+        $refunds = $sale['refunds'];
+        $listed = array_sum(array_map(fn ($refund) => (int) $refund['amount'], $refunds));
+        if ($refunded > $listed) {
+            // The source holds a refunded total without the refund itself: the rest as one refund, on the latest date known.
+            $refunds[] = ['amount' => $refunded - $listed, 'date' => $last_refund ?: $sale['date'], 'reason' => __('Refund total from the source, without its own date', 'anypress-client')];
+        }
         $order = Order::create([
             'status' => $payment === 'refunded' ? 'canceled' : 'completed',
             'type' => 'payment',
@@ -180,6 +201,8 @@ class CourseSales
             'config' => ['moved_from' => $source, 'source_order_id' => $sale['id']],
         ]);
         $order_id = (int) $order->id;
+        $state['sales']['orders'][] = $order_id;
+        $save();
         // Its receipt has been sent and its sale recorded long ago: opening it now must not fire a purchase event.
         OrderOperation::query()->where('order_id', $order_id)->update(['created_via' => 'migration', 'emails_sent' => 1, 'sales_recorded' => 1]);
         $left = $refunded;
@@ -209,11 +232,9 @@ class CourseSales
             ]);
         }
         self::transaction($order_id, 'charge', 'succeeded', (int) $sale['total'], $sale['date'], $sale, $currency);
-        foreach ($sale['refunds'] as $refund) {
+        foreach ($refunds as $refund) {
             self::transaction($order_id, 'refund', 'refunded', (int) $refund['amount'], $refund['date'], $sale, $currency, (string) $refund['reason']);
         }
-
-        return $order_id;
     }
 
     private static function transaction(int $order_id, string $type, string $status, int $total, string $date, array $sale, string $currency, string $reason = ''): void
@@ -237,7 +258,7 @@ class CourseSales
      * The course's product, made and linked by FluentCommunity's own paywall routes: published with a paywall on the
      * course for a published course, else a draft.
      */
-    private static function product(array $course): array
+    private static function product(array $course, int $source_id, array &$state, callable $save): void
     {
         $made = self::call('POST', '/products/create', ['title' => $course['title'], 'price' => $course['price'] / 100]);
         $id = (int) ($made['product']['ID'] ?? $made['product']['id'] ?? 0);
@@ -245,7 +266,9 @@ class CourseSales
             throw new \RuntimeException(sprintf('FluentCommunity made no product for "%s".', esc_html($course['title'])));
         }
         $variation = \FluentCart\App\Models\ProductVariation::where('post_id', $id)->orderBy('id')->first();
-        $product = ['product' => $id, 'variation' => $variation ? (int) $variation->id : 0, 'paywall' => false];
+        // Recorded at once, so undo finds the product even if linking it to the course fails.
+        $state['sales']['products'][$source_id] = ['product' => $id, 'variation' => $variation ? (int) $variation->id : 0, 'paywall' => false];
+        $save();
         if ($course['status'] === 'published' && $course['privacy'] === 'private') {
             self::call('POST', "/spaces/{$course['id']}/paywalls", ['cart_product_id' => $id]);
             // The lock screen shows paywalls only when the course says so (the Paywall tab's switch).
@@ -257,16 +280,15 @@ class CourseSales
                 'course_type' => 'self_paced',
                 'settings' => ['show_paywalls' => 'yes', 'show_lessons' => 'yes'],
             ]);
-            $product['paywall'] = true;
+            $state['sales']['products'][$source_id]['paywall'] = true;
+            $save();
         } elseif ($course['status'] !== 'published') {
             wp_update_post(['ID' => $id, 'post_status' => 'draft']);
         }
-
-        return $product;
     }
 
     /** The buyer's FluentCart customer: theirs if they have one, else a new one (remembered for undo). */
-    private static function customer(int $user_id, array &$state): int
+    private static function customer(int $user_id, array &$state, callable $save): int
     {
         $user = get_userdata($user_id);
         if (!$user) {
@@ -284,6 +306,7 @@ class CourseSales
             'status' => 'active',
         ]);
         $state['sales']['customers'][] = (int) $made->id;
+        $save();
 
         return (int) $made->id;
     }
@@ -298,7 +321,20 @@ class CourseSales
         $customers = array_map('intval', (array) ($sales['customers'] ?? []));
         $products = array_values(array_filter(array_map(fn ($p) => (int) ($p['product'] ?? 0), (array) ($sales['products'] ?? []))));
         if (!self::fluentcart_active()) {
+            if ($orders || $customers || $products) {
+                throw new \RuntimeException(esc_html__('FluentCart is off, so the orders, customers and products this switch added to it can\'t be taken out. Turn FluentCart on and undo again.', 'anypress-client'));
+            }
+
             return ['orders' => 0, 'customers' => 0, 'products' => 0];
+        }
+        // FluentCart won't delete a product with an order on hold or processing (a checkout made since the switch).
+        // Stop before anything changes, so undo can run again once those orders are dealt with.
+        if ($products) {
+            $open = array_map('intval', Order::query()->whereIn('status', ['on-hold', 'processing'])->pluck('id')->toArray());
+            $open = array_diff($open, $orders);
+            if ($open && OrderItem::query()->whereIn('post_id', $products)->whereIn('order_id', $open)->exists()) {
+                throw new \RuntimeException(esc_html__('A course product this switch made has an order on hold or processing in FluentCart. Complete or cancel that order, then undo again.', 'anypress-client'));
+            }
         }
         $removed = [
             'orders' => $orders ? Order::whereIn('id', $orders)->count() : 0,
@@ -314,17 +350,29 @@ class CourseSales
             OrderOperation::whereIn('order_id', $orders)->delete();
             Order::whereIn('id', $orders)->delete();
         }
-        if ($customers) {
-            Customer::whereIn('id', $customers)->delete();
+        $kept = array_diff(array_map('intval', (array) ($sales['recount'] ?? [])), $customers);
+        foreach ($customers as $id) {
+            // A customer the switch made who has bought something since keeps their record.
+            if (Order::query()->where('customer_id', $id)->exists()) {
+                $kept[] = $id;
+                $removed['customers']--;
+            } else {
+                Customer::where('id', $id)->delete();
+            }
         }
         foreach ($products as $id) {
-            // All of the product's meta: the paywall link and FluentCommunity's created_from note, which FluentCart's
-            // own product delete leaves behind.
+            if (get_post($id) === null) {
+                continue;
+            }
+            $deleted = \FluentCart\Api\Resource\ProductResource::delete($id);
+            if (is_wp_error($deleted)) {
+                $removed['products']--;
+                continue;
+            }
+            // The paywall link and FluentCommunity's created_from note, which FluentCart's own product delete leaves.
             ProductMeta::where('object_id', $id)->where(fn ($q) => $q->where('object_type', 'product_integration')->orWhere(fn ($n) => $n->whereNull('object_type')->where('meta_key', 'created_from')))->delete();
-            \FluentCart\Api\Resource\ProductResource::delete($id);
         }
-        $kept = array_diff(array_map('intval', (array) ($sales['recount'] ?? [])), $customers);
-        foreach ($kept as $id) {
+        foreach (array_unique($kept) as $id) {
             $found = Customer::find($id);
             if ($found) {
                 $found->recountStat();

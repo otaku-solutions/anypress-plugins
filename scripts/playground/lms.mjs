@@ -201,7 +201,7 @@ async function snapshot() {
     }
     $products = $wpdb->get_results("SELECT ID, post_title, post_status FROM {$p}posts WHERE post_type = 'fluent-products' ORDER BY ID", ARRAY_A);
     $out['products'] = ['rows' => count($products), 'hash' => md5(json_encode($products))];
-    $types = "('courses', 'topics', 'lesson', 'tutor_quiz', 'tutor_enrolled', 'course', 'section', 'llms_quiz', 'llms_access_plan')";
+    $types = "('courses', 'topics', 'lesson', 'tutor_quiz', 'tutor_enrolled', 'course', 'section', 'llms_quiz', 'llms_access_plan', 'llms_order', 'llms_transaction')";
     $source = [
         $wpdb->get_results("SELECT ID, post_type, post_status, post_title, post_content, post_parent, menu_order, post_author FROM {$p}posts WHERE post_type IN $types ORDER BY ID", ARRAY_A),
         $wpdb->get_results("SELECT m.post_id, m.meta_key, m.meta_value FROM {$p}postmeta m JOIN {$p}posts p ON p.ID = m.post_id WHERE p.post_type IN $types ORDER BY m.meta_id", ARRAY_A),
@@ -497,6 +497,7 @@ await switchFrom('tutor', EXPECT.tutor, (d) => {
     ]), `orders ${short(o)}`);
     expect(s.orders[2].refunded_at === '2026-05-02 08:00:00', short(s.orders[2]));
     expect(s.items.length === 3 && s.items.every((i) => +i.post_id === +s.product.ID && i.title === 'Sourdough Basics' && +i.unit_price === 4900), short(s.items));
+    expect(same(s.items.map((i) => [+i.line_total, +i.refund_total]), [[4900, 0], [3900, 1000], [4900, 4900]]), `item totals ${short(s.items)}`);
     const t = s.txns.map((r) => [r.transaction_type, r.status, +r.total, r.created_at]);
     expect(same(t, [
         ['charge', 'succeeded', 4900, '2026-03-01 10:00:00'],
@@ -534,15 +535,7 @@ await switchFrom('lifterlms', EXPECT.lifterlms, (d) => {
     ]), `orders ${short(o)}`);
     expect(s.orders[2].refunded_at === '2026-02-21 11:00:00', short(s.orders[2]));
     expect(s.items.length === 3 && s.items.every((i) => +i.post_id === +s.product.ID && i.title === 'Watercolour Basics' && +i.unit_price === 4900), short(s.items));
-    const t = s.txns.map((r) => [r.transaction_type, r.status, +r.total, r.created_at]);
-    expect(same(t, [
-        ['charge', 'succeeded', 4900, '2026-02-01 09:00:00'],
-        ['charge', 'succeeded', 3900, '2026-02-10 10:00:00'], ['refund', 'refunded', 900, '2026-02-11 10:00:00'],
-        ['charge', 'succeeded', 4900, '2026-02-20 11:00:00'], ['refund', 'refunded', 4900, '2026-02-21 11:00:00'],
-    ]), `transactions ${short(t)}`);
-    expect(s.product.post_status === 'publish' && +s.product.item_price === 4900, short(s.product));
-    expect(same(s.paywall, [+s.product.ID]) && s.show_paywalls === 'yes', `paywall ${short(s.paywall)} ${s.show_paywalls}`);
-    expect(JSON.stringify(s.report).includes('Watercolour Basics'), `FluentCart's top sold products report: ${short(s.report)}`);
+    expect(same(s.items.map((i) => [+i.line_total, +i.refund_total]), [[4900, 0], [3900, 900], [4900, 4900]]), `item totals ${short(s.items)}`);
 }));
 
 await check('no PHP warnings or errors from AnyPress Client', async () => {

@@ -185,7 +185,11 @@ class CourseImport extends NativeImport
             };
             CourseSales::carry($sales, $moved, self::LABELS[$source], $state, $save);
             /* translators: 1: a number of orders, 2: a number of products. */
-            $state['fixed'][] = sprintf(__('%1$d past orders are in FluentCart, with %2$d course products linked to their courses.', 'anypress-client'), count($state['sales']['orders']), count($state['sales']['products']));
+            $state['fixed'][] = sprintf(__('%1$d past orders are in FluentCart, with %2$d course products linked to their courses.', 'anypress-client'), count($state['sales']['orders']), count(array_filter($state['sales']['products'], fn ($product) => !empty($product['paywall']))));
+            if ($state['sales']['no_buyer']) {
+                /* translators: %d: a number of orders. */
+                $state['fixed'][] = sprintf(_n('%d paid order stayed behind because its buyer\'s account no longer exists.', '%d paid orders stayed behind because their buyers\' accounts no longer exist.', (int) $state['sales']['no_buyer'], 'anypress-client'), (int) $state['sales']['no_buyer']);
+            }
         }
 
         return $state;

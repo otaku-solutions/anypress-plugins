@@ -66,7 +66,9 @@ class TutorCourses extends CourseSource
                 $rows = (array) $wpdb->get_results($wpdb->prepare('SELECT * FROM %i WHERE order_id = %d ORDER BY id', $wpdb->prefix . 'tutor_order_items', (int) $order->id)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- see the class comment.
                 foreach ($rows as $row) {
                     if (!isset($courses[(int) $row->item_id])) {
-                        continue;
+                        // A line for a course that's gone (or not a course): the order's totals can't be split, so it stays.
+                        $items = [];
+                        break;
                     }
                     $paid = array_values(array_filter([(string) $row->discount_price, (string) $row->sale_price], fn ($value) => $value !== '' && is_numeric($value)));
                     $items[] = [

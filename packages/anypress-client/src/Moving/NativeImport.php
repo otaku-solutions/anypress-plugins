@@ -286,7 +286,12 @@ abstract class NativeImport
             return new WP_Error('anypress_import_busy', __('This switch is already running on this website. Try again in a few minutes.', 'anypress-client'), ['status' => 409]);
         }
         try {
-            $removed = $this->remove($state, $dry_run);
+            try {
+                $removed = $this->remove($state, $dry_run);
+            } catch (\RuntimeException $error) {
+                // Refused before anything changed: the undo record stays, so Undo can run again once fixed.
+                return new WP_Error('anypress_import_undo_blocked', $error->getMessage(), ['status' => 409]);
+            }
             if (!$dry_run) {
                 delete_option($this->option());
             }

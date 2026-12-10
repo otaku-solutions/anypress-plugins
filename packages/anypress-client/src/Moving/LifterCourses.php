@@ -48,7 +48,7 @@ class LifterCourses extends CourseSource
             if (get_post_meta($plan, '_llms_is_free', true) === 'yes' || (int) get_post_meta($plan, '_llms_frequency', true) > 0) {
                 continue;
             }
-            $sale = get_post_meta($plan, '_llms_on_sale', true) === 'yes' ? (float) get_post_meta($plan, '_llms_sale_price', true) : 0.0;
+            $sale = self::on_sale($plan) ? (float) get_post_meta($plan, '_llms_sale_price', true) : 0.0;
             $prices[] = self::cents($sale > 0 ? $sale : get_post_meta($plan, '_llms_price', true));
         }
 
@@ -59,7 +59,7 @@ class LifterCourses extends CourseSource
     {
         $out = ['currency' => strtoupper((string) get_option('lifterlms_currency', 'USD')), 'left' => 0, 'orders' => []];
         $courses = array_flip(array_map(fn ($post) => (int) $post->ID, self::course_posts('course')));
-        $orders = self::with_status('llms_order', ['llms-completed', 'llms-refunded', 'llms-active', 'llms-expired', 'llms-pending-cancel', 'llms-cancelled'], []);
+        $orders = self::with_status('llms_order', ['llms-completed', 'llms-refunded', 'llms-active', 'llms-on-hold', 'llms-expired', 'llms-pending-cancel', 'llms-cancelled'], []);
         foreach ($orders as $order) {
             $id = (int) $order->ID;
             $txns = self::transactions($id);
@@ -86,6 +86,7 @@ class LifterCourses extends CourseSource
             $method = sanitize_key((string) get_post_meta($id, '_llms_payment_gateway', true));
             $out['orders'][] = [
                 'id' => $id,
+                'currency' => strtoupper((string) get_post_meta($id, '_llms_currency', true)),
                 'user_id' => (int) get_post_meta($id, '_llms_user_id', true),
                 'date' => (string) $txns[0]->post_date_gmt,
                 'method' => in_array($method, ['stripe', 'paypal'], true) ? $method : 'offline_payment',
@@ -102,6 +103,28 @@ class LifterCourses extends CourseSource
         }
 
         return $out;
+    }
+
+    /** Whether the plan's sale is on now: switched on, and inside its start and end dates when it has them. */
+    private static function on_sale(int $plan): bool
+    {
+        if (get_post_meta($plan, '_llms_on_sale', true) !== 'yes') {
+            return false;
+        }
+        // LifterLMS's own rule (LLMS_Access_Plan::is_on_sale()): from midnight on the start day to the end of the end
+        // day, in the site's time; a start it can't read counts as none, an end it can't read means no sale.
+        $now = (int) current_time('timestamp');
+        $start = (string) get_post_meta($plan, '_llms_sale_start', true);
+        $end = (string) get_post_meta($plan, '_llms_sale_end', true);
+        $start = $start !== '' ? strtotime($start) : false;
+        $end = $end !== '' ? strtotime($end) : null;
+        if ($end === false) {
+            return false;
+        }
+        $start = $start ? strtotime('midnight', $start) : 0;
+        $end = $end ? strtotime('tomorrow', $end) : 0;
+
+        return (!$start || $now > $start) && (!$end || $now < $end);
     }
 
     /** The order's payments that went through (paid or later refunded), oldest first. */

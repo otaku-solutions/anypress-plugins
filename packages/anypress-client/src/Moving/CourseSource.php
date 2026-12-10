@@ -47,8 +47,8 @@ abstract class CourseSource
     /**
      * The plugin's paid orders for its courses, for FluentCart (see CourseSales):
      * ['currency' => code or '', 'left' => paid orders that aren't for a course, 'orders' => [[
-     *   'id', 'user_id', 'date' (GMT), 'method', 'method_title', 'transaction', all amounts in cents:
-     *   'subtotal', 'discount', 'tax', 'total', 'refunded',
+     *   'id', 'user_id', 'date' (GMT), 'currency' (the order's own code, optional), 'method', 'method_title', 'transaction', all amounts in cents:
+     *   'subtotal', 'discount', 'tax', 'total', 'refunded', with orders holding a line that can't come across left out (in 'left'),
      *   'refunds' => [['amount', 'date', 'reason'], ..], 'items' => [['course' => source course id, 'title', 'price', 'total'], ..],
      * ], ..]]. Empty where the plugin doesn't sell through a checkout of its own.
      */
@@ -169,7 +169,7 @@ abstract class CourseSource
         return self::posts(['post_type' => $type]);
     }
 
-    /** An amount in the store's currency, as whole cents. */
+    /** An amount as whole cents. */
     protected static function cents($amount): int
     {
         return (int) round(((float) $amount) * 100);
