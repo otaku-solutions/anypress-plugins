@@ -99,7 +99,7 @@ class MemberPressSales
         if ($sales['test']) {
             $warnings[] = sprintf(
                 /* translators: %d: a number of payments. */
-                _n('%d payment was taken on a gateway in test mode, so it isn\'t a sale and stays behind.', '%d payments were taken on a gateway in test mode, so they aren\'t sales and stay behind.', (int) $sales['test'], 'anypress-client'),
+                _n('%d payment is on a gateway that is in test mode now, so it stays behind as a test payment. If that gateway also took live payments, switch it to live first so they come across.', '%d payments are on a gateway that is in test mode now, so they stay behind as test payments. If that gateway also took live payments, switch it to live first so they come across.', (int) $sales['test'], 'anypress-client'),
                 (int) $sales['test']
             );
         }

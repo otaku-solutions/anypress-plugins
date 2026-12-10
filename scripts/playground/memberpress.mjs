@@ -496,7 +496,7 @@ await check('sales check: every completed or refunded payment comes across, a te
     // ana, cal, dee 20.00 each, ben 22.00 x2, eve's 20.00 refunded, fay's 22.00 on PayPal.
     expect(c.payments === 7 && c.revenue_cents === 12600, short(c));
     expect(dry.preflight.warnings.some((w) => w.includes('7 past MemberPress payments come into FluentCart')), short(dry.preflight.warnings));
-    expect(dry.preflight.warnings.some((w) => w.includes('1 payment was taken on a gateway in test mode')), short(dry.preflight.warnings));
+    expect(dry.preflight.warnings.some((w) => w.includes('1 payment is on a gateway that is in test mode now')), short(dry.preflight.warnings));
     expect(!dry.lost.some((l) => l.includes('Past payments stay')), short(dry.lost));
     const both = await wp(`wp anypress memberpress switch --map=${MAP} --sales --billing --dry-run --format=json --user=admin`);
     const b = both.preflight.sources.memberpress.counts;
