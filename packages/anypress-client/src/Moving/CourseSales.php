@@ -92,12 +92,16 @@ class CourseSales
             $plugin
         )];
         $store = self::store_currency();
-        if ($sales['currency'] !== '' && $store !== '' && strcasecmp($sales['currency'], $store) !== 0) {
+        $currencies = array_unique(array_map(fn ($sale) => self::currency($sale, $sales), $sales['orders']));
+        foreach ($currencies as $currency) {
+            if ($currency === '' || $store === '' || strcasecmp($currency, $store) === 0) {
+                continue;
+            }
             $warnings[] = sprintf(
                 /* translators: 1: a plugin name, 2 and 3: currency codes such as USD. */
                 __('%1$s sold in %2$s and FluentCart is set to %3$s. The orders keep %2$s; set FluentCart\'s currency to %2$s first if the reports should add them up with new sales.', 'anypress-client'),
                 $plugin,
-                $sales['currency'],
+                $currency,
                 $store
             );
         }

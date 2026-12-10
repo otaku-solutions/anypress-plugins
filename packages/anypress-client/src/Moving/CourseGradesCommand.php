@@ -23,7 +23,7 @@ class CourseGradesCommand
      * ## OPTIONS
      *
      * [--from=<plugin>]
-     * : tutor, lifterlms or learndash, when more than one is here.
+     * : tutor or lifterlms, when both are here.
      *
      * ## EXAMPLES
      *

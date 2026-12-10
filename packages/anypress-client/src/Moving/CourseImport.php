@@ -196,9 +196,14 @@ class CourseImport extends NativeImport
 
         $buyers = CourseBuyers::buyers($sales, $moved);
         if ($buyers && CourseBuyers::fluentcrm_active()) {
-            CourseBuyers::tag($buyers, array_map(fn ($course) => (string) $course['title'], $moved), $state, $save);
+            $tagged = CourseBuyers::tag($buyers, array_map(fn ($course) => (string) $course['title'], $moved), $state, $save);
             /* translators: %d: a number of buyers. */
-            $state['fixed'][] = sprintf(_n('%d buyer is tagged with the course they bought in FluentCRM.', '%d buyers are tagged with the courses they bought in FluentCRM.', count($buyers), 'anypress-client'), count($buyers));
+            $state['fixed'][] = sprintf(_n('%d buyer is tagged with the course they bought in FluentCRM.', '%d buyers are tagged with the courses they bought in FluentCRM.', count($tagged), 'anypress-client'), count($tagged));
+            $skipped = array_diff(array_map('intval', array_keys($buyers)), $tagged);
+            if ($skipped) {
+                /* translators: %s: a list of user ids. */
+                $state['fixed'][] = sprintf(__('These buyers weren\'t tagged because FluentCRM couldn\'t make a contact for them (their account has no email address, or it no longer exists): user %s.', 'anypress-client'), implode(', ', $skipped));
+            }
         }
 
         return $state;
@@ -369,6 +374,12 @@ class CourseImport extends NativeImport
         return array_map(fn ($reader) => self::LABELS[array_search($reader, $this->readers, true)], array_filter($this->readers, fn ($reader) => $reader->found()));
     }
 
+    /** Course plugins here whose grades can be read (Tutor LMS and LifterLMS; LearnDash's aren't read yet). */
+    public function grades_sources(): array
+    {
+        return array_diff_key($this->found_sources(), ['learndash' => true]);
+    }
+
     /**
      * The grades CSV (see CourseGrades) from one course plugin: the one named, or the only one here.
      *
@@ -376,7 +387,7 @@ class CourseImport extends NativeImport
      */
     public function grades(string $from = '')
     {
-        $found = array_keys($this->found_sources());
+        $found = array_keys($this->grades_sources());
         if ($from === '' && count($found) === 1) {
             $from = $found[0];
         }

@@ -282,6 +282,13 @@ class MemberPressImport extends NativeImport
     protected function remove(array $state, bool $dry_run): array
     {
         $removed = ['access' => 0, 'spaces' => 0, 'contacts' => 0, 'tags' => 0];
+        // Past orders first: undo can refuse there (FluentCart off, or an order open on a product), and must refuse
+        // before members lose access. They may also use billing's products, which billing's undo then takes out.
+        if (isset($state['sales'])) {
+            foreach (CourseSales::remove((array) $state['sales'], $dry_run) as $item => $count) {
+                $removed['fluentcart_past_' . $item] = $count;
+            }
+        }
         $made = array_map('intval', array_values((array) ($state['spaces'] ?? [])));
         foreach ((array) ($state['joined'] ?? []) as [$space, $user_id]) {
             $member = self::rows('fcom_space_user', 'space_id = %d AND user_id = %d', [(int) $space, (int) $user_id]);
@@ -296,12 +303,6 @@ class MemberPressImport extends NativeImport
         // Profiles FluentCommunity made for the members as they joined; ones that were there before stay.
         if (isset($state['profiles_before'])) {
             $removed['profiles'] = self::delete_in('fcom_xprofile', 'user_id', array_diff(self::profile_ids(), array_map('intval', (array) $state['profiles_before'])), $dry_run);
-        }
-        // Past orders first: they may use billing's products, which billing's undo then takes out.
-        if (isset($state['sales'])) {
-            foreach (CourseSales::remove((array) $state['sales'], $dry_run) as $item => $count) {
-                $removed['fluentcart_past_' . $item] = $count;
-            }
         }
         if (isset($state['billing'])) {
             foreach (MemberPressBilling::remove((array) $state['billing'], $dry_run) as $item => $count) {
@@ -365,7 +366,11 @@ class MemberPressImport extends NativeImport
         $skip = [];
         if ($this->billing) {
             foreach (MemberPressBilling::stripe_subscriptions()['by_membership'] as $items) {
-                $skip = array_merge($skip, array_column($items, 'id'));
+                foreach ($items as $item) {
+                    if ($item['first']) {
+                        $skip[] = $item['first']['id'];
+                    }
+                }
             }
         }
 

@@ -14,8 +14,10 @@ namespace AnyPressClient\Moving;
  * membership's Stripe subscriptions, the sales use billing's product, and each moved subscription's first payment is
  * left to billing's parent order, so it isn't counted twice.
  *
- * MemberPress keeps no refund date, so a refund is dated the day of its payment. Payments taken on a gateway in test
- * mode aren't sales and stay behind.
+ * MemberPress keeps no refund date, so a refund is dated the day of its payment. MemberPress doesn't record whether a
+ * payment was made in test mode, only its gateway, so each gateway's current mode decides: payments on a gateway in
+ * test mode now stay behind. The check says so, and asks the owner to delete old test payments in MemberPress first if
+ * a gateway was ever in test mode and is live now.
  */
 class MemberPressSales
 {
@@ -24,23 +26,21 @@ class MemberPressSales
      * ['currency', 'left', 'test', 'orders' => [...], 'memberships' => id => ['id', 'title', 'price', 'interval']].
      * Each item's 'course' is the membership id.
      *
-     * @param int[] $skip MemberPress subscription ids whose first payment billing's parent order already records
+     * @param int[] $skip MemberPress payment ids billing's parent orders already record
      */
     public static function payments(array $skip = []): array
     {
         $options = (array) get_option('mepr_options', []);
         $out = ['currency' => strtoupper((string) ($options['currency_code'] ?? 'USD')), 'left' => 0, 'test' => 0, 'orders' => [], 'memberships' => []];
         $gateways = self::gateways($options);
-        $first = array_fill_keys(array_map('intval', $skip), true);
+        $skip = array_fill_keys(array_map('intval', $skip), true);
         foreach (self::rows() as $row) {
             $gateway = $gateways[(string) $row->gateway] ?? ['method' => 'offline_payment', 'title' => ucwords(str_replace(['-', '_'], ' ', (string) $row->gateway)), 'test' => false];
             if ($gateway['test']) {
                 $out['test']++;
                 continue;
             }
-            $subscription = (int) ($row->subscription_id ?? 0);
-            if ($subscription && isset($first[$subscription])) {
-                unset($first[$subscription]);
+            if (isset($skip[(int) $row->id])) {
                 continue;
             }
             $amount = self::cents($row->amount);
@@ -60,7 +60,7 @@ class MemberPressSales
                 'transaction' => (string) $row->trans_num,
                 'subtotal' => $amount,
                 'discount' => 0,
-                'tax' => isset($row->tax_amount) ? self::cents($row->tax_amount) : max(0, $total - $amount),
+                'tax' => isset($row->tax_amount) && (float) $row->tax_amount > 0 ? self::cents($row->tax_amount) : max(0, $total - $amount),
                 'total' => $total,
                 'refunded' => $row->status === 'refunded' ? $total : 0,
                 'refunds' => [],
@@ -95,7 +95,7 @@ class MemberPressSales
                 'anypress-client'
             ),
             count($sales['orders'])
-        )];
+        ), __('MemberPress doesn\'t record whether a payment was made in test mode, so each gateway\'s current mode decides. If a gateway that is live now was ever in test mode, delete its test payments in MemberPress first so they don\'t come across as sales.', 'anypress-client')];
         if ($sales['test']) {
             $warnings[] = sprintf(
                 /* translators: %d: a number of payments. */

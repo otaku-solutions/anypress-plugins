@@ -115,7 +115,7 @@ class ImportAbilities
             'category' => SiteAbilities::CATEGORY,
             'input_schema' => [
                 'type' => 'object',
-                'properties' => ['from' => ['type' => 'string', 'default' => '', 'description' => 'The course plugin (tutor, lifterlms or learndash), when more than one is here.']],
+                'properties' => ['from' => ['type' => 'string', 'default' => '', 'description' => 'The course plugin (tutor or lifterlms), when both are here.']],
                 'additionalProperties' => false,
                 'default' => [],
             ],

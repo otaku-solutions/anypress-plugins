@@ -360,6 +360,7 @@ $ben = get_user_by('login', 'ben')->ID; $dee = get_user_by('login', 'dee')->ID; 
 $gold = (int) $wpdb->get_var("SELECT ID FROM {$p}posts WHERE post_type = 'memberpressproduct' AND post_title = 'Gold'");
 $silver = (int) $wpdb->get_var("SELECT ID FROM {$p}posts WHERE post_type = 'memberpressproduct' AND post_title = 'Silver'");
 $wpdb->update("{$p}mepr_subscriptions", ['tax_amount' => 2, 'total' => 22], ['subscr_id' => 'sub_test_ben']);
+$wpdb->update("{$p}mepr_transactions", ['total' => 22], ['subscription_id' => 1]); // Ben's payments carry the tax too
 update_user_meta($ben, '_mepr_stripe_customer_id_stripe_abc123', 'cus_test_ben');
 // Every two weeks: FluentCart has no such interval. And one on PayPal.
 $wpdb->insert("{$p}mepr_subscriptions", ['user_id' => $dee, 'product_id' => $silver, 'subscr_id' => 'sub_test_dee', 'gateway' => 'stripe', 'price' => 9, 'total' => 9, 'period' => 2, 'period_type' => 'weeks', 'status' => 'active', 'created_at' => gmdate('Y-m-d H:i:s')]);
@@ -400,6 +401,9 @@ await check('billing switch: a FluentCart subscription with the same Stripe subs
     expect(fc.sub.vendor_customer_id === 'cus_test_ben' && fc.sub.billing_interval === 'monthly', short(fc.sub));
     expect(Number(fc.sub.recurring_amount) === 2000 && Number(fc.sub.recurring_total) === 2200 && fc.sub.next_billing_date, short(fc.sub));
     expect(fc.order.mode === 'test' && fc.order.type === 'subscription' && Number(fc.order.total_amount) === 2200, short(fc.order));
+    // The parent order is Ben's first payment as paid (40 days ago, with its transaction number), not today.
+    const first = await php(`global $wpdb; echo json_encode($wpdb->get_row("SELECT created_at, trans_num FROM {$wpdb->prefix}mepr_transactions WHERE subscription_id = 1 ORDER BY created_at, id LIMIT 1", ARRAY_A));`);
+    expect(fc.order.created_at === first.created_at && JSON.parse(fc.order.config || '{}').memberpress_transaction === first.trans_num, `${short(fc.order)} vs ${short(first)}`);
     expect(fc.product.title === 'Gold' && fc.product.status === 'draft', short(fc.product));
     expect(Number(fc.variation.item_price) === 2000 && fc.variation.payment_type === 'subscription', short(fc.variation));
     expect(fc.customer.email === 'ben@example.com', short(fc.customer));
@@ -489,14 +493,14 @@ await check('sales check: every completed or refunded payment comes across, a te
     const dry = await wp(`wp anypress memberpress switch --map=${MAP} --sales --dry-run --format=json --user=admin`);
     keep('sales-dry-run.json', dry);
     const c = dry.preflight.sources.memberpress.counts;
-    // ana, ben x2, cal, dee 20.00 each, eve's 20.00 refunded, fay's 22.00 on PayPal.
-    expect(c.payments === 7 && c.revenue_cents === 12200, short(c));
+    // ana, cal, dee 20.00 each, ben 22.00 x2, eve's 20.00 refunded, fay's 22.00 on PayPal.
+    expect(c.payments === 7 && c.revenue_cents === 12600, short(c));
     expect(dry.preflight.warnings.some((w) => w.includes('7 past MemberPress payments come into FluentCart')), short(dry.preflight.warnings));
     expect(dry.preflight.warnings.some((w) => w.includes('1 payment was taken on a gateway in test mode')), short(dry.preflight.warnings));
     expect(!dry.lost.some((l) => l.includes('Past payments stay')), short(dry.lost));
     const both = await wp(`wp anypress memberpress switch --map=${MAP} --sales --billing --dry-run --format=json --user=admin`);
     const b = both.preflight.sources.memberpress.counts;
-    expect(b.payments === 6 && b.revenue_cents === 10200 && b.stripe_subscriptions === 1, `with billing, Ben's first payment is billing's order: ${short(b)}`);
+    expect(b.payments === 6 && b.revenue_cents === 10400 && b.stripe_subscriptions === 1, `with billing, Ben's first payment is billing's order: ${short(b)}`);
     expect(same(await pastOrders(), salesStart), 'something changed');
 });
 
@@ -521,6 +525,23 @@ await check('sales switch: FluentCart orders with dates, amounts, methods and th
     expect(orders.every((o) => o.payment_method === 'paypal' || o.payment_method === 'stripe'), short(orders.map((o) => o.payment_method)));
     const after = await snapshot();
     expect(after.mail === mail && after.source === salesSource, `email ${mail} -> ${after.mail}, or MemberPress's data changed`);
+});
+
+await check('a refused sales undo (an open order on a moved product) keeps members\' space access', async () => {
+    const members = () => php(`global $wpdb; echo json_encode(['n' => (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}fcom_space_user")]);`);
+    const before = await members();
+    // A checkout made since the switch, still processing, on one of the products the switch made.
+    const open = await php(`global $wpdb; $p = $wpdb->prefix;
+        $product = (int) $wpdb->get_var("SELECT i.post_id FROM {$p}fct_order_items i JOIN {$p}fct_orders o ON o.id = i.order_id WHERE o.config LIKE '%moved_from%' LIMIT 1");
+        $wpdb->insert("{$p}fct_orders", ['status' => 'processing', 'customer_id' => 0, 'created_at' => current_time('mysql', true), 'updated_at' => current_time('mysql', true)]);
+        $order = (int) $wpdb->insert_id;
+        $wpdb->insert("{$p}fct_order_items", ['order_id' => $order, 'post_id' => $product, 'quantity' => 1]);
+        echo json_encode(['order' => $order, 'item' => (int) $wpdb->insert_id, 'product' => $product]);`);
+    const text = await wp('wp anypress memberpress switch --undo --user=admin');
+    await php(`global $wpdb; $wpdb->delete("{$wpdb->prefix}fct_order_items", ['id' => ${open.item}]); $wpdb->delete("{$wpdb->prefix}fct_orders", ['id' => ${open.order}]); echo json_encode(['ok' => true]);`);
+    const after = await members();
+    expect(open.product > 0 && String(text).includes('on hold or processing'), `${short(open)} ${String(text).slice(0, 300)}`);
+    expect(before.n > 0 && after.n === before.n, `space members ${before.n} -> ${after.n}`);
 });
 
 await check('sales undo takes the orders, customers and products back out', async () => {

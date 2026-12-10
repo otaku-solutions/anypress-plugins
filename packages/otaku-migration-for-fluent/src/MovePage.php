@@ -403,7 +403,7 @@ class MovePage
     private function grades_form(): void
     {
         $course = $this->imports['course'] ?? null;
-        $sources = $course instanceof CourseImport ? $course->found_sources() : [];
+        $sources = $course instanceof CourseImport ? $course->grades_sources() : [];
         if (!$sources) {
             return;
         }

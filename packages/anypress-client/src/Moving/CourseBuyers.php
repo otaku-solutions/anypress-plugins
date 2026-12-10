@@ -53,7 +53,7 @@ class CourseBuyers
             return [];
         }
         if (!self::fluentcrm_active()) {
-            return [__('FluentCRM isn\'t active, so buyers aren\'t tagged. Turn FluentCRM on and run this again to tag each buyer with the course they bought.', 'anypress-client')];
+            return [__('FluentCRM isn\'t active, so buyers aren\'t tagged. Turn FluentCRM on before you switch to tag each buyer with the course they bought; once the switch has run, undo it and switch again to add the tags.', 'anypress-client')];
         }
 
         return [sprintf(
@@ -82,9 +82,11 @@ class CourseBuyers
      * @param array    $titles  Source course id => course title.
      * @param array    $state   The switch's state; $state['crm'] records what was made.
      * @param callable $save    Saves the state.
+     * @return int[] User ids of the buyers tagged. A buyer FluentCRM can't make a contact for (no email) isn't.
      */
-    public static function tag(array $buyers, array $titles, array &$state, callable $save): void
+    public static function tag(array $buyers, array $titles, array &$state, callable $save): array
     {
+        $done = [];
         $state['crm'] = ['tags' => [], 'contacts' => [], 'tagged' => []];
         if (!defined('FLUENTCRM_DISABLE_TAG_LIST_EVENTS')) {
             define('FLUENTCRM_DISABLE_TAG_LIST_EVENTS', true); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- FluentCRM's own switch for imports.
@@ -127,7 +129,10 @@ class CourseBuyers
                 }
             }
             $contact->attachTags($ids);
+            $done[] = (int) $user_id;
         }
+
+        return $done;
         $save();
     }
 
