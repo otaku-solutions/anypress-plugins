@@ -19,6 +19,8 @@ use FluentCart\App\Models\ProductMeta;
  * with a FluentCart integration feed, so a new purchase enrols the buyer and a refund takes access away, and the
  * course's lock screen offers it. A course that wasn't published gets its product as a draft and no paywall.
  *
+ * MemberPress's past payments come through here too (MemberPressSales), with a draft product per membership instead.
+ *
  * Each paid order (refunded ones too) becomes a FluentCart order through FluentCart's models, with its original date,
  * amounts, payment method and refunds: a charge transaction, one refund transaction per refund, and the order's
  * operations row marked as already emailed and recorded, so opening its receipt later sends nothing and fires no
@@ -127,10 +129,13 @@ class CourseSales
     /**
      * Makes the products, customers and orders.
      *
-     * @param array    $courses source course id => ['id' => FluentCommunity course id, 'title', 'description', 'privacy', 'status', 'price' (cents)]
-     * @param callable $save    saves $state
+     * @param array         $courses source course id => ['id' => FluentCommunity course id, 'title', 'description', 'privacy', 'status', 'price' (cents)]
+     * @param callable      $save    saves $state
+     * @param callable|null $make    for sales of something other than a course (a MemberPress membership): given the
+     *                               $courses entry, returns its FluentCart ['product', 'variation', 'shared' => true when
+     *                               undo must leave the product, as it belongs to another part of the switch]
      */
-    public static function carry(array $sales, array $courses, string $source, array &$state, callable $save): void
+    public static function carry(array $sales, array $courses, string $source, array &$state, callable $save, ?callable $make = null): void
     {
         $state['sales'] = ['products' => [], 'customers' => [], 'orders' => [], 'recount' => [], 'no_buyer' => 0];
         foreach ($sales['orders'] as $sale) {
@@ -145,7 +150,13 @@ class CourseSales
                 continue;
             }
             foreach ($items as $item) {
-                if (!isset($state['sales']['products'][$item['course']])) {
+                if (isset($state['sales']['products'][$item['course']])) {
+                    continue;
+                }
+                if ($make) {
+                    $state['sales']['products'][$item['course']] = $make($courses[$item['course']]) + ['paywall' => false];
+                    $save();
+                } else {
                     self::product($courses[$item['course']], (int) $item['course'], $state, $save);
                 }
             }
@@ -319,7 +330,7 @@ class CourseSales
     {
         $orders = array_map('intval', (array) ($sales['orders'] ?? []));
         $customers = array_map('intval', (array) ($sales['customers'] ?? []));
-        $products = array_values(array_filter(array_map(fn ($p) => (int) ($p['product'] ?? 0), (array) ($sales['products'] ?? []))));
+        $products = array_values(array_filter(array_map(fn ($p) => empty($p['shared']) ? (int) ($p['product'] ?? 0) : 0, (array) ($sales['products'] ?? []))));
         if (!self::fluentcart_active()) {
             if ($orders || $customers || $products) {
                 throw new \RuntimeException(esc_html__('FluentCart is off, so the orders, customers and products this switch added to it can\'t be taken out. Turn FluentCart on and undo again.', 'anypress-client'));

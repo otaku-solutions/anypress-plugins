@@ -26,6 +26,11 @@ class ImportAbilities
         foreach ($this->imports as $import) {
             $this->register_one($import);
         }
+        foreach ($this->imports as $import) {
+            if ($import instanceof CourseImport) {
+                $this->register_grades($import);
+            }
+        }
     }
 
     private function register_one(NativeImport $import): void
@@ -40,7 +45,7 @@ class ImportAbilities
             'circle' => __('a Circle community into an empty FluentCommunity, through Circle\'s Admin API with the community\'s Admin V2 token (discussion spaces with their members and moderators, space groups, topics, posts, comments and replies, and course spaces as courses with their sections, lessons and students; members become WordPress users)', 'anypress-client'),
             'skool' => __('a Skool group\'s members into FluentCommunity, from the members CSV its admin exports from Skool\'s Members tab (pass the file\'s contents as csv): members become WordPress users (no email is sent) and join one space or course, are tagged "Skool member" in FluentCRM, and their answers to the membership questions go into FluentCRM custom fields; rows without an email are reported and skipped. The classroom and posts have no export and are rebuilt', 'anypress-client'),
             'calendly' => __('a Calendly account into FluentBooking, through Calendly\'s API with a personal access token (availability schedules, event types as booking types on the administrator\'s calendar, and upcoming bookings with each invitee\'s details and meeting link; no booking email is sent)', 'anypress-client'),
-            'memberpress' => __('MemberPress memberships into FluentCommunity access: everyone with an active membership joins the space or course it is mapped to (or a new private space named after it), with a FluentCRM tag and end date; with billing, active Stripe subscriptions move to FluentCart and keep renewing in Stripe, other payments stay in MemberPress', 'anypress-client'),
+            'memberpress' => __('MemberPress memberships into FluentCommunity access: everyone with an active membership joins the space or course it is mapped to (or a new private space named after it), with a FluentCRM tag and end date; with billing, active Stripe subscriptions move to FluentCart and keep renewing in Stripe; with sales, past payments come into FluentCart as orders for its reports', 'anypress-client'),
         ][$import->key()] ?? '';
         $labels = [
             'support' => [__('Check the support switch', 'anypress-client'), __('Bring help desk tickets into Fluent Support', 'anypress-client')],
@@ -97,6 +102,30 @@ class ImportAbilities
                 // Not destructive: the switch only adds, and undo deletes only what the switch itself added (as the
                 // shop and CRM switches do). The REST run route takes POST for it.
                 'annotations' => ['readonly' => false, 'destructive' => false, 'idempotent' => true],
+            ],
+        ]);
+    }
+
+    /** anypress/course-grades: the course grades CSV (see CourseGrades). Reads only. */
+    private function register_grades(CourseImport $import): void
+    {
+        wp_register_ability(SiteAbilities::CATEGORY . '/course-grades', [
+            'label' => __('Get course grades', 'anypress-client'),
+            'description' => __('Returns quiz scores and assignment submissions from Tutor LMS, LifterLMS or LearnDash data on this website as CSV text (columns: Course, Student, Email, Type, Item, Date, Score, Result, Submission), one row per quiz attempt or submission. FluentCommunity has no place for them, so the course switch leaves them in the course plugin\'s data. Changes nothing.', 'anypress-client'),
+            'category' => SiteAbilities::CATEGORY,
+            'input_schema' => [
+                'type' => 'object',
+                'properties' => ['from' => ['type' => 'string', 'default' => '', 'description' => 'The course plugin (tutor, lifterlms or learndash), when more than one is here.']],
+                'additionalProperties' => false,
+                'default' => [],
+            ],
+            'output_schema' => ['type' => 'object'],
+            'execute_callback' => fn ($input = null) => $import->grades(self::from($input)),
+            'permission_callback' => fn () => current_user_can('manage_options'),
+            'meta' => [
+                'show_in_rest' => true,
+                'mcp' => ['public' => true, 'type' => 'tool'],
+                'annotations' => ['readonly' => true, 'destructive' => false, 'idempotent' => true],
             ],
         ]);
     }

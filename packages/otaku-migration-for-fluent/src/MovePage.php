@@ -8,6 +8,7 @@ if (!defined('ABSPATH')) {
 
 use OtakuMigration\Lib\Crm\CrmSwitch;
 use OtakuMigration\Lib\Forms\FormsSwitch;
+use OtakuMigration\Lib\Moving\CourseImport;
 use OtakuMigration\Lib\Moving\NativeImport;
 use OtakuMigration\Lib\Shop\ShopSwitch;
 use WP_Error;
@@ -22,6 +23,7 @@ class MovePage
     private const SLUG = 'otaku-migration-for-fluent';
     private const ACTION = 'otaku_migration';
     private const RESULT = 'otaku_migration_result_';
+    private const GRADES = 'otaku_migration_grades';
 
     private FormsSwitch $forms;
     private ShopSwitch $shop;
@@ -39,6 +41,29 @@ class MovePage
         }
         add_action('admin_menu', [$this, 'menu']);
         add_action('admin_post_' . self::ACTION, [$this, 'handle']);
+        add_action('admin_post_' . self::GRADES, [$this, 'grades']);
+    }
+
+    /**
+     * Sends the course grades CSV (quiz scores and assignment submissions from the course plugin's own data) as a
+     * download. It is built for this request only; nothing is saved.
+     */
+    public function grades(): void
+    {
+        if (!current_user_can('manage_options')) {
+            wp_die(esc_html__('Only an administrator can download grades.', 'otaku-migration-for-fluent'), 403);
+        }
+        check_admin_referer(self::GRADES);
+        $course = $this->imports['course'] ?? null;
+        $grades = $course instanceof CourseImport ? $course->grades(sanitize_key(wp_unslash($_POST['from'] ?? ''))) : null;
+        if (!is_array($grades)) {
+            wp_die(esc_html(is_wp_error($grades) ? $grades->get_error_message() : __('Unknown switch.', 'otaku-migration-for-fluent')), 400);
+        }
+        nocache_headers();
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="course-grades-' . sanitize_file_name($grades['source']) . '-' . gmdate('Y-m-d') . '.csv"');
+        echo $grades['csv']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a CSV file, not HTML; every cell is quoted (CourseGrades::csv()).
+        exit;
     }
 
     public function menu(): void
@@ -367,8 +392,31 @@ class MovePage
         if ($last) {
             $this->result($last['act'], $last['result']);
         }
+        if ($key === 'course') {
+            $this->grades_form();
+        }
         /* translators: %s: a WP-CLI command. */
         echo '<p class="otaku-migration-help">' . esc_html__('Take a backup before you switch.', 'otaku-migration-for-fluent') . ' ' . esc_html(sprintf(__('This switch also runs from WP-CLI as %s.', 'otaku-migration-for-fluent'), 'wp otaku-migration ' . $key . ' switch')) . '</p>';
+    }
+
+    /** The course grades download, for each course plugin found here. */
+    private function grades_form(): void
+    {
+        $course = $this->imports['course'] ?? null;
+        $sources = $course instanceof CourseImport ? $course->found_sources() : [];
+        if (!$sources) {
+            return;
+        }
+        echo '<div class="otaku-migration-panel"><h2>' . esc_html__('Grades', 'otaku-migration-for-fluent') . '</h2>';
+        echo '<p>' . esc_html__('FluentCommunity has no place for quiz scores or assignment submissions. Download them as a spreadsheet (CSV), one row per quiz attempt or submission, from the course plugin\'s data, which the switch leaves as it is.', 'otaku-migration-for-fluent') . '</p>';
+        foreach ($sources as $slug => $name) {
+            echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" class="otaku-migration-actions">';
+            wp_nonce_field(self::GRADES);
+            echo '<input type="hidden" name="action" value="' . esc_attr(self::GRADES) . '"><input type="hidden" name="from" value="' . esc_attr($slug) . '">';
+            /* translators: %s: a course plugin, such as Tutor LMS. */
+            echo '<button class="button">' . esc_html(sprintf(__('Download %s grades (CSV)', 'otaku-migration-for-fluent'), $name)) . '</button></form>';
+        }
+        echo '</div>';
     }
 
     /** The fields a switch takes besides its buttons: which plugin to move from, and any token, file or mapping. */
@@ -385,7 +433,10 @@ class MovePage
         }
         foreach ($this->fields($key) as $name => $schema) {
             if (($schema['type'] ?? '') === 'boolean') {
-                echo '<p><label><input type="checkbox" name="' . esc_attr($name) . '" value="1"> ' . esc_html__('Also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe (FluentCart must be active). PayPal and other gateways stay in MemberPress.', 'otaku-migration-for-fluent') . '</label></p>';
+                $label = $name === 'sales'
+                    ? __('Also bring past payments into FluentCart as orders, with their dates, amounts and refunds, so its reports show each membership\'s sales (FluentCart must be active).', 'otaku-migration-for-fluent')
+                    : __('Also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe (FluentCart must be active). PayPal and other gateways stay in MemberPress.', 'otaku-migration-for-fluent');
+                echo '<p><label><input type="checkbox" name="' . esc_attr($name) . '" value="1"> ' . esc_html($label) . '</label></p>';
                 continue;
             }
             if ($name === 'csv') {

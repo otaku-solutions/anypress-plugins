@@ -28,17 +28,43 @@ class LifterCourses extends CourseSource
 
     public function extra_counts(): array
     {
-        return ['quizzes' => self::count_posts('llms_quiz'), 'memberships' => self::count_posts('llms_membership')];
+        // Assignments are the LifterLMS Assignments add-on's llms_assignment posts.
+        return ['quizzes' => self::count_posts('llms_quiz'), 'assignments' => self::count_posts('llms_assignment'), 'memberships' => self::count_posts('llms_membership')];
     }
 
     public function lost(): array
     {
         return [
-            __('Quizzes, assignments, certificates and achievements. The lessons around them come across; quizzes and certificates have to be made again.', 'anypress-client'),
+            __('Quizzes, assignments (the LifterLMS Assignments add-on), certificates and achievements: the lessons around them come across, and they have to be made again. Quiz scores stay in LifterLMS\'s data and can be downloaded as a CSV (course grades).', 'anypress-client'),
             __('Payment plans and memberships. Students enrolled through a membership come across only where LifterLMS enrolled them in the course itself. One-time course orders come into FluentCart when it is active; payment plan and membership orders stay in LifterLMS.', 'anypress-client'),
             __('Drip schedules, prerequisites and course tracks.', 'anypress-client'),
             __('LifterLMS shortcodes and blocks inside lessons: check the lessons that used them.', 'anypress-client'),
         ];
+    }
+
+    public function grades(): array
+    {
+        $rows = [];
+        if (!self::has_table('lifterlms_quiz_attempts')) {
+            return $rows;
+        }
+        $courses = $this->courses();
+        global $wpdb;
+        // Finished attempts only; LifterLMS keeps the grade as a percentage.
+        $attempts = $wpdb->get_results($wpdb->prepare('SELECT student_id, quiz_id, lesson_id, end_date, status, grade FROM %i WHERE end_date IS NOT NULL ORDER BY end_date, id', $wpdb->prefix . 'lifterlms_quiz_attempts')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- LifterLMS's own table, read with LifterLMS off (see CourseSource::has_table()).
+        foreach ((array) $attempts as $attempt) {
+            $course = (int) get_post_meta((int) $attempt->lesson_id, '_llms_parent_course', true);
+            if (!isset($courses[$course])) {
+                continue;
+            }
+            $rows[] = [
+                'course' => $courses[$course]['title'], 'user_id' => (int) $attempt->student_id, 'type' => 'quiz',
+                'item' => (string) get_the_title((int) $attempt->quiz_id), 'date' => (string) $attempt->end_date,
+                'score' => $attempt->grade === null ? '' : round((float) $attempt->grade, 2) . '%', 'result' => (string) $attempt->status, 'answer' => '',
+            ];
+        }
+
+        return $rows;
     }
 
     public function price(int $course): int

@@ -363,6 +363,32 @@ class CourseImport extends NativeImport
         return $removed;
     }
 
+    /** Course plugins on this website with their names: slug => name. */
+    public function found_sources(): array
+    {
+        return array_map(fn ($reader) => self::LABELS[array_search($reader, $this->readers, true)], array_filter($this->readers, fn ($reader) => $reader->found()));
+    }
+
+    /**
+     * The grades CSV (see CourseGrades) from one course plugin: the one named, or the only one here.
+     *
+     * @return array{source: string, rows: int, csv: string}|\WP_Error
+     */
+    public function grades(string $from = '')
+    {
+        $found = array_keys($this->found_sources());
+        if ($from === '' && count($found) === 1) {
+            $from = $found[0];
+        }
+        if (!in_array($from, $found, true)) {
+            /* translators: %s: the list of sources. */
+            return new \WP_Error('anypress_grades_source', sprintf(__('Pick one course plugin with "from": %s.', 'anypress-client'), $found ? implode(', ', $found) : __('none is on this website', 'anypress-client')), ['status' => 400]);
+        }
+        $rows = $this->readers[$from]->grades();
+
+        return ['source' => $from, 'rows' => count($rows), 'csv' => CourseGrades::csv($rows)];
+    }
+
     protected function lost(string $source): array
     {
         return isset($this->readers[$source]) ? $this->readers[$source]->lost() : [];
