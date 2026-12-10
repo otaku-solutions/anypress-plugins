@@ -500,7 +500,8 @@ jobs:
     # online-store site type: a real browser adds to cart and places an order while a cookie-less visitor keeps getting
     # cached pages, and no saved page holds a shopper's details.
     name: Store page cache around FluentCart cart and checkout on WordPress Playground
-    runs-on: ubuntu-latest
+    # Playwright 1.63's --with-deps installs font packages ubuntu-26.04 (now ubuntu-latest on some runners) no longer has.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -553,7 +554,8 @@ jobs:
     # from the Offers screen, a real browser order sent to it, "No Thanks" keeping the receipt, and FluentCart's own
     # receipt page for products without a rule.
     name: anypress-client FluentCart Offers on WordPress Playground (online-store)
-    runs-on: ubuntu-latest
+    # Playwright 1.63's --with-deps installs font packages ubuntu-26.04 (now ubuntu-latest on some runners) no longer has.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
