@@ -433,7 +433,10 @@ class MovePage
         }
         foreach ($this->fields($key) as $name => $schema) {
             if (($schema['type'] ?? '') === 'boolean') {
-                echo '<p><label><input type="checkbox" name="' . esc_attr($name) . '" value="1"> ' . esc_html__('Also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe (FluentCart must be active). PayPal and other gateways stay in MemberPress.', 'otaku-migration-for-fluent') . '</label></p>';
+                $label = $name === 'sales'
+                    ? __('Also bring past payments into FluentCart as orders, with their dates, amounts and refunds, so its reports show each membership\'s sales (FluentCart must be active).', 'otaku-migration-for-fluent')
+                    : __('Also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe (FluentCart must be active). PayPal and other gateways stay in MemberPress.', 'otaku-migration-for-fluent');
+                echo '<p><label><input type="checkbox" name="' . esc_attr($name) . '" value="1"> ' . esc_html($label) . '</label></p>';
                 continue;
             }
             if ($name === 'csv') {

@@ -36,7 +36,8 @@ class ImportCommand
      * Calendly's API: availability schedules, event types as FluentBooking booking types and upcoming bookings.
      * memberpress: everyone with an active
      * MemberPress membership into the FluentCommunity space or course for it, tagged in FluentCRM; with --billing, active Stripe
-     * subscriptions move to FluentCart and keep renewing in Stripe; other payments stay.
+     * subscriptions move to FluentCart and keep renewing in Stripe; with --sales, past payments come into FluentCart's
+     * reports as orders.
      *
      * It checks first, holds back email while it runs, then shows what the source holds next to what came across.
      * The source plugin and its data are never changed. Run it as an administrator (--user=<admin login>).
@@ -64,6 +65,10 @@ class ImportCommand
      *
      * [--billing]
      * : memberpress only: also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe.
+     *
+     * [--sales]
+     * : memberpress only: also bring past payments into FluentCart as orders, with their dates, amounts and refunds,
+     * so FluentCart's reports show each membership's sales.
      *
      * [--dry-run]
      * : Only check and report what the switch would do. Changes nothing.
@@ -93,6 +98,7 @@ class ImportCommand
      *     wp anypress skool switch --user=admin --file=members.csv --space=12
      *     wp anypress memberpress switch --user=admin --map=12:5,14:9
      *     wp anypress memberpress switch --user=admin --billing --dry-run
+     *     wp anypress memberpress switch --user=admin --sales --billing
      *
      * @subcommand switch
      */
@@ -118,9 +124,10 @@ class ImportCommand
             $map[(int) $membership] = (int) $space;
         }
         $billing = (bool) WP_CLI\Utils\get_flag_value($assoc_args, 'billing', false);
+        $sales = (bool) WP_CLI\Utils\get_flag_value($assoc_args, 'sales', false);
         $csv = self::csv((string) WP_CLI\Utils\get_flag_value($assoc_args, 'file', ''));
         $space = (int) WP_CLI\Utils\get_flag_value($assoc_args, 'space', 0);
-        $this->import->configure(array_intersect_key(['token' => $token, 'map' => $map, 'billing' => $billing, 'csv' => $csv, 'space' => $space], $this->import->inputs()));
+        $this->import->configure(array_intersect_key(['token' => $token, 'map' => $map, 'billing' => $billing, 'sales' => $sales, 'csv' => $csv, 'space' => $space], $this->import->inputs()));
         $report = $undo ? $this->import->undo($dry_run) : $this->import->run($dry_run, $from);
         if (is_wp_error($report)) {
             $data = $report->get_error_data();
