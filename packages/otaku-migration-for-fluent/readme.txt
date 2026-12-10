@@ -21,7 +21,7 @@ Each switch copies one plugin's data into the Fluent plugin that replaces it, us
 * Help desk: Awesome Support, SupportCandy or JS Help Desk into Fluent Support.
 * Affiliates: AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into FluentAffiliate.
 * Community: BuddyPress or BuddyBoss into FluentCommunity.
-* Courses: LearnDash, Tutor LMS or LifterLMS into FluentCommunity courses, with students and their progress. Paid orders from Tutor LMS's own checkout come into FluentCart (when it is active) with their dates, amounts and refunds, so FluentCart's reports show each course's past sales, and each sold course gets a FluentCart product that enrols new buyers.
+* Courses: LearnDash, Tutor LMS or LifterLMS into FluentCommunity courses, with students and their progress. Paid one-time orders from Tutor LMS's and LifterLMS's own checkouts come into FluentCart (when it is active) with their dates, amounts and refunds, so FluentCart's reports show each course's past sales, and each sold course gets a FluentCart product that enrols new buyers.
 * Circle: a Circle community into FluentCommunity, through Circle's Admin API.
 * Skool: a Skool group's members into FluentCommunity, from the members CSV you export from the group's Members tab, with their answers to the membership questions in FluentCRM. Nothing signs in to Skool. Skool has no export for the classroom or posts, so those are rebuilt in FluentCommunity.
 * Calendly: a Calendly account into FluentBooking, through Calendly's API: availability schedules, event types and upcoming bookings.
@@ -57,7 +57,7 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 == Changelog ==
 
 = 1.8.0 =
-* Courses: paid orders from Tutor LMS's own checkout move into FluentCart with their original dates, amounts, payment method and refunds, without emails, so FluentCart's reports show each course's revenue and sales. Each sold course gets a FluentCart product at its current price, linked to the course through FluentCommunity's paywall. Undo removes the orders, the customers it added and the products.
+* Courses: paid one-time orders from Tutor LMS's and LifterLMS's own checkouts move into FluentCart with their original dates, amounts, payment method and refunds, without emails, so FluentCart's reports show each course's revenue and sales. Each sold course gets a FluentCart product at its current price, linked to the course through FluentCommunity's paywall. Undo removes the orders, the customers it added and the products.
 
 = 1.7.0 =
 * A new Tools > Migrate to Fluent page. Switches whose old plugin is on this site come first, then Circle, Skool and Calendly, which read an online service. The rest are folded under "Not on this site".

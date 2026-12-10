@@ -8,6 +8,10 @@ namespace AnyPressClient\Moving;
  * enrolments and progress in its own lifterlms_user_postmeta table, where the newest row for a user and a post counts.
  *
  * The outline maps one to one: each LifterLMS section becomes a section and its lessons that section's lessons.
+ *
+ * Sales: each order is an llms_order post (the course in _llms_product_id) and each payment an llms_transaction post
+ * pointing at it through _llms_order_id, with its refunds in _llms_refund_data. One-time orders for a course come
+ * across; payment plans and membership orders stay in LifterLMS.
  */
 class LifterCourses extends CourseSource
 {
@@ -31,10 +35,111 @@ class LifterCourses extends CourseSource
     {
         return [
             __('Quizzes, assignments, certificates and achievements. The lessons around them come across; quizzes and certificates have to be made again.', 'anypress-client'),
-            __('Access plans, prices and memberships. Students enrolled through a membership come across only where LifterLMS enrolled them in the course itself. Sell access to the courses with FluentCart instead.', 'anypress-client'),
+            __('Payment plans and memberships. Students enrolled through a membership come across only where LifterLMS enrolled them in the course itself. One-time course orders come into FluentCart when it is active; payment plan and membership orders stay in LifterLMS.', 'anypress-client'),
             __('Drip schedules, prerequisites and course tracks.', 'anypress-client'),
             __('LifterLMS shortcodes and blocks inside lessons: check the lessons that used them.', 'anypress-client'),
         ];
+    }
+
+    public function price(int $course): int
+    {
+        $prices = [];
+        foreach (self::plans($course) as $plan) {
+            if (get_post_meta($plan, '_llms_is_free', true) === 'yes' || (int) get_post_meta($plan, '_llms_frequency', true) > 0) {
+                continue;
+            }
+            $sale = get_post_meta($plan, '_llms_on_sale', true) === 'yes' ? (float) get_post_meta($plan, '_llms_sale_price', true) : 0.0;
+            $prices[] = self::cents($sale > 0 ? $sale : get_post_meta($plan, '_llms_price', true));
+        }
+
+        return $prices ? min($prices) : 0;
+    }
+
+    public function sales(): array
+    {
+        $out = ['currency' => strtoupper((string) get_option('lifterlms_currency', 'USD')), 'left' => 0, 'orders' => []];
+        $courses = array_flip(array_map(fn ($post) => (int) $post->ID, self::course_posts('course')));
+        $orders = self::with_status('llms_order', ['llms-completed', 'llms-refunded', 'llms-active', 'llms-expired', 'llms-pending-cancel', 'llms-cancelled'], []);
+        foreach ($orders as $order) {
+            $id = (int) $order->ID;
+            $txns = self::transactions($id);
+            if (!$txns) {
+                continue;
+            }
+            $course = (int) get_post_meta($id, '_llms_product_id', true);
+            if (!isset($courses[$course]) || get_post_meta($id, '_llms_order_type', true) !== 'single') {
+                $out['left']++;
+                continue;
+            }
+            $total = array_sum(array_map(fn ($txn) => self::cents(get_post_meta($txn->ID, '_llms_amount', true)), $txns));
+            $refunds = [];
+            foreach ($txns as $txn) {
+                foreach ((array) maybe_unserialize(get_post_meta($txn->ID, '_llms_refund_data', true)) as $refund) {
+                    $refund = (array) $refund;
+                    if ((float) ($refund['amount'] ?? 0) > 0) {
+                        $date = (string) ($refund['date'] ?? '');
+                        $refunds[] = ['amount' => self::cents($refund['amount']), 'date' => $date !== '' ? get_gmt_from_date($date) : $txn->post_date_gmt, 'reason' => ''];
+                    }
+                }
+            }
+            $original = self::cents(get_post_meta($id, '_llms_original_total', true));
+            $method = sanitize_key((string) get_post_meta($id, '_llms_payment_gateway', true));
+            $out['orders'][] = [
+                'id' => $id,
+                'user_id' => (int) get_post_meta($id, '_llms_user_id', true),
+                'date' => (string) $txns[0]->post_date_gmt,
+                'method' => in_array($method, ['stripe', 'paypal'], true) ? $method : 'offline_payment',
+                'method_title' => $method !== '' ? ucwords(str_replace(['-', '_'], ' ', $method)) : __('Offline payment', 'anypress-client'),
+                'transaction' => (string) get_post_meta($txns[0]->ID, '_llms_gateway_transaction_id', true),
+                'subtotal' => max($original, $total),
+                'discount' => max(0, $original - $total),
+                'tax' => 0,
+                'total' => $total,
+                'refunded' => min($total, array_sum(array_column($refunds, 'amount'))),
+                'refunds' => $refunds,
+                'items' => [['course' => $course, 'title' => (string) get_the_title($course), 'price' => max($original, $total), 'total' => $total]],
+            ];
+        }
+
+        return $out;
+    }
+
+    /** The order's payments that went through (paid or later refunded), oldest first. */
+    private static function transactions(int $order): array
+    {
+        return self::with_status('llms_transaction', ['llms-txn-succeeded', 'llms-txn-refunded'], [['key' => '_llms_order_id', 'value' => $order]]);
+    }
+
+    /**
+     * Posts of this type in one of these statuses, oldest first. With LifterLMS off its statuses aren't registered and
+     * WordPress's post query skips the status filter, so the statuses are checked here.
+     *
+     * @return \WP_Post[]
+     */
+    private static function with_status(string $type, array $statuses, array $meta): array
+    {
+        $posts = get_posts([
+            'post_type' => $type,
+            'post_status' => $statuses,
+            'meta_query' => $meta, // phpcs:ignore WordPress.DB.SlowDBQuery -- one admin run.
+            'orderby' => ['date' => 'ASC', 'ID' => 'ASC'],
+            'numberposts' => -1,
+            'suppress_filters' => true,
+        ]);
+
+        return array_values(array_filter($posts, fn ($post) => in_array($post->post_status, $statuses, true)));
+    }
+
+    /** The course's access plans, not in the bin. */
+    private static function plans(int $course): array
+    {
+        return get_posts([
+            'post_type' => 'llms_access_plan',
+            'post_status' => 'publish',
+            'meta_query' => [['key' => '_llms_product_id', 'value' => $course]], // phpcs:ignore WordPress.DB.SlowDBQuery -- one admin run.
+            'fields' => 'ids',
+            'numberposts' => -1,
+        ]);
     }
 
     protected function read(): array

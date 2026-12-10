@@ -112,11 +112,6 @@ class TutorCourses extends CourseSource
         return $out;
     }
 
-    private static function cents($amount): int
-    {
-        return (int) round(((float) $amount) * 100);
-    }
-
     protected function read(): array
     {
         $plan = [];

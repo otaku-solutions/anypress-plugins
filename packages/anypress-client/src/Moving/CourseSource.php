@@ -169,6 +169,12 @@ abstract class CourseSource
         return self::posts(['post_type' => $type]);
     }
 
+    /** An amount in the store's currency, as whole cents. */
+    protected static function cents($amount): int
+    {
+        return (int) round(((float) $amount) * 100);
+    }
+
     /*
      * LearnDash and LifterLMS also keep progress in a table of their own. Their functions that read it only load while
      * the plugin is on, and these readers work with it off, so those tables are read directly: read-only, prepared,
