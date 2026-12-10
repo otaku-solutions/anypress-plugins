@@ -366,8 +366,8 @@ await check('abilities: listed with all three safety hints', async () => {
     // check-shop and switch-shop (shop-switch.mjs), check-crm and switch-crm (crm-switch.mjs), and check- and switch-
     // support, affiliate and community (moving.mjs), check-course and switch-course (courses.mjs), and check-circle and
     // switch-circle (circle.mjs), check-skool and switch-skool (skool.mjs), check-calendly and switch-calendly (calendly.mjs), check-memberpress and
-    // switch-memberpress (memberpress.mjs), and get-languages and translate-page (languages.mjs).
-    expect(list.length === 48, `${list.length} abilities: ${list.map((a) => a.name).join(', ')}`);
+    // switch-memberpress (memberpress.mjs), course-grades (lms.mjs), and get-languages and translate-page (languages.mjs).
+    expect(list.length === 49, `${list.length} abilities: ${list.map((a) => a.name).join(', ')}`);
     const unsure = list.filter((a) => ['readonly', 'destructive', 'idempotent'].some((k) => typeof a.meta?.annotations?.[k] !== 'boolean'));
     expect(!unsure.length, `missing hints: ${unsure.map((a) => a.name).join(', ')}`);
 });
