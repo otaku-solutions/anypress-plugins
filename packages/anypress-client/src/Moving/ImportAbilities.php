@@ -111,7 +111,7 @@ class ImportAbilities
     {
         wp_register_ability(SiteAbilities::CATEGORY . '/course-grades', [
             'label' => __('Get course grades', 'anypress-client'),
-            'description' => __('Returns quiz scores and assignment submissions from Tutor LMS, LifterLMS or LearnDash data on this website as CSV text (columns: Course, Student, Email, Type, Item, Date, Score, Result, Submission), one row per quiz attempt or submission. FluentCommunity has no place for them, so the course switch leaves them in the course plugin\'s data. Changes nothing.', 'anypress-client'),
+            'description' => __('Returns quiz scores and assignment submissions from Tutor LMS or LifterLMS data on this website as CSV text (columns: Course, Student, Email, Type, Item, Date, Score, Result, Submission), one row per quiz attempt or submission. FluentCommunity has no place for them, so the course switch leaves them in the course plugin\'s data. Changes nothing.', 'anypress-client'),
             'category' => SiteAbilities::CATEGORY,
             'input_schema' => [
                 'type' => 'object',
