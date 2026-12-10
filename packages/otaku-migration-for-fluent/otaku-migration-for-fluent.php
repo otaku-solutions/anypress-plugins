@@ -4,7 +4,7 @@
 Plugin Name: Otaku Migration for Fluent
 Description: Moves your site's forms, shop, contacts, help desk, affiliates, community, courses and members into the Fluent plugins, with a check first and an undo after. Under Tools, Migrate to Fluent.
 Author: Otaku Solutions
-Version: 1.8.0
+Version: 1.9.0
 Author URI: https://otakusolutions.io
 Requires at least: 6.9
 Requires PHP: 8.1
@@ -17,7 +17,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('OTAKU_MIGRATION_VERSION', '1.8.0');
+define('OTAKU_MIGRATION_VERSION', '1.9.0');
 
 // Sites hosted by Otaku Solutions already have every switch in their client plugin (it defines this constant);
 // this plugin then stays out of the way.

@@ -173,6 +173,8 @@ class LifterCourses extends CourseSource
         }
         $enrolled = self::latest('_status', 'enrolled');
         $complete = self::latest('_is_complete', 'yes');
+        // LifterLMS dates an enrolment by its newest _start_date row (LLMS_Student::get_enrollment_date()).
+        $started = self::latest('_start_date');
         foreach ($courses as $course) {
             $id = (int) $course->ID;
             $sections = [];
@@ -182,20 +184,29 @@ class LifterCourses extends CourseSource
                     $sections[] = ['title' => (string) get_the_title($section), 'lessons' => $lessons];
                 }
             }
-            $students = self::real_users($enrolled[$id] ?? []);
+            $students = self::real_users(array_keys($enrolled[$id] ?? []));
             $completed = [];
+            $dates = ['enrolled' => [], 'lessons' => [], 'finished' => []];
             foreach (self::lesson_ids($sections) as $lesson) {
-                foreach (array_intersect($students, $complete[$lesson] ?? []) as $user_id) {
+                foreach (array_intersect_key($complete[$lesson] ?? [], array_flip($students)) as $user_id => $when) {
                     $completed[$user_id][] = $lesson;
+                    $dates['lessons'][$user_id][$lesson] = $when;
                 }
             }
             ksort($completed);
+            ksort($dates['lessons']);
+            foreach ($students as $user_id) {
+                $dates['enrolled'][$user_id] = $started[$id][$user_id] ?? $enrolled[$id][$user_id];
+            }
+            $finished = array_intersect_key($complete[$id] ?? [], array_flip($students));
+            $dates['finished'] = $finished;
             $plan[$id] = self::course_fields($course) + [
                 'privacy' => self::free($id) ? 'public' : 'private',
                 'sections' => $sections,
                 'students' => $students,
                 'completed' => $completed,
-                'finished' => array_values(array_intersect($students, $complete[$id] ?? [])),
+                'finished' => array_values(array_intersect($students, array_keys($finished))),
+                'dates' => $dates,
             ];
         }
 
@@ -213,21 +224,26 @@ class LifterCourses extends CourseSource
     }
 
     /**
-     * Users whose newest $key row for a post holds $value.
+     * Users whose newest $key row for a post holds $value (any value when $value is null), with that row's date, in
+     * site time as LifterLMS writes it.
      *
-     * @return array<int, int[]> post id => user ids.
+     * @return array<int, array<int, string>> post id => user id => date.
      */
-    private static function latest(string $key, string $value): array
+    private static function latest(string $key, ?string $value = null): array
     {
         global $wpdb;
-        $rows = $wpdb->get_results($wpdb->prepare('SELECT user_id, post_id, meta_value FROM %i WHERE meta_key = %s ORDER BY updated_date, meta_id', $wpdb->prefix . 'lifterlms_user_postmeta', $key)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- LifterLMS's own table, read with LifterLMS off (see CourseSource::has_table()).
+        $rows = $wpdb->get_results($wpdb->prepare('SELECT user_id, post_id, meta_value, updated_date FROM %i WHERE meta_key = %s ORDER BY updated_date, meta_id', $wpdb->prefix . 'lifterlms_user_postmeta', $key)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- LifterLMS's own table, read with LifterLMS off (see CourseSource::has_table()).
         $last = [];
         foreach ((array) $rows as $row) {
-            $last[(int) $row->post_id][(int) $row->user_id] = (string) $row->meta_value;
+            $last[(int) $row->post_id][(int) $row->user_id] = [(string) $row->meta_value, (string) $row->updated_date];
         }
         $out = [];
         foreach ($last as $post => $users) {
-            $out[$post] = array_keys(array_filter($users, fn ($v) => $v === $value));
+            foreach ($users as $user => [$held, $when]) {
+                if ($value === null || $held === $value) {
+                    $out[$post][$user] = $when;
+                }
+            }
         }
 
         return $out;

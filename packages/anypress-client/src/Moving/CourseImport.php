@@ -124,7 +124,7 @@ class CourseImport extends NativeImport
         $sales = [];
         foreach ($this->readers as $slug => $reader) {
             if ($reader->found()) {
-                $sales = array_merge($sales, CourseSales::warnings($reader->sales(), self::LABELS[$slug]));
+                $sales = array_merge($sales, CourseSales::warnings($reader->sales(), self::LABELS[$slug]), CourseBuyers::warnings($reader->sales(), $reader->courses()));
             }
         }
 
@@ -175,14 +175,16 @@ class CourseImport extends NativeImport
                     $skipped++;
                 }
             }
-            self::restore_progress($course_id, $lessons, $course['completed'], $course['finished']);
+            $dates = (array) ($course['dates'] ?? []);
+            self::date_enrolments($course_id, (array) ($dates['enrolled'] ?? []));
+            self::restore_progress($course_id, $lessons, $course['completed'], $course['finished'], $dates);
         }
         $state['skipped'] = $skipped;
         $sales = $this->readers[$source]->sales();
+        $save = function () use (&$state) {
+            update_option($this->option(), $state, false);
+        };
         if ($sales['orders'] && CourseSales::fluentcart_active()) {
-            $save = function () use (&$state) {
-                update_option($this->option(), $state, false);
-            };
             CourseSales::carry($sales, $moved, self::LABELS[$source], $state, $save);
             /* translators: 1: a number of orders, 2: a number of products. */
             $state['fixed'][] = sprintf(__('%1$d past orders are in FluentCart, with %2$d course products linked to their courses.', 'anypress-client'), count($state['sales']['orders']), count(array_filter($state['sales']['products'], fn ($product) => !empty($product['paywall']))));
@@ -190,6 +192,13 @@ class CourseImport extends NativeImport
                 /* translators: %d: a number of orders. */
                 $state['fixed'][] = sprintf(_n('%d paid order stayed behind because its buyer\'s account no longer exists.', '%d paid orders stayed behind because their buyers\' accounts no longer exist.', (int) $state['sales']['no_buyer'], 'anypress-client'), (int) $state['sales']['no_buyer']);
             }
+        }
+
+        $buyers = CourseBuyers::buyers($sales, $moved);
+        if ($buyers && CourseBuyers::fluentcrm_active()) {
+            CourseBuyers::tag($buyers, array_map(fn ($course) => (string) $course['title'], $moved), $state, $save);
+            /* translators: %d: a number of buyers. */
+            $state['fixed'][] = sprintf(_n('%d buyer is tagged with the course they bought in FluentCRM.', '%d buyers are tagged with the courses they bought in FluentCRM.', count($buyers), 'anypress-client'), count($buyers));
         }
 
         return $state;
@@ -228,30 +237,67 @@ class CourseImport extends NativeImport
     }
 
     /**
-     * Lessons each student finished, and courses they completed, recorded as FluentCommunity records them.
+     * Each student's enrolment dated when they enrolled in the source, as FluentCommunity's own LearnDash migration
+     * dates it (created_at, site time), so its student list, Insights and drip schedule count from then.
+     *
+     * @param array $enrolled User id => site time.
+     */
+    private static function date_enrolments(int $course_id, array $enrolled): void
+    {
+        foreach ($enrolled as $user_id => $when) {
+            if (self::is_time($when)) {
+                \FluentCommunity\App\Models\SpaceUserPivot::where('space_id', $course_id)->where('user_id', (int) $user_id)->update(['created_at' => $when]);
+            }
+        }
+    }
+
+    /**
+     * Lessons each student finished, and courses they completed, recorded as FluentCommunity records them, dated when
+     * the source says they happened (the time of the move where it kept no date).
      *
      * @param array $lessons   Source lesson id => FluentCommunity lesson id.
      * @param array $completed User id => source lesson ids they finished.
      * @param array $finished  User ids who completed the course.
+     * @param array $dates     The source's 'dates' (see CourseSource).
      */
-    private static function restore_progress(int $course_id, array $lessons, array $completed, array $finished): void
+    private static function restore_progress(int $course_id, array $lessons, array $completed, array $finished, array $dates = []): void
     {
         foreach ($completed as $user_id => $steps) {
             foreach ($steps as $step) {
                 if (isset($lessons[$step])) {
-                    \FluentCommunity\App\Models\Reaction::create([
+                    $reaction = new \FluentCommunity\App\Models\Reaction();
+                    $reaction->fill([
                         'user_id' => $user_id,
                         'object_id' => $lessons[$step],
                         'object_type' => 'lesson_completed',
                         'parent_id' => $course_id,
                         'type' => 'completed',
                     ]);
+                    $when = $dates['lessons'][$user_id][$step] ?? '';
+                    if (self::is_time($when)) {
+                        $reaction->created_at = $when;
+                        $reaction->updated_at = $when;
+                    }
+                    $reaction->save();
                 }
             }
         }
         foreach ($finished as $user_id) {
-            \FluentCommunity\App\Models\Activity::create(['feed_id' => $course_id, 'user_id' => $user_id, 'action_name' => 'course_completed']);
+            $activity = new \FluentCommunity\App\Models\Activity();
+            $activity->fill(['feed_id' => $course_id, 'user_id' => $user_id, 'action_name' => 'course_completed']);
+            $when = $dates['finished'][$user_id] ?? '';
+            if (self::is_time($when)) {
+                $activity->created_at = $when;
+                $activity->updated_at = $when;
+            }
+            $activity->save();
         }
+    }
+
+    /** Whether this is a site time a source gave ('Y-m-d H:i:s', not a zero date). */
+    public static function is_time($when): bool
+    {
+        return is_string($when) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $when) === 1 && !str_starts_with($when, '0000');
     }
 
     /**
@@ -280,8 +326,15 @@ class CourseImport extends NativeImport
     protected function remove(array $state, bool $dry_run): array
     {
         $removed = array_fill_keys(['courses', 'sections', 'lessons', 'students', 'completed_lessons', 'completed_courses'], 0);
+        if (isset($state['crm'])) {
+            // Refuses (before anything changes) when FluentCRM is off and something was added there.
+            CourseBuyers::remove((array) $state['crm'], true);
+        }
         if (isset($state['sales'])) {
             $removed += CourseSales::remove((array) $state['sales'], $dry_run);
+        }
+        if (isset($state['crm'])) {
+            $removed += CourseBuyers::remove((array) $state['crm'], $dry_run);
         }
         foreach (array_map('intval', (array) ($state['courses'] ?? [])) as $course_id) {
             if (!self::count('fcom_spaces', "id = %d AND type = 'course'", [$course_id])) {

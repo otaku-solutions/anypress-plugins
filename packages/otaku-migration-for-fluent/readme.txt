@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.8.0
+Stable tag: 1.9.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -21,7 +21,7 @@ Each switch copies one plugin's data into the Fluent plugin that replaces it, us
 * Help desk: Awesome Support, SupportCandy or JS Help Desk into Fluent Support.
 * Affiliates: AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into FluentAffiliate.
 * Community: BuddyPress or BuddyBoss into FluentCommunity.
-* Courses: LearnDash, Tutor LMS or LifterLMS into FluentCommunity courses, with students and their progress. Paid one-time orders from Tutor LMS's and LifterLMS's own checkouts come into FluentCart (when it is active) with their dates, amounts and refunds, so FluentCart's reports show each course's past sales, and each sold course gets a FluentCart product that enrols new buyers.
+* Courses: LearnDash, Tutor LMS or LifterLMS into FluentCommunity courses, with students and their progress. Paid one-time orders from Tutor LMS's and LifterLMS's own checkouts come into FluentCart (when it is active) with their dates, amounts and refunds, so FluentCart's reports show each course's past sales, and each sold course gets a FluentCart product that enrols new buyers. Students keep their enrolment and completion dates, and buyers are tagged in FluentCRM.
 * Circle: a Circle community into FluentCommunity, through Circle's Admin API.
 * Skool: a Skool group's members into FluentCommunity, from the members CSV you export from the group's Members tab, with their answers to the membership questions in FluentCRM. Nothing signs in to Skool. Skool has no export for the classroom or posts, so those are rebuilt in FluentCommunity.
 * Calendly: a Calendly account into FluentBooking, through Calendly's API: availability schedules, event types and upcoming bookings.
@@ -55,6 +55,9 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.9.0 =
+* Courses: students moved from Tutor LMS or LifterLMS keep the dates they enrolled, finished each lesson and finished the course, so FluentCommunity's student list, Insights and drip schedule count from then. When FluentCRM is active, each buyer who kept a course is tagged "Bought: <course>", without starting tag automations; buyers who aren't contacts yet are added as transactional contacts. Undo takes the tags and those contacts out again.
 
 = 1.8.0 =
 * Courses: paid one-time orders from Tutor LMS's and LifterLMS's own checkouts move into FluentCart with their original dates, amounts, payment method and refunds, without emails, so FluentCart's reports show each course's revenue and sales. Each sold course gets a FluentCart product at its current price, linked to the course through FluentCommunity's paywall. Undo removes the orders, the customers it added and the products.

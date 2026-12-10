@@ -129,27 +129,46 @@ class TutorCourses extends CourseSource
             // Active enrolments only: a pending one waits on payment, a cancelled one was taken back.
             // Tutor LMS's "completed" status isn't registered with WordPress while Tutor LMS is off, so WordPress can't
             // filter on it: take every enrolment that isn't in the bin and keep the completed ones.
-            $enrolments = get_posts(['post_type' => 'tutor_enrolled', 'post_parent' => $id, 'post_status' => 'any', 'numberposts' => -1, 'no_found_rows' => true]);
-            $students = self::real_users(array_map(fn ($post) => (int) $post->post_author, array_filter($enrolments, fn ($post) => $post->post_status === 'completed')));
+            $enrolments = get_posts(['post_type' => 'tutor_enrolled', 'post_parent' => $id, 'post_status' => 'any', 'numberposts' => -1, 'no_found_rows' => true, 'orderby' => 'date', 'order' => 'ASC']);
+            $active = array_filter($enrolments, fn ($post) => $post->post_status === 'completed');
+            $students = self::real_users(array_map(fn ($post) => (int) $post->post_author, $active));
+            $dates = ['enrolled' => [], 'lessons' => [], 'finished' => []];
+            foreach ($active as $post) {
+                // The newest active enrolment counts, as in Tutor LMS's own student list.
+                $dates['enrolled'][(int) $post->post_author] = (string) $post->post_date;
+            }
             $completed = [];
             $lesson_ids = self::lesson_ids($sections);
             if ($students && $lesson_ids) {
-                // Tutor LMS marks a finished lesson with a user meta key per lesson.
+                // Tutor LMS marks a finished lesson with a user meta key per lesson, holding when in site time as a
+                // timestamp (tutor_time()).
                 foreach ($students as $student) {
-                    $done = array_values(array_filter($lesson_ids, fn ($lesson) => metadata_exists('user', $student, '_tutor_completed_lesson_id_' . (int) $lesson)));
-                    if ($done) {
-                        $completed[$student] = $done;
+                    foreach ($lesson_ids as $lesson) {
+                        $key = '_tutor_completed_lesson_id_' . (int) $lesson;
+                        if (metadata_exists('user', $student, $key)) {
+                            $completed[$student][] = $lesson;
+                            $when = (int) get_user_meta($student, $key, true);
+                            if ($when > 0) {
+                                $dates['lessons'][$student][$lesson] = gmdate('Y-m-d H:i:s', $when);
+                            }
+                        }
                     }
                 }
             }
-            // A finished course is a comment of Tutor LMS's own type on it.
-            $finished = array_map('intval', array_unique(array_map(fn ($comment) => (int) $comment->user_id, get_comments(['post_id' => $id, 'type' => 'course_completed', 'status' => 'any']))));
+            // A finished course is a comment of Tutor LMS's own type on it, dated when.
+            $finished = [];
+            foreach (get_comments(['post_id' => $id, 'type' => 'course_completed', 'status' => 'any', 'orderby' => 'comment_date', 'order' => 'ASC']) as $comment) {
+                $finished[(int) $comment->user_id] = (string) $comment->comment_date;
+            }
+            $finished = array_intersect_key($finished, array_flip($students));
+            $dates['finished'] = $finished;
             $plan[$id] = self::course_fields($course) + [
                 'privacy' => self::open($id) ? 'public' : 'private',
                 'sections' => $sections,
                 'students' => $students,
                 'completed' => $completed,
-                'finished' => array_values(array_intersect($students, $finished)),
+                'finished' => array_values(array_intersect($students, array_keys($finished))),
+                'dates' => $dates,
             ];
         }
 

@@ -39,6 +39,7 @@ const SITE_TYPE = 'community';
 // The version the store template installs (templates/anypress-store/build.sh).
 const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 const FLUENT_CART = process.env.FLUENT_CART || '2.3.4';
+const FLUENT_CRM = process.env.FLUENT_CRM || 'latest-stable';
 // Newest releases on wordpress.org unless set (checked 2026-11-11: Tutor LMS 4.2.1, LifterLMS 11.0.1).
 const TUTOR = process.env.TUTOR || 'latest-stable';
 const LIFTERLMS = process.env.LIFTERLMS || 'latest-stable';
@@ -68,6 +69,7 @@ const blueprint = {
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-community.${FLUENT_COMMUNITY}.zip` }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-cart.${FLUENT_CART}.zip` }, options: { activate: true } },
+        { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-crm.${FLUENT_CRM}.zip` }, options: { activate: true } },
         // Installed, not active: each is switched on in turn to make its courses.
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/tutor.${TUTOR}.zip` }, options: { activate: false } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/lifterlms.${LIFTERLMS}.zip` }, options: { activate: false } },
@@ -99,6 +101,10 @@ if (isset($GLOBALS['wpdb']->dbh) && is_object($GLOBALS['wpdb']->dbh) && method_e
 $count = function () { update_option('lms_test_mail', (int) get_option('lms_test_mail', 0) + 1, false); };
 add_action('wp_mail_succeeded', $count);
 add_action('wp_mail_failed', $count);
+// Every FluentCRM "tags added" event (what its Tag Applied automations start on) is counted in lms_test_tag_events.
+$tagged = function () { update_option('lms_test_tag_events', (int) get_option('lms_test_tag_events', 0) + 1, false); };
+add_action('fluentcrm_contact_added_to_tags', $tagged);
+add_action('fluent_crm/contact_added_to_tags', $tagged);
 // Stands in for a plugin that emails each new student, to show the switch holds such email back.
 add_action('fluent_community/course/enrolled', function ($course, $user_id) { wp_mail(get_userdata($user_id)->user_email, 'Welcome to ' . $course->title, 'Hello'); }, 10, 2);
 `,
@@ -191,7 +197,8 @@ const short = (value) => String(JSON.stringify(value)).slice(0, 900);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const TARGET = ['fcom_spaces', 'fcom_posts', 'fcom_space_user', 'fcom_post_reactions', 'fcom_user_activities', 'fcom_xprofile',
-    'fct_orders', 'fct_order_items', 'fct_order_transactions', 'fct_order_operations', 'fct_customers', 'fct_product_meta', 'fct_product_details', 'fct_product_variations'];
+    'fct_orders', 'fct_order_items', 'fct_order_transactions', 'fct_order_operations', 'fct_customers', 'fct_product_meta', 'fct_product_details', 'fct_product_variations',
+    'fc_subscribers', 'fc_tags', 'fc_subscriber_pivot'];
 /** A fingerprint of FluentCommunity's tables, of Tutor LMS's and LifterLMS's data, and the mail counter. */
 async function snapshot() {
     return php(`global $wpdb; $p = $wpdb->prefix; $out = [];
@@ -282,6 +289,15 @@ $refund = function ($order, $amount, $date, $reason) use ($orders) {
     $paid = $orders->get_refund_amount($order);
     $orders->update_order($order, ['refund_amount' => $paid, 'net_payment' => (float) $orders->get_order_by_id($order)->total_price - $paid, 'payment_status' => $key === 'refund' ? 'refunded' : 'partially-refunded']);
 };
+// When things happened, as Tutor LMS records them: enrolments by post date, a finished lesson by its user meta (a
+// tutor_time() timestamp), a finished course by its comment date.
+foreach ([[$enrolments[0], '2026-03-01 10:05:00'], [$enrolments[1], '2026-04-10 12:05:00'], [$enrolments[3], '2026-05-04 08:05:00']] as [$id, $on]) {
+    wp_update_post(['ID' => $id, 'post_date' => $on, 'post_date_gmt' => $on]);
+}
+update_user_meta($ana, '_tutor_completed_lesson_id_' . $feed, strtotime('2026-03-02 09:00:00 UTC'));
+update_user_meta($ben, '_tutor_completed_lesson_id_' . $mix, strtotime('2026-04-15 17:30:00 UTC'));
+global $wpdb;
+$wpdb->update($wpdb->comments, ['comment_date' => '2026-04-20 18:00:00', 'comment_date_gmt' => '2026-04-20 18:00:00'], ['comment_post_ID' => $a, 'user_id' => $ben, 'comment_type' => 'course_completed']);
 $o1 = $sell($ana, 'single_order', 'paid', 49, '2026-03-01 10:00:00', 'stripe');
 $o2 = $sell($ben, 'single_order', 'paid', 39, '2026-04-10 12:00:00', 'paypal', '39');
 $refund($o2, 10, '2026-04-12 09:00:00', 'Late start');
@@ -344,6 +360,12 @@ $sales = [
 foreach ([[$ana, $a], [$ben, $a], [$cal, $a], [$dee, $b]] as [$who, $what]) { llms_enroll_student($who, $what); }
 foreach ([[$ana, $l1], [$ben, $l1], [$ben, $l2], [$ben, $l3], [$cal, $l1], [$dee, $l4]] as [$who, $what]) { llms_mark_complete($who, $what, 'lesson'); }
 llms_unenroll_student($cal, $a);
+// When things happened, as LifterLMS records them: each row of its own table is dated.
+global $wpdb;
+$dated = fn ($who, $post, $key, $on) => $wpdb->update($wpdb->prefix . 'lifterlms_user_postmeta', ['updated_date' => $on], ['user_id' => $who, 'post_id' => $post, 'meta_key' => $key]);
+$dated($ana, $a, '_start_date', '2026-02-01 09:05:00');
+$dated($ben, $l2, '_is_complete', '2026-02-12 10:00:00');
+$dated($ben, $a, '_is_complete', '2026-02-15 10:00:00');
 $s1 = new LLMS_Student($ben);
 $s2 = new LLMS_Student($dee);
 echo json_encode(['seed' => compact('a', 'b', 'c'), 'sales' => array_map(fn ($id) => [get_post_status($id), count((array) get_posts(['post_type' => 'llms_transaction', 'post_status' => 'any', 'meta_key' => '_llms_order_id', 'meta_value' => $id, 'fields' => 'ids']))], $sales), 'version' => LLMS_VERSION, 'ben_done' => $s1->is_complete($a, 'course'), 'dee_done' => $s2->is_complete($b, 'course'), 'cal' => (new LLMS_Student($cal))->get_enrollment_status($a)]);
@@ -359,6 +381,9 @@ $enrol = new WP_REST_Request('POST', "/fluent-community/v2/admin/courses/{$exist
 $enrol->set_body_params(['user_id' => $eve]);
 rest_do_request($enrol);
 delete_option('lms_test_mail');
+// Ana is already a FluentCRM contact; the others aren't.
+FluentCrmApi('contacts')->createOrUpdate(['email' => 'ana@example.com', 'first_name' => 'Ana', 'status' => 'subscribed']);
+delete_option('lms_test_tag_events');
 echo json_encode(['existing' => $existing, 'active' => array_values(array_filter(['tutor/tutor.php', 'lifterlms/lifterlms.php'], 'is_plugin_active')), 'roles' => get_option('anypress_tenant_roles')]);
 `);
 keep('seed.json', { tutor, lifter, seed });
@@ -396,12 +421,19 @@ async function detail() {
             $students = $wpdb->get_col($wpdb->prepare("SELECT u.user_login FROM {$p}fcom_space_user m JOIN {$p}users u ON u.ID = m.user_id WHERE m.space_id = %d AND m.role = 'student' AND m.status = 'active' ORDER BY u.user_login", $c['id']));
             $done = $wpdb->get_col($wpdb->prepare("SELECT CONCAT(u.user_login, ': ', l.title) FROM {$p}fcom_post_reactions r JOIN {$p}users u ON u.ID = r.user_id JOIN {$p}fcom_posts l ON l.id = r.object_id WHERE r.parent_id = %d AND r.object_type = 'lesson_completed' AND r.type = 'completed' ORDER BY u.user_login, l.title", $c['id']));
             $finished = $wpdb->get_col($wpdb->prepare("SELECT u.user_login FROM {$p}fcom_user_activities a JOIN {$p}users u ON u.ID = a.user_id WHERE a.feed_id = %d AND a.action_name = 'course_completed' ORDER BY u.user_login", $c['id']));
-            $out[$c['title']] = $c + compact('sections', 'students', 'done', 'finished');
+            $when = fn ($sql) => array_column($wpdb->get_results($wpdb->prepare($sql, $c['id']), ARRAY_A), 'at', 'who');
+            $dates = [
+                'enrolled' => $when("SELECT u.user_login who, m.created_at at FROM {$p}fcom_space_user m JOIN {$p}users u ON u.ID = m.user_id WHERE m.space_id = %d AND m.role = 'student' ORDER BY u.user_login"),
+                'done' => $when("SELECT CONCAT(u.user_login, ': ', l.title) who, r.created_at at FROM {$p}fcom_post_reactions r JOIN {$p}users u ON u.ID = r.user_id JOIN {$p}fcom_posts l ON l.id = r.object_id WHERE r.parent_id = %d AND r.object_type = 'lesson_completed' ORDER BY who"),
+                'finished' => $when("SELECT u.user_login who, a.created_at at FROM {$p}fcom_user_activities a JOIN {$p}users u ON u.ID = a.user_id WHERE a.feed_id = %d AND a.action_name = 'course_completed' ORDER BY u.user_login"),
+            ];
+            $out[$c['title']] = $c + compact('sections', 'students', 'done', 'finished', 'dates');
         }
         $video = fn ($title) => (string) $wpdb->get_var($wpdb->prepare("SELECT message FROM {$p}fcom_posts WHERE type = 'course_lesson' AND title = %s", $title));
         echo json_encode(['courses' => $out, 'feeding' => $video('Feeding the starter'), 'brushes' => $video('Your brushes')]);`);
 }
 
+const BOUGHT = { tutor: 'Sourdough Basics', lifterlms: 'Watercolour Basics' };
 async function switchFrom(from, expected, verify, more = async () => {}) {
     await check(`${from}: the check counts what will come across and changes nothing`, async () => {
         const dry = await wp(`wp anypress course switch --from=${from} --dry-run --format=json --user=admin`);
@@ -434,6 +466,21 @@ async function switchFrom(from, expected, verify, more = async () => {}) {
         keep(`${from}-detail.json`, d);
         verify(d);
         expect(same(d.courses['Existing course'].students, ['eve']), short(d.courses['Existing course']));
+    });
+
+    await check(`${from}: buyers who kept the course are tagged in FluentCRM, without tag events`, async () => {
+        const t = await php(String.raw`$out = [];
+            foreach (\FluentCrm\App\Models\Subscriber::orderBy('email')->get() as $c) {
+                $out[$c->email] = ['status' => $c->status, 'tags' => $c->tags->pluck('title')->toArray()];
+            }
+            echo json_encode(['contacts' => $out, 'events' => (int) get_option('lms_test_tag_events', 0)]);`);
+        keep(`${from}-crm.json`, t);
+        const tag = `Bought: ${BOUGHT[from]}`;
+        expect(same(t.contacts, {
+            'ana@example.com': { status: 'subscribed', tags: [tag] },
+            'ben@example.com': { status: 'transactional', tags: [tag] },
+        }), `Cal's order was refunded in full: ${short(t.contacts)}`);
+        expect(t.events === 0, `tag events fired: ${t.events}`);
     });
 
     await more();
@@ -482,7 +529,12 @@ await switchFrom('tutor', EXPECT.tutor, (d) => {
     expect(same(sd.students, ['ana', 'ben']), `Cal's enrolment was cancelled: ${short(sd.students)}`);
     expect(same(sd.done, ['ana: Feeding the starter', 'ana: Mix and bake', 'ben: Feeding the starter', 'ben: Mix and bake', 'ben: When it is ready']), short(sd.done));
     expect(same(sd.finished, ['ben']), short(sd.finished));
+    // Tutor LMS's dates; a lesson it kept no date for (none here) would be dated by the move.
+    expect(same(sd.dates.enrolled, { ana: '2026-03-01 10:05:00', ben: '2026-04-10 12:05:00' }), `enrolled ${short(sd.dates.enrolled)}`);
+    expect(sd.dates.done['ana: Feeding the starter'] === '2026-03-02 09:00:00' && sd.dates.done['ben: Mix and bake'] === '2026-04-15 17:30:00', `lessons ${short(sd.dates.done)}`);
+    expect(same(sd.dates.finished, { ben: '2026-04-20 18:00:00' }), `finished ${short(sd.dates.finished)}`);
     const bc = c['Bread Club'];
+    expect(same(bc.dates.enrolled, { dee: '2026-05-04 08:05:00' }), `enrolled ${short(bc.dates.enrolled)}`);
     expect(bc.privacy === 'public' && same(bc.sections, { 'Week one': ['Flour published'] }) && same(bc.students, ['dee']) && same(bc.done, ['dee: Flour']), short(bc));
     expect(c.Pastry.status === 'draft' && same(c.Pastry.sections, []), short(c.Pastry));
     expect(d.feeding.includes('<!-- wp:embed') && d.feeding.includes('youtube.com/watch?v=dQw4w9WgXcQ') && d.feeding.includes('twice a day'), short(d.feeding));
@@ -520,6 +572,9 @@ await switchFrom('lifterlms', EXPECT.lifterlms, (d) => {
     expect(same(wc.students, ['ana', 'ben']), `Cal left the course: ${short(wc.students)}`);
     expect(same(wc.done, ['ana: Your brushes', 'ben: Mixing colours', 'ben: Washes', 'ben: Your brushes']), short(wc.done));
     expect(same(wc.finished, ['ben']), short(wc.finished));
+    expect(wc.dates.enrolled.ana === '2026-02-01 09:05:00', `enrolled ${short(wc.dates.enrolled)}`);
+    expect(wc.dates.done['ben: Mixing colours'] === '2026-02-12 10:00:00', `lessons ${short(wc.dates.done)}`);
+    expect(same(wc.dates.finished, { ben: '2026-02-15 10:00:00' }), `finished ${short(wc.dates.finished)}`);
     const sc = c['Sketch Club'];
     expect(sc.privacy === 'public' && same(sc.students, ['dee']) && same(sc.done, ['dee: Lines']) && same(sc.finished, ['dee']), short(sc));
     expect(c.Oils.status === 'draft' && same(c.Oils.sections, []), short(c.Oils));
