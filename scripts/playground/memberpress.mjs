@@ -11,7 +11,9 @@
 // everything back. Billing (FluentCart on, Stripe in test mode with a stand-in for Stripe's API): a Stripe
 // subscription becomes a FluentCart subscription with the same Stripe id on a draft product, a two-weekly one and a
 // PayPal one stay; undo takes it out; a Stripe invoice.paid webhook is recorded once as a FluentCart renewal; undo then
-// keeps the renewed subscription.
+// keeps the renewed subscription. Sales: past payments (Stripe live, PayPal with tax, a refund) become FluentCart orders
+// on draft products, a test-mode payment stays behind, no email; undo takes them out; with billing too, a moved
+// subscription's first payment is left to billing's order and the membership's product is shared, then undone.
 //
 //   cd scripts/playground && npm ci
 //   npm run memberpress                   # exit 1 on a failure
@@ -43,7 +45,7 @@ const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 // The version the store template installs (templates/anypress-store/build.sh).
 const FLUENT_CRM = process.env.FLUENT_CRM || '3.3.1';
 // The version the store template installs (templates/anypress-store/build.sh).
-const FLUENT_CART = process.env.FLUENT_CART || '2.2.0';
+const FLUENT_CART = process.env.FLUENT_CART || '2.3.4';
 const SITE_KEY = randomBytes(24).toString('hex');
 const USER_TOKEN = randomBytes(24).toString('hex');
 const REPORTS = process.env.MEMBERPRESS_REPORT_DIR;
@@ -92,6 +94,11 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
     $body = $known[$path] ?? ['error' => ['type' => 'invalid_request_error', 'message' => 'No such object: ' . $path]];
     return ['headers' => [], 'body' => wp_json_encode($body), 'response' => ['code' => isset($known[$path]) ? 200 : 404, 'message' => 'OK'], 'cookies' => [], 'filename' => null];
 }, 10, 3);
+// Playground's SQLite lacks MySQL's JSON_UNQUOTE, which FluentCart's customer stats and reports use; SQLite's
+// json_extract already returns strings unquoted, so passing the value through gives MySQL's answer.
+if (isset($GLOBALS['wpdb']->dbh) && is_object($GLOBALS['wpdb']->dbh) && method_exists($GLOBALS['wpdb']->dbh, 'get_connection')) {
+    $GLOBALS['wpdb']->dbh->get_connection()->get_pdo()->sqliteCreateFunction('JSON_UNQUOTE', fn ($v) => $v, 1);
+}
 `,
         },
         { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
@@ -441,6 +448,103 @@ await check('undo after a renewal keeps that subscription and its payments, and 
     const fc = await fluentcart();
     expect(fc.subs === 1 && fc.renewals.length === 1, short(fc));
     expect((await snapshot()).source === billingStart.source, 'MemberPress\'s data changed');
+});
+
+// ---- Sales: MemberPress's past payments into FluentCart's orders and reports.
+await php(String.raw`global $wpdb; $p = $wpdb->prefix;
+$wpdb->query("ALTER TABLE {$p}mepr_transactions ADD COLUMN tax_amount decimal(16,2) DEFAULT 0");
+// Stripe live now, PayPal, and a second Stripe account still in test mode.
+update_option('mepr_options', ['currency_code' => 'USD', 'integrations' => [
+    'stripe' => ['id' => 'stripe', 'gateway' => 'MeprStripeGateway', 'test_mode' => false],
+    'pp1' => ['id' => 'pp1', 'gateway' => 'MeprPayPalCommerceGateway', 'label' => 'PayPal'],
+    'stest' => ['id' => 'stest', 'gateway' => 'MeprStripeGateway', 'test_mode' => 'on'],
+]]);
+$gold = (int) $wpdb->get_var("SELECT ID FROM {$p}posts WHERE post_type = 'memberpressproduct' AND post_title = 'Gold'");
+$silver = (int) $wpdb->get_var("SELECT ID FROM {$p}posts WHERE post_type = 'memberpressproduct' AND post_title = 'Silver'");
+update_post_meta($gold, '_mepr_product_price', '20.00'); update_post_meta($gold, '_mepr_product_period', '1'); update_post_meta($gold, '_mepr_product_period_type', 'months');
+update_post_meta($silver, '_mepr_product_price', '25.00'); update_post_meta($silver, '_mepr_product_period_type', 'lifetime');
+$fay = get_user_by('login', 'fay')->ID; $eve = get_user_by('login', 'eve')->ID;
+$wpdb->insert("{$p}mepr_transactions", ['amount' => 20, 'tax_amount' => 2, 'total' => 22, 'user_id' => $fay, 'product_id' => $gold, 'trans_num' => 'PAYID-FAY', 'status' => 'complete', 'gateway' => 'pp1', 'subscription_id' => 3, 'created_at' => '2026-01-05 09:30:00', 'expires_at' => '2026-02-05 09:30:00']);
+$wpdb->insert("{$p}mepr_transactions", ['amount' => 25, 'total' => 25, 'user_id' => $eve, 'product_id' => $silver, 'trans_num' => 'pi_test_only', 'status' => 'complete', 'gateway' => 'stest', 'created_at' => '2026-02-01 12:00:00']);
+echo json_encode([]);`);
+/** FluentCart's orders that came from MemberPress, with their items, products and transactions. */
+const pastOrders = () => php(`global $wpdb; $p = $wpdb->prefix;
+    $orders = $wpdb->get_results("SELECT o.id, o.type, o.status, o.payment_status, o.payment_method, o.payment_method_title, o.subtotal, o.tax_total, o.total_amount, o.total_paid, o.total_refund, o.created_at, o.config, c.email FROM {$p}fct_orders o JOIN {$p}fct_customers c ON c.id = o.customer_id WHERE o.config LIKE '%moved_from%' ORDER BY o.created_at, o.id", ARRAY_A);
+    foreach ($orders as &$o) {
+        $o['items'] = $wpdb->get_results($wpdb->prepare("SELECT i.post_id, i.title, i.line_total, i.refund_total, p.post_status, v.payment_type FROM {$p}fct_order_items i LEFT JOIN {$p}posts p ON p.ID = i.post_id LEFT JOIN {$p}fct_product_variations v ON v.id = i.object_id WHERE i.order_id = %d", $o['id']), ARRAY_A);
+        $o['txns'] = $wpdb->get_results($wpdb->prepare("SELECT transaction_type, total, vendor_charge_id FROM {$p}fct_order_transactions WHERE order_id = %d ORDER BY id", $o['id']), ARRAY_A);
+    }
+    $fp = [];
+    foreach (['fct_orders', 'fct_order_items', 'fct_order_transactions', 'fct_order_operations', 'fct_customers', 'fct_subscriptions', 'fct_product_variations', 'fct_product_details'] as $t) {
+        $rows = $wpdb->get_results("SELECT * FROM {$p}{$t}", ARRAY_A) ?: [];
+        foreach ($rows as &$r) { unset($r['updated_at'], $r['purchase_value'], $r['purchase_count'], $r['ltv'], $r['aov'], $r['first_purchase_date'], $r['last_purchase_date']); }
+        $fp[$t] = count($rows) . ':' . md5(json_encode($rows));
+    }
+    $fp['products'] = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$p}posts WHERE post_type = 'fluent-products'");
+    echo json_encode(['orders' => $orders, 'fp' => $fp]);`);
+const salesStart = await pastOrders();
+const salesSource = (await snapshot()).source;
+
+await check('sales check: every completed or refunded payment comes across, a test-mode one stays, nothing changes', async () => {
+    const dry = await wp(`wp anypress memberpress switch --map=${MAP} --sales --dry-run --format=json --user=admin`);
+    keep('sales-dry-run.json', dry);
+    const c = dry.preflight.sources.memberpress.counts;
+    // ana, ben x2, cal, dee 20.00 each, eve's 20.00 refunded, fay's 22.00 on PayPal.
+    expect(c.payments === 7 && c.revenue_cents === 12200, short(c));
+    expect(dry.preflight.warnings.some((w) => w.includes('7 past MemberPress payments come into FluentCart')), short(dry.preflight.warnings));
+    expect(dry.preflight.warnings.some((w) => w.includes('1 payment was taken on a gateway in test mode')), short(dry.preflight.warnings));
+    expect(!dry.lost.some((l) => l.includes('Past payments stay')), short(dry.lost));
+    const both = await wp(`wp anypress memberpress switch --map=${MAP} --sales --billing --dry-run --format=json --user=admin`);
+    const b = both.preflight.sources.memberpress.counts;
+    expect(b.payments === 6 && b.revenue_cents === 10200 && b.stripe_subscriptions === 1, `with billing, Ben's first payment is billing's order: ${short(b)}`);
+    expect(same(await pastOrders(), salesStart), 'something changed');
+});
+
+await check('sales switch: FluentCart orders with dates, amounts, methods and the refund, on draft products, no email', async () => {
+    const mail = (await snapshot()).mail;
+    const out = await wp(`wp anypress memberpress switch --map=${MAP} --sales --format=json --user=admin`);
+    keep('sales-switch.json', out);
+    expect(out && !out.errors && JSON.stringify(out.fixed).includes('7 past payments are in FluentCart'), short(out));
+    const { orders } = await pastOrders();
+    keep('sales-orders.json', orders);
+    expect(orders.length === 7, short(orders));
+    const fay = orders.find((o) => o.email === 'fay@example.com');
+    expect(fay && fay.created_at === '2026-01-05 09:30:00' && fay.payment_method === 'paypal' && fay.payment_method_title === 'PayPal', short(fay));
+    expect(Number(fay.subtotal) === 2000 && Number(fay.tax_total) === 200 && Number(fay.total_paid) === 2200 && fay.txns[0].vendor_charge_id === 'PAYID-FAY', short(fay));
+    const eve = orders.find((o) => o.email === 'eve@example.com');
+    expect(eve && eve.payment_status === 'refunded' && Number(eve.total_refund) === 2000 && eve.txns.map((t) => t.transaction_type).join() === 'charge,refund', short(eve));
+    const gold = orders.filter((o) => o.items[0]?.title === 'Gold');
+    const silver = orders.filter((o) => o.items[0]?.title === 'Silver');
+    expect(gold.length === 5 && silver.length === 2, short(orders.map((o) => o.items)));
+    expect(new Set(gold.map((o) => o.items[0].post_id)).size === 1 && gold[0].items[0].post_status === 'draft' && gold[0].items[0].payment_type === 'subscription', short(gold[0].items));
+    expect(silver[0].items[0].post_status === 'draft' && silver[0].items[0].payment_type === 'onetime', short(silver[0].items));
+    expect(orders.every((o) => o.payment_method === 'paypal' || o.payment_method === 'stripe'), short(orders.map((o) => o.payment_method)));
+    const after = await snapshot();
+    expect(after.mail === mail && after.source === salesSource, `email ${mail} -> ${after.mail}, or MemberPress's data changed`);
+});
+
+await check('sales undo takes the orders, customers and products back out', async () => {
+    const undo = await wp('wp anypress memberpress switch --undo --format=json --user=admin');
+    expect(undo.removed.fluentcart_past_orders === 7 && undo.removed.fluentcart_past_products === 2, short(undo.removed));
+    const after = await pastOrders();
+    const diff = Object.keys(salesStart.fp).filter((t) => salesStart.fp[t] !== after.fp[t]);
+    expect(!diff.length && !after.orders.length, `left behind in ${diff.join(', ')}: ${short(after.fp)} (before ${short(salesStart.fp)})`);
+});
+
+await check('sales with billing: the moved subscription keeps its first payment in billing\'s order, the product is shared, undo clears both', async () => {
+    const out = await wp(`wp anypress memberpress switch --map=${MAP} --sales --billing --format=json --user=admin`);
+    keep('sales-billing-switch.json', out);
+    expect(out && !out.errors && JSON.stringify(out.fixed).includes('6 past payments are in FluentCart'), short(out));
+    const fc = await fluentcart();
+    const { orders } = await pastOrders();
+    const gold = orders.filter((o) => o.items[0]?.title === 'Gold');
+    expect(gold.length === 4 && gold.every((o) => Number(o.items[0].post_id) === Number(fc.sub.product_id)), `Gold's past orders use billing's product ${fc.sub?.product_id}: ${short(gold.map((o) => o.items))}`);
+    expect(orders.filter((o) => o.email === 'ben@example.com').length === 1, short(orders.map((o) => o.email)));
+    const undo = await wp('wp anypress memberpress switch --undo --format=json --user=admin');
+    expect(undo.removed.fluentcart_past_orders === 6 && undo.removed.fluentcart_past_products === 1 && undo.removed.fluentcart_subscriptions === 1 && undo.removed.fluentcart_products === 1, short(undo.removed));
+    const after = await pastOrders();
+    const diff = Object.keys(salesStart.fp).filter((t) => salesStart.fp[t] !== after.fp[t]);
+    expect(!diff.length, `left behind in ${diff.join(', ')}: ${short(after.fp)} (before ${short(salesStart.fp)})`);
 });
 
 await check('no PHP warnings or errors from AnyPress Client', async () => {
