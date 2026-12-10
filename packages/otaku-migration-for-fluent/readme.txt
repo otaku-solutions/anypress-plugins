@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.9.0
+Stable tag: 1.10.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -55,6 +55,10 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.10.0 =
+* Courses: Tutor LMS assignments come across as lessons in their place in the course, and a student who submitted one has that lesson marked finished on the day they submitted.
+* Courses: FluentCommunity has no place for quiz scores or assignment submissions, so the course switch now has a "Download grades (CSV)" button (and `wp otaku-migration course grades --from=`): one row per finished quiz attempt or assignment submission from Tutor LMS or LifterLMS, with the course, student, date, score, result and the submitted answer.
 
 = 1.9.0 =
 * Courses: students moved from Tutor LMS or LifterLMS keep the dates they enrolled, finished each lesson and finished the course, so FluentCommunity's student list, Insights and drip schedule count from then. When FluentCRM is active, each buyer who kept a course is tagged "Bought: <course>", without starting tag automations; buyers who aren't contacts yet are added as transactional contacts. Undo takes the tags and those contacts out again.

@@ -2,7 +2,7 @@
 // store, so no site type: a plain WordPress with the AnyPress theme, FluentCommunity and Tutor LMS from wordpress.org).
 // Tutor LMS makes a course, an enrolment and progress with its own functions and is then switched off. Checks: no
 // switch is a WordPress ability; every switch is a WP-CLI command and the course check runs from it; the Tools, Migrate to Fluent page lists every switch; its Check
-// changes nothing; its Switch makes the FluentCommunity course with the student and progress; its Undo takes it back
+// changes nothing; its Switch makes the FluentCommunity course with the student and progress; its grades button downloads the CSV; its Undo takes it back
 // out; the Tutor LMS data never changes; and with AnyPress Client active, Otaku Migration for Fluent does nothing.
 //
 //   cd scripts/playground && npm ci
@@ -219,6 +219,15 @@ await check('Switch on the page makes the FluentCommunity course with the studen
     expect(JSON.stringify(made.students) === '["ana"]' && made.lessons.length === 2 && made.done === 1, short(made));
     const again = await press('course', 'check');
     expect(String(JSON.stringify(again.result?.result)).includes('already ran here'), `running again is refused: ${short(again)}`);
+});
+
+await check('the course switch offers the grades CSV, and its button downloads it', async () => {
+    const { html } = await page('course');
+    expect(html.includes('Download Tutor LMS grades (CSV)') && html.includes('name="action" value="otaku_migration_grades"'), 'no grades button on the course switch');
+    const out = await php(`$_POST = $_REQUEST = ['action' => 'otaku_migration_grades', 'from' => 'tutor', '_wpnonce' => wp_create_nonce('otaku_migration_grades')];
+        $GLOBALS['csv'] = ''; ob_start(function ($chunk) { $GLOBALS['csv'] .= $chunk; return ''; }); register_shutdown_function(function () { echo json_encode(['csv' => $GLOBALS['csv']]); });
+        do_action('admin_post_otaku_migration_grades');`);
+    expect(String(out.csv).startsWith('"Course","Student","Email","Type","Item","Date","Score","Result","Submission"\r\n'), short(out));
 });
 
 await check('Undo on the page takes out only what the switch added; Tutor LMS data never changed', async () => {

@@ -26,6 +26,11 @@ class ImportAbilities
         foreach ($this->imports as $import) {
             $this->register_one($import);
         }
+        foreach ($this->imports as $import) {
+            if ($import instanceof CourseImport) {
+                $this->register_grades($import);
+            }
+        }
     }
 
     private function register_one(NativeImport $import): void
@@ -97,6 +102,30 @@ class ImportAbilities
                 // Not destructive: the switch only adds, and undo deletes only what the switch itself added (as the
                 // shop and CRM switches do). The REST run route takes POST for it.
                 'annotations' => ['readonly' => false, 'destructive' => false, 'idempotent' => true],
+            ],
+        ]);
+    }
+
+    /** anypress/course-grades: the course grades CSV (see CourseGrades). Reads only. */
+    private function register_grades(CourseImport $import): void
+    {
+        wp_register_ability(SiteAbilities::CATEGORY . '/course-grades', [
+            'label' => __('Get course grades', 'anypress-client'),
+            'description' => __('Returns quiz scores and assignment submissions from Tutor LMS, LifterLMS or LearnDash data on this website as CSV text (columns: Course, Student, Email, Type, Item, Date, Score, Result, Submission), one row per quiz attempt or submission. FluentCommunity has no place for them, so the course switch leaves them in the course plugin\'s data. Changes nothing.', 'anypress-client'),
+            'category' => SiteAbilities::CATEGORY,
+            'input_schema' => [
+                'type' => 'object',
+                'properties' => ['from' => ['type' => 'string', 'default' => '', 'description' => 'The course plugin (tutor, lifterlms or learndash), when more than one is here.']],
+                'additionalProperties' => false,
+                'default' => [],
+            ],
+            'output_schema' => ['type' => 'object'],
+            'execute_callback' => fn ($input = null) => $import->grades(self::from($input)),
+            'permission_callback' => fn () => current_user_can('manage_options'),
+            'meta' => [
+                'show_in_rest' => true,
+                'mcp' => ['public' => true, 'type' => 'tool'],
+                'annotations' => ['readonly' => true, 'destructive' => false, 'idempotent' => true],
             ],
         ]);
     }

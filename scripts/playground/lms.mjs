@@ -159,7 +159,8 @@ async function wp(command) {
             throw new Error(`not JSON (${error.message}): ${text.slice(0, 300)} ... ${text.slice(-500)}`);
         }
     }
-    return text;
+    // Playground's WP-CLI runner prints wp-cli.phar's shebang line first.
+    return text.replace(/^#!\/usr\/bin\/env php\r?\n/, '');
 }
 async function ability(name, input, { as = 'admin', method = 'POST' } = {}) {
     const url = `${base}/wp-json/wp-abilities/v1/abilities/${name}/run`;
@@ -208,7 +209,7 @@ async function snapshot() {
     }
     $products = $wpdb->get_results("SELECT ID, post_title, post_status FROM {$p}posts WHERE post_type = 'fluent-products' ORDER BY ID", ARRAY_A);
     $out['products'] = ['rows' => count($products), 'hash' => md5(json_encode($products))];
-    $types = "('courses', 'topics', 'lesson', 'tutor_quiz', 'tutor_enrolled', 'course', 'section', 'llms_quiz', 'llms_access_plan', 'llms_order', 'llms_transaction')";
+    $types = "('courses', 'topics', 'lesson', 'tutor_quiz', 'tutor_assignments', 'tutor_enrolled', 'course', 'section', 'llms_quiz', 'llms_access_plan', 'llms_order', 'llms_transaction')";
     $source = [
         $wpdb->get_results("SELECT ID, post_type, post_status, post_title, post_content, post_parent, menu_order, post_author FROM {$p}posts WHERE post_type IN $types ORDER BY ID", ARRAY_A),
         $wpdb->get_results("SELECT m.post_id, m.meta_key, m.meta_value FROM {$p}postmeta m JOIN {$p}posts p ON p.ID = m.post_id WHERE p.post_type IN $types ORDER BY m.meta_id", ARRAY_A),
@@ -237,10 +238,12 @@ $t1 = $mk('topics', 'Your starter', $a, '', 'publish', 1);
 $feed = $mk('lesson', 'Feeding the starter', $t1, $para('Feed it twice a day.'), 'publish', 1);
 update_post_meta($feed, '_video', ['source' => 'youtube', 'source_youtube' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ']);
 $ready = $mk('lesson', 'When it is ready', $t1, $para('It doubles in four hours.'), 'publish', 2);
-$mk('tutor_quiz', 'Starter quiz', $t1, '', 'publish', 3);
+$quiz = $mk('tutor_quiz', 'Starter quiz', $t1, '', 'publish', 3);
 $mk('lesson', 'Old lesson', $t1, $para('Gone.'), 'trash', 4);
 $t2 = $mk('topics', 'Your first loaf', $a, '', 'publish', 2);
 $mix = $mk('lesson', 'Mix and bake', $t2, $para('Mix, rest, fold, shape, bake.'), 'publish', 1);
+// An assignment after it, in the same topic.
+$log = $mk('tutor_assignments', 'Bake log', $t2, $para('Photograph your loaf and describe the crumb.'), 'publish', 2);
 $t3 = $mk('topics', 'Final test', $a, '', 'publish', 3);
 $mk('tutor_quiz', 'Final quiz', $t3, '', 'publish', 1);
 // A free course, and a draft with nothing in it.
@@ -297,6 +300,12 @@ foreach ([[$enrolments[0], '2026-03-01 10:05:00'], [$enrolments[1], '2026-04-10 
 update_user_meta($ana, '_tutor_completed_lesson_id_' . $feed, strtotime('2026-03-02 09:00:00 UTC'));
 update_user_meta($ben, '_tutor_completed_lesson_id_' . $mix, strtotime('2026-04-15 17:30:00 UTC'));
 global $wpdb;
+// Ana handed in the assignment (a submission is a comment of Tutor LMS's type; her answer starts like a spreadsheet
+// formula); Ben finished the starter quiz with 8 of 10 (one attempt left unfinished, which doesn't count).
+wp_insert_comment(['comment_post_ID' => $log, 'user_id' => $ana, 'comment_type' => 'tutor_assignment', 'comment_approved' => 'submitted', 'comment_agent' => 'TutorLMSPlugin', 'comment_content' => '=My loaf rose well', 'comment_date' => '2026-03-05 11:00:00', 'comment_date_gmt' => '2026-03-05 11:00:00']);
+foreach ([['attempt_ended', 8, '2026-04-11 10:00:00', 'pass'], ['attempt_started', 0, null, null]] as [$state, $earned, $ended, $result]) {
+    $wpdb->insert($wpdb->prefix . 'tutor_quiz_attempts', ['course_id' => $a, 'quiz_id' => $quiz, 'user_id' => $ben, 'total_questions' => 5, 'total_answered_questions' => 5, 'total_marks' => 10, 'earned_marks' => $earned, 'attempt_status' => $state, 'attempt_started_at' => '2026-04-11 09:50:00', 'attempt_ended_at' => $ended, 'result' => $result]);
+}
 $wpdb->update($wpdb->comments, ['comment_date' => '2026-04-20 18:00:00', 'comment_date_gmt' => '2026-04-20 18:00:00'], ['comment_post_ID' => $a, 'user_id' => $ben, 'comment_type' => 'course_completed']);
 $o1 = $sell($ana, 'single_order', 'paid', 49, '2026-03-01 10:00:00', 'stripe');
 $o2 = $sell($ben, 'single_order', 'paid', 39, '2026-04-10 12:00:00', 'paypal', '39');
@@ -334,7 +343,8 @@ $plan($b, 'Free', true);
 $s = $section($b, 'Start here', 1);
 $l4 = $lesson($b, $s, 'Lines', 'Loose lines first.', 1);
 $c = $course('Oils', 'draft');
-foreach ([[$l3, 'Wash quiz'], [$l4, 'Line quiz']] as [$on, $title]) { $q = new LLMS_Quiz('new', $title); $q->set('lesson_id', $on); }
+$quizzes = [];
+foreach ([[$l3, 'Wash quiz'], [$l4, 'Line quiz']] as [$on, $title]) { $q = new LLMS_Quiz('new', $title); $q->set('lesson_id', $on); $quizzes[] = $q->get('id'); }
 // Sales through LifterLMS's own orders, before the enrolments below (a completed order enrols its buyer): Ana paid $49
 // by Stripe; Ben paid $39 with a coupon by PayPal and got $9 back; Cal paid $49 and got it all back; Dee's payment plan
 // (a recurring order) stays in LifterLMS. Refund dates come through LifterLMS's own refund data filter.
@@ -366,6 +376,10 @@ $dated = fn ($who, $post, $key, $on) => $wpdb->update($wpdb->prefix . 'lifterlms
 $dated($ana, $a, '_start_date', '2026-02-01 09:05:00');
 $dated($ben, $l2, '_is_complete', '2026-02-12 10:00:00');
 $dated($ben, $a, '_is_complete', '2026-02-15 10:00:00');
+// Ben passed the wash quiz with 85%; an attempt still open doesn't count.
+foreach ([['pass', 85, '2026-02-13 10:00:00'], ['incomplete', null, null]] as [$state, $grade, $end]) {
+    $wpdb->insert($wpdb->prefix . 'lifterlms_quiz_attempts', ['student_id' => $ben, 'quiz_id' => $quizzes[0], 'lesson_id' => $l3, 'start_date' => '2026-02-13 09:50:00', 'end_date' => $end, 'status' => $state, 'attempt' => 1, 'grade' => $grade]);
+}
 $s1 = new LLMS_Student($ben);
 $s2 = new LLMS_Student($dee);
 echo json_encode(['seed' => compact('a', 'b', 'c'), 'sales' => array_map(fn ($id) => [get_post_status($id), count((array) get_posts(['post_type' => 'llms_transaction', 'post_status' => 'any', 'meta_key' => '_llms_order_id', 'meta_value' => $id, 'fields' => 'ids']))], $sales), 'version' => LLMS_VERSION, 'ben_done' => $s1->is_complete($a, 'course'), 'dee_done' => $s2->is_complete($b, 'course'), 'cal' => (new LLMS_Student($cal))->get_enrollment_status($a)]);
@@ -397,7 +411,7 @@ await check('seed: Tutor LMS and LifterLMS made their courses, then were switche
 
 const start = await snapshot();
 const EXPECT = {
-    tutor: { courses: 3, sections: 3, lessons: 4, students: 3, completed_lessons: 6, completed_courses: 1, orders: 3, revenue_cents: 7800 },
+    tutor: { courses: 3, sections: 3, lessons: 5, students: 3, completed_lessons: 7, completed_courses: 1, orders: 3, revenue_cents: 7800 },
     lifterlms: { courses: 3, sections: 3, lessons: 4, students: 3, completed_lessons: 5, completed_courses: 2, orders: 3, revenue_cents: 7900 },
 };
 
@@ -433,6 +447,14 @@ async function detail() {
         echo json_encode(['courses' => $out, 'feeding' => $video('Feeding the starter'), 'brushes' => $video('Your brushes')]);`);
 }
 
+const HEAD = '"Course","Student","Email","Type","Item","Date","Score","Result","Submission"';
+const GRADES = {
+    tutor: [HEAD,
+        '"Sourdough Basics","ana","ana@example.com","assignment","Bake log","2026-03-05 11:00:00","","submitted","\'=My loaf rose well"',
+        '"Sourdough Basics","ben","ben@example.com","quiz","Starter quiz","2026-04-11 10:00:00","8 / 10","pass",""'],
+    lifterlms: [HEAD,
+        '"Watercolour Basics","ben","ben@example.com","quiz","Wash quiz","2026-02-13 10:00:00","85%","pass",""'],
+};
 const BOUGHT = { tutor: 'Sourdough Basics', lifterlms: 'Watercolour Basics' };
 async function switchFrom(from, expected, verify, more = async () => {}) {
     await check(`${from}: the check counts what will come across and changes nothing`, async () => {
@@ -483,6 +505,17 @@ async function switchFrom(from, expected, verify, more = async () => {}) {
         expect(t.events === 0, `tag events fired: ${t.events}`);
     });
 
+    await check(`${from}: the grades CSV lists quiz scores and assignment submissions`, async () => {
+        const cli = await wp(`wp anypress course grades --from=${from} --user=admin`);
+        const viaAbility = await ability('anypress/course-grades', { from }, { method: 'GET' });
+        keep(`${from}-grades.csv`, cli);
+        expect(viaAbility.status === 200 && viaAbility.data.csv.trim() === cli.trim(), `course-grades: HTTP ${viaAbility.status} ${short(viaAbility.data)}`);
+        const lines = cli.trim().split(/\r?\n/);
+        expect(same(lines, GRADES[from]), `grades ${short(lines)}`);
+        const editor = await ability('anypress/course-grades', { from }, { as: 'editor', method: 'GET' });
+        expect(editor.status === 403, `an editor got HTTP ${editor.status}`);
+    });
+
     await more();
 
     await check(`${from}: running again is refused; undo removes only what it added`, async () => {
@@ -525,12 +558,13 @@ await switchFrom('tutor', EXPECT.tutor, (d) => {
     const sd = c['Sourdough Basics'];
     // Topics as sections, in order; the quiz-only topic and the binned lesson stay out.
     expect(sd.privacy === 'private' && sd.status === 'published', short(sd));
-    expect(same(sd.sections, { 'Your starter': ['Feeding the starter published', 'When it is ready published'], 'Your first loaf': ['Mix and bake published'] }), short(sd.sections));
+    expect(same(sd.sections, { 'Your starter': ['Feeding the starter published', 'When it is ready published'], 'Your first loaf': ['Mix and bake published', 'Bake log published'] }), `the assignment is a lesson in its place: ${short(sd.sections)}`);
     expect(same(sd.students, ['ana', 'ben']), `Cal's enrolment was cancelled: ${short(sd.students)}`);
-    expect(same(sd.done, ['ana: Feeding the starter', 'ana: Mix and bake', 'ben: Feeding the starter', 'ben: Mix and bake', 'ben: When it is ready']), short(sd.done));
+    expect(same(sd.done, ['ana: Bake log', 'ana: Feeding the starter', 'ana: Mix and bake', 'ben: Feeding the starter', 'ben: Mix and bake', 'ben: When it is ready']), short(sd.done));
     expect(same(sd.finished, ['ben']), short(sd.finished));
     // Tutor LMS's dates; a lesson it kept no date for (none here) would be dated by the move.
     expect(same(sd.dates.enrolled, { ana: '2026-03-01 10:05:00', ben: '2026-04-10 12:05:00' }), `enrolled ${short(sd.dates.enrolled)}`);
+    expect(sd.dates.done['ana: Bake log'] === '2026-03-05 11:00:00', `submitted assignment ${short(sd.dates.done)}`);
     expect(sd.dates.done['ana: Feeding the starter'] === '2026-03-02 09:00:00' && sd.dates.done['ben: Mix and bake'] === '2026-04-15 17:30:00', `lessons ${short(sd.dates.done)}`);
     expect(same(sd.dates.finished, { ben: '2026-04-20 18:00:00' }), `finished ${short(sd.dates.finished)}`);
     const bc = c['Bread Club'];

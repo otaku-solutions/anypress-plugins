@@ -62,6 +62,16 @@ abstract class CourseSource
         return ['currency' => '', 'left' => 0, 'orders' => []];
     }
 
+    /**
+     * Quiz scores and assignment submissions in the plugin's own data, for the grades CSV (see CourseGrades), one row
+     * per attempt or submission: ['course', 'user_id', 'type' => quiz|assignment, 'item', 'date' (site time),
+     * 'score', 'result', 'answer'].
+     */
+    public function grades(): array
+    {
+        return [];
+    }
+
     /** The course's price now, in cents (0 when free or unknown). */
     public function price(int $course): int
     {

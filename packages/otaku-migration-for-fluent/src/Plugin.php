@@ -16,6 +16,7 @@ use OtakuMigration\Lib\Moving\CalendlyImport;
 use OtakuMigration\Lib\Moving\CircleImport;
 use OtakuMigration\Lib\Moving\CommunityImport;
 use OtakuMigration\Lib\Moving\CourseImport;
+use OtakuMigration\Lib\Moving\CourseGradesCommand;
 use OtakuMigration\Lib\Moving\ImportCommand;
 use OtakuMigration\Lib\Moving\MemberPressImport;
 use OtakuMigration\Lib\Moving\SkoolImport;
@@ -48,6 +49,7 @@ class Plugin
             foreach ($imports as $import) {
                 \WP_CLI::add_command('otaku-migration ' . $import->key(), new ImportCommand($import));
             }
+            \WP_CLI::add_command('otaku-migration course grades', new CourseGradesCommand($imports[3]));
         }
     }
 }
