@@ -36,6 +36,12 @@ class MemberPressBilling
         'years:1' => 'yearly',
     ];
 
+    /** FluentCart's interval for a MemberPress billing period ('months', 1 => 'monthly'), or '' when it has none. */
+    public static function interval(string $type, int $length): string
+    {
+        return self::INTERVALS[$type . ':' . $length] ?? '';
+    }
+
     public static function fluentcart_active(): bool
     {
         return defined('FLUENTCART_VERSION') && class_exists(Subscription::class);
@@ -68,7 +74,7 @@ class MemberPressBilling
             if (strpos($stripe_id, 'sub_') !== 0) {
                 continue;
             }
-            $interval = self::INTERVALS[$row->period_type . ':' . (int) $row->period] ?? '';
+            $interval = self::interval((string) $row->period_type, (int) $row->period);
             $item = [
                 'id' => (int) $row->id,
                 'user_id' => (int) $row->user_id,
@@ -252,6 +258,8 @@ class MemberPressBilling
             Subscription::whereIn('id', $subscriptions)->delete();
         }
         if ($orders) {
+            // The operations row FluentCart adds to each new order goes with it.
+            \FluentCart\App\Models\OrderOperation::whereIn('order_id', $orders)->delete();
             OrderItem::whereIn('order_id', $orders)->delete();
             Order::whereIn('id', $orders)->delete();
         }
@@ -265,9 +273,15 @@ class MemberPressBilling
         return $removed;
     }
 
-    /** A draft FluentCart subscription product for a membership, made by FluentCart's own bulk insert. */
-    private static function product(string $title, int $price, string $interval): array
+    /**
+     * A draft FluentCart product for a membership, made by FluentCart's own bulk insert: a subscription billed every
+     * $interval, or a one-time product when $interval is ''.
+     */
+    public static function product(string $title, int $price, string $interval): array
     {
+        $payment = $interval !== ''
+            ? ['payment_type' => 'subscription', 'repeat_interval' => $interval, 'manage_setup_fee' => 'no']
+            : ['payment_type' => 'onetime'];
         $result = (new \FluentCart\App\Services\BulkProductInsertService())->insertChunk([[
             '_cid' => 'memberpress',
             'post_title' => $title,
@@ -275,7 +289,7 @@ class MemberPressBilling
             'detail' => ['fulfillment_type' => 'digital', 'variation_type' => 'simple'],
             'variants' => [[
                 'item_price' => $price,
-                'other_info' => ['payment_type' => 'subscription', 'repeat_interval' => $interval, 'manage_setup_fee' => 'no'],
+                'other_info' => $payment,
             ]],
         ]]);
         $id = (int) ($result['created'][0]['id'] ?? 0);

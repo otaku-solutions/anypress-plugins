@@ -28,17 +28,43 @@ class LifterCourses extends CourseSource
 
     public function extra_counts(): array
     {
-        return ['quizzes' => self::count_posts('llms_quiz'), 'memberships' => self::count_posts('llms_membership')];
+        // Assignments are the LifterLMS Assignments add-on's llms_assignment posts.
+        return ['quizzes' => self::count_posts('llms_quiz'), 'assignments' => self::count_posts('llms_assignment'), 'memberships' => self::count_posts('llms_membership')];
     }
 
     public function lost(): array
     {
         return [
-            __('Quizzes, assignments, certificates and achievements. The lessons around them come across; quizzes and certificates have to be made again.', 'anypress-client'),
+            __('Quizzes, assignments (the LifterLMS Assignments add-on), certificates and achievements: the lessons around them come across, and they have to be made again. Quiz scores stay in LifterLMS\'s data and can be downloaded as a CSV (course grades).', 'anypress-client'),
             __('Payment plans and memberships. Students enrolled through a membership come across only where LifterLMS enrolled them in the course itself. One-time course orders come into FluentCart when it is active; payment plan and membership orders stay in LifterLMS.', 'anypress-client'),
             __('Drip schedules, prerequisites and course tracks.', 'anypress-client'),
             __('LifterLMS shortcodes and blocks inside lessons: check the lessons that used them.', 'anypress-client'),
         ];
+    }
+
+    public function grades(): array
+    {
+        $rows = [];
+        if (!self::has_table('lifterlms_quiz_attempts')) {
+            return $rows;
+        }
+        $courses = $this->courses();
+        global $wpdb;
+        // Finished attempts only; LifterLMS keeps the grade as a percentage.
+        $attempts = $wpdb->get_results($wpdb->prepare('SELECT student_id, quiz_id, lesson_id, end_date, status, grade FROM %i WHERE end_date IS NOT NULL ORDER BY end_date, id', $wpdb->prefix . 'lifterlms_quiz_attempts')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- LifterLMS's own table, read with LifterLMS off (see CourseSource::has_table()).
+        foreach ((array) $attempts as $attempt) {
+            $course = (int) get_post_meta((int) $attempt->lesson_id, '_llms_parent_course', true);
+            if (!isset($courses[$course])) {
+                continue;
+            }
+            $rows[] = [
+                'course' => $courses[$course]['title'], 'user_id' => (int) $attempt->student_id, 'type' => 'quiz',
+                'item' => (string) get_the_title((int) $attempt->quiz_id), 'date' => (string) $attempt->end_date,
+                'score' => $attempt->grade === null ? '' : round((float) $attempt->grade, 2) . '%', 'result' => (string) $attempt->status, 'answer' => '',
+            ];
+        }
+
+        return $rows;
     }
 
     public function price(int $course): int
@@ -173,6 +199,8 @@ class LifterCourses extends CourseSource
         }
         $enrolled = self::latest('_status', 'enrolled');
         $complete = self::latest('_is_complete', 'yes');
+        // LifterLMS dates an enrolment by its newest _start_date row (LLMS_Student::get_enrollment_date()).
+        $started = self::latest('_start_date');
         foreach ($courses as $course) {
             $id = (int) $course->ID;
             $sections = [];
@@ -182,20 +210,29 @@ class LifterCourses extends CourseSource
                     $sections[] = ['title' => (string) get_the_title($section), 'lessons' => $lessons];
                 }
             }
-            $students = self::real_users($enrolled[$id] ?? []);
+            $students = self::real_users(array_keys($enrolled[$id] ?? []));
             $completed = [];
+            $dates = ['enrolled' => [], 'lessons' => [], 'finished' => []];
             foreach (self::lesson_ids($sections) as $lesson) {
-                foreach (array_intersect($students, $complete[$lesson] ?? []) as $user_id) {
+                foreach (array_intersect_key($complete[$lesson] ?? [], array_flip($students)) as $user_id => $when) {
                     $completed[$user_id][] = $lesson;
+                    $dates['lessons'][$user_id][$lesson] = $when;
                 }
             }
             ksort($completed);
+            ksort($dates['lessons']);
+            foreach ($students as $user_id) {
+                $dates['enrolled'][$user_id] = $started[$id][$user_id] ?? $enrolled[$id][$user_id];
+            }
+            $finished = array_intersect_key($complete[$id] ?? [], array_flip($students));
+            $dates['finished'] = $finished;
             $plan[$id] = self::course_fields($course) + [
                 'privacy' => self::free($id) ? 'public' : 'private',
                 'sections' => $sections,
                 'students' => $students,
                 'completed' => $completed,
-                'finished' => array_values(array_intersect($students, $complete[$id] ?? [])),
+                'finished' => array_values(array_intersect($students, array_keys($finished))),
+                'dates' => $dates,
             ];
         }
 
@@ -213,21 +250,26 @@ class LifterCourses extends CourseSource
     }
 
     /**
-     * Users whose newest $key row for a post holds $value.
+     * Users whose newest $key row for a post holds $value (any value when $value is null), with that row's date, in
+     * site time as LifterLMS writes it.
      *
-     * @return array<int, int[]> post id => user ids.
+     * @return array<int, array<int, string>> post id => user id => date.
      */
-    private static function latest(string $key, string $value): array
+    private static function latest(string $key, ?string $value = null): array
     {
         global $wpdb;
-        $rows = $wpdb->get_results($wpdb->prepare('SELECT user_id, post_id, meta_value FROM %i WHERE meta_key = %s ORDER BY updated_date, meta_id', $wpdb->prefix . 'lifterlms_user_postmeta', $key)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- LifterLMS's own table, read with LifterLMS off (see CourseSource::has_table()).
+        $rows = $wpdb->get_results($wpdb->prepare('SELECT user_id, post_id, meta_value, updated_date FROM %i WHERE meta_key = %s ORDER BY updated_date, meta_id', $wpdb->prefix . 'lifterlms_user_postmeta', $key)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- LifterLMS's own table, read with LifterLMS off (see CourseSource::has_table()).
         $last = [];
         foreach ((array) $rows as $row) {
-            $last[(int) $row->post_id][(int) $row->user_id] = (string) $row->meta_value;
+            $last[(int) $row->post_id][(int) $row->user_id] = [(string) $row->meta_value, (string) $row->updated_date];
         }
         $out = [];
         foreach ($last as $post => $users) {
-            $out[$post] = array_keys(array_filter($users, fn ($v) => $v === $value));
+            foreach ($users as $user => [$held, $when]) {
+                if ($value === null || $held === $value) {
+                    $out[$post][$user] = $when;
+                }
+            }
         }
 
         return $out;

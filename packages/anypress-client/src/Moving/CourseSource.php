@@ -15,8 +15,13 @@ namespace AnyPressClient\Moving;
  *   'students' => [user id, ..],
  *   'completed' => [user id => [source lesson id, ..]],
  *   'finished' => [user id, ..],
+ *   'dates' => [ (optional; any part a plugin didn't record is left out)
+ *     'enrolled' => [user id => site time], 'lessons' => [user id => [source lesson id => site time]],
+ *     'finished' => [user id => site time],
+ *   ],
  * ]
- * where a lesson is ['post', 'title', 'body', 'has_body', 'status', 'image'] (see lesson()).
+ * where a lesson is ['post', 'title', 'body', 'has_body', 'status', 'image'] (see lesson()), and a site time is
+ * 'Y-m-d H:i:s' in the site's time zone, the clock FluentCommunity dates its records by.
  */
 abstract class CourseSource
 {
@@ -55,6 +60,16 @@ abstract class CourseSource
     public function sales(): array
     {
         return ['currency' => '', 'left' => 0, 'orders' => []];
+    }
+
+    /**
+     * Quiz scores and assignment submissions in the plugin's own data, for the grades CSV (see CourseGrades), one row
+     * per attempt or submission: ['course', 'user_id', 'type' => quiz|assignment, 'item', 'date' (site time),
+     * 'score', 'result', 'answer'].
+     */
+    public function grades(): array
+    {
+        return [];
     }
 
     /** The course's price now, in cents (0 when free or unknown). */

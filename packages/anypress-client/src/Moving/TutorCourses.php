@@ -7,7 +7,9 @@ namespace AnyPressClient\Moving;
  * posts (a topic's parent is its course, a lesson's parent its topic), enrolments as tutor_enrolled posts (author the
  * student, parent the course), finished lessons as user meta and completed courses as comments.
  *
- * The outline maps one to one: each topic becomes a section and its lessons that section's lessons.
+ * The outline maps one to one: each topic becomes a section, and its lessons and assignments that section's lessons, in
+ * Tutor LMS's order. An assignment comes across as a lesson with its instructions, done for each student who submitted
+ * it (as Tutor LMS counts it towards the course); submissions and quiz scores are in grades().
  *
  * Sales made through Tutor LMS's own checkout are in its order tables (tutor_orders, tutor_order_items and, for
  * refunds, tutor_ordermeta), which stay after Tutor LMS is switched off. Its order classes only load while it is on,
@@ -34,11 +36,58 @@ class TutorCourses extends CourseSource
     public function lost(): array
     {
         return [
-            __('Quizzes, assignments and certificates. The lessons around them come across; quizzes and certificates have to be made again.', 'anypress-client'),
+            __('Quizzes and certificates: the lessons around them come across, and they have to be made again. Assignments come across as lessons with their instructions. Quiz scores and assignment submissions stay in Tutor LMS\'s data and can be downloaded as a CSV (course grades); assignment grades are Tutor LMS Pro\'s and aren\'t in it.', 'anypress-client'),
             __('Sales made through WooCommerce or EDD: move those with the shop switch. Paid orders from Tutor LMS\'s own checkout come into FluentCart when it is active.', 'anypress-client'),
             __('Content drip, prerequisites, course announcements, Q&A and reviews.', 'anypress-client'),
             __('Lessons\' attachments list and Tutor LMS shortcodes inside lessons: check the lessons that used them.', 'anypress-client'),
         ];
+    }
+
+    /** A topic's lessons and assignments, in Tutor LMS's order. */
+    private static function topic_items(int $topic): array
+    {
+        return array_map('intval', self::posts(['post_type' => ['lesson', 'tutor_assignments'], 'post_parent' => $topic, 'fields' => 'ids']));
+    }
+
+    /**
+     * Submitted assignments among these posts (Tutor LMS::is_assignment_submitted()), oldest first.
+     *
+     * @return \WP_Comment[]
+     */
+    private static function submissions(array $posts): array
+    {
+        $assignments = array_values(array_filter($posts, fn ($post) => get_post_type($post) === 'tutor_assignments'));
+
+        return $assignments ? get_comments(['post__in' => $assignments, 'type' => 'tutor_assignment', 'status' => 'submitted', 'orderby' => 'comment_date', 'order' => 'ASC']) : [];
+    }
+
+    public function grades(): array
+    {
+        $rows = [];
+        foreach ($this->courses() as $id => $course) {
+            $items = self::lesson_ids($course['sections']);
+            foreach (self::submissions($items) as $submission) {
+                $rows[] = [
+                    'course' => $course['title'], 'user_id' => (int) $submission->user_id, 'type' => 'assignment',
+                    'item' => (string) get_the_title((int) $submission->comment_post_ID), 'date' => (string) $submission->comment_date,
+                    'score' => '', 'result' => 'submitted', 'answer' => wp_strip_all_tags((string) $submission->comment_content),
+                ];
+            }
+            if (!self::has_table('tutor_quiz_attempts')) {
+                continue;
+            }
+            global $wpdb;
+            $attempts = $wpdb->get_results($wpdb->prepare('SELECT quiz_id, user_id, total_marks, earned_marks, attempt_status, attempt_ended_at, result FROM %i WHERE course_id = %d AND attempt_status != %s ORDER BY attempt_ended_at, attempt_id', $wpdb->prefix . 'tutor_quiz_attempts', (int) $id, 'attempt_started')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Tutor LMS's own table, read with Tutor LMS off (see CourseSource::has_table()).
+            foreach ((array) $attempts as $attempt) {
+                $rows[] = [
+                    'course' => $course['title'], 'user_id' => (int) $attempt->user_id, 'type' => 'quiz',
+                    'item' => (string) get_the_title((int) $attempt->quiz_id), 'date' => (string) $attempt->attempt_ended_at,
+                    'score' => (0 + (float) $attempt->earned_marks) . ' / ' . (0 + (float) $attempt->total_marks), 'result' => (string) ($attempt->result ?: $attempt->attempt_status), 'answer' => '',
+                ];
+            }
+        }
+
+        return $rows;
     }
 
     public function price(int $course): int
@@ -121,7 +170,7 @@ class TutorCourses extends CourseSource
             $id = (int) $course->ID;
             $sections = [];
             foreach (self::children('topics', $id) as $topic) {
-                $lessons = array_map(fn ($lesson) => self::lesson($lesson, self::video($lesson)), self::children('lesson', $topic));
+                $lessons = array_map(fn ($lesson) => self::lesson($lesson, self::video($lesson)), self::topic_items($topic));
                 if ($lessons) {
                     $sections[] = ['title' => (string) get_the_title($topic), 'lessons' => $lessons];
                 }
@@ -129,27 +178,56 @@ class TutorCourses extends CourseSource
             // Active enrolments only: a pending one waits on payment, a cancelled one was taken back.
             // Tutor LMS's "completed" status isn't registered with WordPress while Tutor LMS is off, so WordPress can't
             // filter on it: take every enrolment that isn't in the bin and keep the completed ones.
-            $enrolments = get_posts(['post_type' => 'tutor_enrolled', 'post_parent' => $id, 'post_status' => 'any', 'numberposts' => -1, 'no_found_rows' => true]);
-            $students = self::real_users(array_map(fn ($post) => (int) $post->post_author, array_filter($enrolments, fn ($post) => $post->post_status === 'completed')));
+            $enrolments = get_posts(['post_type' => 'tutor_enrolled', 'post_parent' => $id, 'post_status' => 'any', 'numberposts' => -1, 'no_found_rows' => true, 'orderby' => 'date', 'order' => 'ASC']);
+            $active = array_filter($enrolments, fn ($post) => $post->post_status === 'completed');
+            $students = self::real_users(array_map(fn ($post) => (int) $post->post_author, $active));
+            $dates = ['enrolled' => [], 'lessons' => [], 'finished' => []];
+            foreach ($active as $post) {
+                // The newest active enrolment counts, as in Tutor LMS's own student list.
+                $dates['enrolled'][(int) $post->post_author] = (string) $post->post_date;
+            }
             $completed = [];
             $lesson_ids = self::lesson_ids($sections);
             if ($students && $lesson_ids) {
-                // Tutor LMS marks a finished lesson with a user meta key per lesson.
+                // Tutor LMS marks a finished lesson with a user meta key per lesson, holding when in site time as a
+                // timestamp (tutor_time()).
                 foreach ($students as $student) {
-                    $done = array_values(array_filter($lesson_ids, fn ($lesson) => metadata_exists('user', $student, '_tutor_completed_lesson_id_' . (int) $lesson)));
-                    if ($done) {
-                        $completed[$student] = $done;
+                    foreach ($lesson_ids as $lesson) {
+                        $key = '_tutor_completed_lesson_id_' . (int) $lesson;
+                        if (metadata_exists('user', $student, $key)) {
+                            $completed[$student][] = $lesson;
+                            $when = (int) get_user_meta($student, $key, true);
+                            if ($when > 0) {
+                                $dates['lessons'][$student][$lesson] = gmdate('Y-m-d H:i:s', $when);
+                            }
+                        }
                     }
                 }
+                // A submitted assignment is a comment of Tutor LMS's own type on it, dated when.
+                foreach (self::submissions($lesson_ids) as $submission) {
+                    $student = (int) $submission->user_id;
+                    $assignment = (int) $submission->comment_post_ID;
+                    if (in_array($student, $students, true) && !in_array($assignment, $completed[$student] ?? [], true)) {
+                        $completed[$student][] = $assignment;
+                        $dates['lessons'][$student][$assignment] = (string) $submission->comment_date;
+                    }
+                }
+                ksort($completed);
             }
-            // A finished course is a comment of Tutor LMS's own type on it.
-            $finished = array_map('intval', array_unique(array_map(fn ($comment) => (int) $comment->user_id, get_comments(['post_id' => $id, 'type' => 'course_completed', 'status' => 'any']))));
+            // A finished course is a comment of Tutor LMS's own type on it, dated when.
+            $finished = [];
+            foreach (get_comments(['post_id' => $id, 'type' => 'course_completed', 'status' => 'any', 'orderby' => 'comment_date', 'order' => 'ASC']) as $comment) {
+                $finished[(int) $comment->user_id] = (string) $comment->comment_date;
+            }
+            $finished = array_intersect_key($finished, array_flip($students));
+            $dates['finished'] = $finished;
             $plan[$id] = self::course_fields($course) + [
                 'privacy' => self::open($id) ? 'public' : 'private',
                 'sections' => $sections,
                 'students' => $students,
                 'completed' => $completed,
-                'finished' => array_values(array_intersect($students, $finished)),
+                'finished' => array_values(array_intersect($students, array_keys($finished))),
+                'dates' => $dates,
             ];
         }
 
