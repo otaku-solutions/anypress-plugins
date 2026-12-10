@@ -15,8 +15,13 @@ namespace AnyPressClient\Moving;
  *   'students' => [user id, ..],
  *   'completed' => [user id => [source lesson id, ..]],
  *   'finished' => [user id, ..],
+ *   'dates' => [ (optional; any part a plugin didn't record is left out)
+ *     'enrolled' => [user id => site time], 'lessons' => [user id => [source lesson id => site time]],
+ *     'finished' => [user id => site time],
+ *   ],
  * ]
- * where a lesson is ['post', 'title', 'body', 'has_body', 'status', 'image'] (see lesson()).
+ * where a lesson is ['post', 'title', 'body', 'has_body', 'status', 'image'] (see lesson()), and a site time is
+ * 'Y-m-d H:i:s' in the site's time zone, the clock FluentCommunity dates its records by.
  */
 abstract class CourseSource
 {
@@ -42,6 +47,35 @@ abstract class CourseSource
     public function extra_counts(): array
     {
         return [];
+    }
+
+    /**
+     * The plugin's paid orders for its courses, for FluentCart (see CourseSales):
+     * ['currency' => code or '', 'left' => paid orders that aren't for a course, 'orders' => [[
+     *   'id', 'user_id', 'date' (GMT), 'currency' (the order's own code, optional), 'method', 'method_title', 'transaction', all amounts in cents:
+     *   'subtotal', 'discount', 'tax', 'total', 'refunded', with orders holding a line that can't come across left out (in 'left'),
+     *   'refunds' => [['amount', 'date', 'reason'], ..], 'items' => [['course' => source course id, 'title', 'price', 'total'], ..],
+     * ], ..]]. Empty where the plugin doesn't sell through a checkout of its own.
+     */
+    public function sales(): array
+    {
+        return ['currency' => '', 'left' => 0, 'orders' => []];
+    }
+
+    /**
+     * Quiz scores and assignment submissions in the plugin's own data, for the grades CSV (see CourseGrades), one row
+     * per attempt or submission: ['course', 'user_id', 'type' => quiz|assignment, 'item', 'date' (site time),
+     * 'score', 'result', 'answer'].
+     */
+    public function grades(): array
+    {
+        return [];
+    }
+
+    /** The course's price now, in cents (0 when free or unknown). */
+    public function price(int $course): int
+    {
+        return 0;
     }
 
     public function courses(): array
@@ -148,6 +182,12 @@ abstract class CourseSource
     protected static function course_posts(string $type): array
     {
         return self::posts(['post_type' => $type]);
+    }
+
+    /** An amount as whole cents. */
+    protected static function cents($amount): int
+    {
+        return (int) round(((float) $amount) * 100);
     }
 
     /*
