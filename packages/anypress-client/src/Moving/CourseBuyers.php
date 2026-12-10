@@ -132,8 +132,9 @@ class CourseBuyers
             $done[] = (int) $user_id;
         }
 
-        return $done;
         $save();
+
+        return $done;
     }
 
     /** The tag with this title, made (and recorded) when there is none. */
