@@ -13,7 +13,7 @@ import { runCLI } from '@wp-playground/cli';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOST = resolve(HERE, '../../packages/anypress-host');
-const FS_VERSION = process.env.FLUENT_SUPPORT || '2.5.1';
+const FS_VERSION = process.env.FLUENT_SUPPORT || '2.5.2';
 // A test secret only, made up here.
 const SECRET = `whsec_${Buffer.alloc(24, 9).toString('base64')}`;
 
