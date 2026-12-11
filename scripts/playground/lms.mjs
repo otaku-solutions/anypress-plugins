@@ -37,7 +37,7 @@ const PORT = Number(process.env.PLAYGROUND_PORT || 9406);
 const SERVE = process.argv.includes('--serve');
 const SITE_TYPE = 'community';
 // The version the store template installs (templates/anypress-store/build.sh).
-const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
+const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.18.0';
 const FLUENT_CART = process.env.FLUENT_CART || '2.3.4';
 const FLUENT_CRM = process.env.FLUENT_CRM || 'latest-stable';
 // Newest releases on wordpress.org unless set (checked 2026-11-11: Tutor LMS 4.2.1, LifterLMS 11.0.1).

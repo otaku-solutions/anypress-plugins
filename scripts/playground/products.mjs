@@ -47,7 +47,7 @@ const blueprint = {
     steps: [
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true } },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
-        { step: 'installPlugin', pluginData: { resource: 'url', url: 'https://downloads.wordpress.org/plugin/fluent-cart.2.3.4.zip' }, options: { activate: true } },
+        { step: 'installPlugin', pluginData: { resource: 'url', url: 'https://downloads.wordpress.org/plugin/fluent-cart.2.3.5.zip' }, options: { activate: true } },
         // Installed switched off, as the store template ships it.
         { step: 'installPlugin', pluginData: { resource: 'literal', name: 'fluent-cart-migrator.zip', contents: readFileSync(MIGRATOR) }, options: { activate: false } },
         { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
