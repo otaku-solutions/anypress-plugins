@@ -49,6 +49,6 @@
     "staging-api": "node staging-api.mjs"
   },
   "dependencies": {
-    "@wp-playground/cli": "3.1.64"
+    "@wp-playground/cli": "3.1.66"
   }
 }
