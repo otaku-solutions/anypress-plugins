@@ -34,7 +34,7 @@ const SERVE = process.argv.includes('--serve');
 const SITE_TYPE = process.env.SITE_TYPE || 'online-store';
 const SITE_KEY = randomBytes(24).toString('hex');
 // The store template's versions (waas-provisioning-api templates/anypress-store/build.sh).
-const POLYLANG = 'polylang.3.9.2.zip';
+const POLYLANG = 'polylang.3.9.3.zip';
 const FLUENT = {
     'online-store': { zip: 'fluent-cart.2.3.4.zip', slug: 'fluent-cart' },
     community: { zip: 'fluent-community.2.17.0.zip', slug: 'fluent-community' },
