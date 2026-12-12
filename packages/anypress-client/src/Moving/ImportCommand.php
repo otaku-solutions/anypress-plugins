@@ -34,6 +34,9 @@ class ImportCommand
      * members CSV its admin exports from Skool's Members tab, as WordPress users in one FluentCommunity space or course,
      * tagged in FluentCRM with their answers to the membership questions (rows without an email are skipped). calendly: a Calendly account through
      * Calendly's API: availability schedules, event types as FluentBooking booking types and upcoming bookings.
+     * surecart: a SureCart store through SureCart's own plugin: products and prices as draft FluentCart products,
+     * customers, paid orders with their payments and refunds, and active subscriptions due on their SureCart renewal
+     * date (charging the saved Stripe card when FluentCart's Stripe uses the same Stripe account).
      * memberpress: everyone with an active
      * MemberPress membership into the FluentCommunity space or course for it, tagged in FluentCRM; with --billing, active Stripe
      * subscriptions move to FluentCart and keep renewing in Stripe; with --sales, past payments come into FluentCart's
@@ -58,6 +61,9 @@ class ImportCommand
      * [--space=<id>]
      * : skool only: the FluentCommunity space or course the members join. Left out, a new private space called
      * "Skool members" is made.
+     *
+     * [--mode=<mode>]
+     * : surecart only: live (the default) or test, which SureCart data to bring across.
      *
      * [--map=<pairs>]
      * : memberpress only: which FluentCommunity space or course each membership opens, as
@@ -96,6 +102,7 @@ class ImportCommand
      *     CALENDLY_API_TOKEN=... wp anypress calendly switch --user=admin
      *     wp anypress skool switch --user=admin --file=members.csv --dry-run
      *     wp anypress skool switch --user=admin --file=members.csv --space=12
+     *     wp anypress surecart switch --user=admin --mode=test --dry-run
      *     wp anypress memberpress switch --user=admin --map=12:5,14:9
      *     wp anypress memberpress switch --user=admin --billing --dry-run
      *     wp anypress memberpress switch --user=admin --sales --billing
@@ -127,7 +134,12 @@ class ImportCommand
         $sales = (bool) WP_CLI\Utils\get_flag_value($assoc_args, 'sales', false);
         $csv = self::csv((string) WP_CLI\Utils\get_flag_value($assoc_args, 'file', ''));
         $space = (int) WP_CLI\Utils\get_flag_value($assoc_args, 'space', 0);
-        $this->import->configure(array_intersect_key(['token' => $token, 'map' => $map, 'billing' => $billing, 'sales' => $sales, 'csv' => $csv, 'space' => $space], $this->import->inputs()));
+        $mode = (string) WP_CLI\Utils\get_flag_value($assoc_args, 'mode', 'live');
+        $modes = (array) ($this->import->inputs()['mode']['enum'] ?? []);
+        if ($modes && !in_array($mode, $modes, true)) {
+            WP_CLI::error(sprintf('--mode must be one of: %s.', implode(', ', $modes)));
+        }
+        $this->import->configure(array_intersect_key(['token' => $token, 'map' => $map, 'billing' => $billing, 'sales' => $sales, 'csv' => $csv, 'space' => $space, 'mode' => $mode], $this->import->inputs()));
         $report = $undo ? $this->import->undo($dry_run) : $this->import->run($dry_run, $from);
         if (is_wp_error($report)) {
             $data = $report->get_error_data();

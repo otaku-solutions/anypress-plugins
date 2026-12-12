@@ -101,6 +101,7 @@ class MovePage
             'forms' => [__('Forms', 'otaku-migration-for-fluent'), 'Fluent Forms', __('Contact Form 7, WPForms, Ninja Forms and Gravity Forms forms and entries into Fluent Forms, and the pages that show them.', 'otaku-migration-for-fluent'), 'feedback', 'site', __('Reads Contact Form 7, WPForms, Ninja Forms or Gravity Forms.', 'otaku-migration-for-fluent')],
             'shop' => [__('Shop', 'otaku-migration-for-fluent'), 'FluentCart', __('A WooCommerce shop into FluentCart with the FluentCart Migrator add-on: products, orders, customers, coupons and gallery images.', 'otaku-migration-for-fluent'), 'cart', 'site', __('Reads WooCommerce.', 'otaku-migration-for-fluent')],
             'edd' => [__('Digital shop', 'otaku-migration-for-fluent'), 'FluentCart', __('An Easy Digital Downloads 3 shop into FluentCart with the FluentCart Migrator add-on: downloads, orders, customers, coupons, subscriptions and licences, and the pages that show them.', 'otaku-migration-for-fluent'), 'download', 'site', __('Reads Easy Digital Downloads 3.', 'otaku-migration-for-fluent')],
+            'surecart' => [__('SureCart', 'otaku-migration-for-fluent'), 'FluentCart', __('A SureCart store into FluentCart, read through the SureCart plugin: products and prices, customers, paid orders and active subscriptions. A subscription whose card SureCart saved in Stripe keeps charging that card when FluentCart\'s Stripe uses the same Stripe account.', 'otaku-migration-for-fluent'), 'store', 'site', __('Reads SureCart (connected to its store).', 'otaku-migration-for-fluent')],
             'crm' => [__('Contacts', 'otaku-migration-for-fluent'), 'FluentCRM', __('WooCommerce buyers (guests too), MailPoet and Newsletter subscribers into FluentCRM, with their lists and tags.', 'otaku-migration-for-fluent'), 'email-alt', 'site', __('Reads WooCommerce buyers, MailPoet or Newsletter.', 'otaku-migration-for-fluent')],
             'support' => [__('Help desk', 'otaku-migration-for-fluent'), 'Fluent Support', __('Awesome Support, SupportCandy or JS Help Desk tickets into Fluent Support, with replies, attachments, customers and agents.', 'otaku-migration-for-fluent'), 'sos', 'site', __('Reads Awesome Support, SupportCandy or JS Help Desk.', 'otaku-migration-for-fluent')],
             'affiliate' => [__('Affiliates', 'otaku-migration-for-fluent'), 'FluentAffiliate', __('AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into an empty FluentAffiliate.', 'otaku-migration-for-fluent'), 'megaphone', 'site', __('Reads AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro.', 'otaku-migration-for-fluent')],
@@ -118,7 +119,7 @@ class MovePage
      */
     private function found(string $key): array
     {
-        if (isset($this->imports[$key]) && !in_array($key, ['community', 'memberpress', 'circle', 'skool', 'calendly'], true)) {
+        if (isset($this->imports[$key]) && !in_array($key, ['community', 'memberpress', 'circle', 'skool', 'calendly', 'surecart'], true)) {
             return array_values($this->imports[$key]->source_choices());
         }
         $checks = [
@@ -128,6 +129,7 @@ class MovePage
             'crm' => ['WooCommerce' => class_exists('WooCommerce'), 'MailPoet' => defined('MAILPOET_VERSION'), 'Newsletter' => defined('NEWSLETTER_VERSION')],
             'community' => [defined('BP_PLATFORM_VERSION') ? 'BuddyBoss' : 'BuddyPress' => function_exists('bp_is_active')],
             'memberpress' => ['MemberPress' => defined('MEPR_VERSION')],
+            'surecart' => ['SureCart' => defined('SURECART_PLUGIN_FILE')],
         ];
 
         return array_keys(array_filter($checks[$key] ?? []));
@@ -180,9 +182,14 @@ class MovePage
             $value = trim(sanitize_text_field(wp_unslash($_POST[$name] ?? '')));
             $type = $schema['type'] ?? '';
             $input[$name] = $type === 'object' ? self::pairs($value) : ($type === 'boolean' ? $value === '1' : ($type === 'integer' ? absint($value) : $value));
+            if (!empty($schema['enum']) && !in_array($input[$name], $schema['enum'], true)) {
+                wp_die(esc_html__('Unknown choice.', 'otaku-migration-for-fluent'), 400);
+            }
         }
         $result = $this->act($key, $act, $input);
-        set_transient(self::RESULT . get_current_user_id(), ['switch' => $key, 'act' => $act, 'result' => $result], HOUR_IN_SECONDS);
+        // The choices from a list (such as SureCart's test mode) stay picked on the page that comes back.
+        $picked = array_intersect_key($input, array_filter($this->fields($key), fn ($schema) => !empty($schema['enum'])));
+        set_transient(self::RESULT . get_current_user_id(), ['switch' => $key, 'act' => $act, 'result' => $result, 'picked' => $picked], HOUR_IN_SECONDS);
         wp_safe_redirect(add_query_arg(['page' => self::SLUG, 'switch' => $key], admin_url('tools.php')) . '#report');
         exit;
     }
@@ -377,7 +384,7 @@ class MovePage
         echo '<form method="post" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '" data-no="' . esc_attr__('Not now', 'otaku-migration-for-fluent') . '">';
         wp_nonce_field(self::ACTION);
         echo '<input type="hidden" name="action" value="' . esc_attr(self::ACTION) . '"><input type="hidden" name="switch" value="' . esc_attr($key) . '">';
-        $this->inputs($key);
+        $this->inputs($key, (array) ($last['picked'] ?? []));
         echo '<p class="otaku-migration-actions">';
         echo '<button class="button' . ($step === 1 ? ' button-primary' : '') . '" name="act" value="check">' . esc_html__('Check (changes nothing)', 'otaku-migration-for-fluent') . '</button> ';
         /* translators: %s: a Fluent plugin, such as FluentCommunity. */
@@ -420,7 +427,7 @@ class MovePage
     }
 
     /** The fields a switch takes besides its buttons: which plugin to move from, and any token, file or mapping. */
-    private function inputs(string $key): void
+    private function inputs(string $key, array $picked = []): void
     {
         $choices = isset($this->imports[$key]) ? $this->imports[$key]->source_choices() : [];
         if (count($choices) > 1) {
@@ -437,6 +444,12 @@ class MovePage
                     ? __('Also bring past payments into FluentCart as orders, with their dates, amounts and refunds, so its reports show each membership\'s sales (FluentCart must be active).', 'otaku-migration-for-fluent')
                     : __('Also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe (FluentCart must be active). PayPal and other gateways stay in MemberPress.', 'otaku-migration-for-fluent');
                 echo '<p><label><input type="checkbox" name="' . esc_attr($name) . '" value="1"> ' . esc_html($label) . '</label></p>';
+                continue;
+            }
+            if (!empty($schema['enum'])) {
+                $chosen = (string) ($picked[$name] ?? '');
+                echo '<p><label for="' . esc_attr($key . '-' . $name) . '">' . esc_html__('Which SureCart orders and subscriptions to bring across', 'otaku-migration-for-fluent') . '</label><br><select id="' . esc_attr($key . '-' . $name) . '" name="' . esc_attr($name) . '">';
+                echo '<option value="live"' . selected($chosen, 'live', false) . '>' . esc_html__('Live (real orders)', 'otaku-migration-for-fluent') . '</option><option value="test"' . selected($chosen, 'test', false) . '>' . esc_html__('Test mode (to try the switch first)', 'otaku-migration-for-fluent') . '</option></select></p>';
                 continue;
             }
             if ($name === 'csv') {

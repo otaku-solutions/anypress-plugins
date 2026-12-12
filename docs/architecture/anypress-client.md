@@ -12,7 +12,7 @@ What it does:
 | Gives the AnyPress API, AI apps and WordPress's own AI tools a safe way to edit pages and design | Every website | [Site Tools, Abilities and MCP](#site-tools-abilities-and-mcp) |
 | Answers the phone receptionist: open times, bookings and callers | Every website | [Phone Receptionist Routes](#phone-receptionist-routes) |
 | Shows the website assistant beside the editor | Every website | [The Website Assistant Beside the Page](#the-website-assistant-beside-the-page) |
-| Moves forms, a WooCommerce shop, a CRM list, a help desk, affiliates, a community (also from Circle), courses (LearnDash, Tutor LMS, LifterLMS), a Calendly account or MemberPress members onto the Fluent plugins | Moved-in websites | [Moving Forms](#moving-forms-to-fluent-forms) and the sections after it |
+| Moves forms, a WooCommerce shop, a CRM list, a help desk, affiliates, a community (also from Circle), courses (LearnDash, Tutor LMS, LifterLMS), a Calendly account, MemberPress members or a SureCart store onto the Fluent plugins | Moved-in websites | [Moving Forms](#moving-forms-to-fluent-forms) and the sections after it |
 
 AnyPress Client calls the AnyPress API in one place only: the assistant's sign-in. Everything else the API asks of a website comes in as a request signed with that website's own site key.
 
@@ -445,6 +445,35 @@ Stripe holds the subscription and the card and keeps charging on its own schedul
 For the renewals to reach FluentCart, its Stripe settings must be connected to the same Stripe account, with its webhook added in Stripe. Then switch off MemberPress's Stripe gateway so a renewal isn't recorded twice. Not carried: subscriptions on PayPal and other gateways (PayPal can't hand a subscription to another plugin), and billing periods FluentCart has no interval for (every 2 weeks, every 2 months...), which the check lists. Undo takes out the FluentCart subscriptions, orders, customers and products the switch made, except a subscription FluentCart has already recorded a renewal for: those are real payments, so it keeps that subscription with its order, customer and product. `src/Moving/MemberPressBilling.php`. The Playground test plays a renewal webhook against a stand-in for Stripe's API.
 
 MemberPress doesn't need to be active: its memberships are posts and its transactions its own table, and the switch reads them. What doesn't come across: payments and subscriptions (except Stripe subscriptions with billing on); expired, cancelled and refunded memberships; MemberPress's content rules (put that content in the space or course); coupons, account and pricing pages and shortcodes. Undo takes out the members it added, the spaces it made, the contacts it made, its tags and end dates, and the field. Sources: `src/Moving/MemberPressImport.php`. Tested on a store of the community site type by `scripts/playground/memberpress.mjs` (`npm run memberpress`). MemberPress is a paid plugin, so the test writes its memberships and tables as MemberPress keeps them instead of installing it.
+
+## Moving a SureCart Store to FluentCart
+
+Since 2.52.0 the SureCart switch brings a SureCart store into FluentCart, so it can keep selling and billing without SureCart: products, customers, paid orders and subscriptions. It reads the store through SureCart's own plugin (its models and the store's saved API token), so SureCart must be active and connected on the website, and it never writes to SureCart.
+
+```sh
+wp anypress surecart switch --user=admin --dry-run                 # check and count; changes nothing
+wp anypress surecart switch --user=admin --mode=test --dry-run     # the same for SureCart's test mode
+wp anypress surecart switch --user=admin                           # do it (live orders and subscriptions)
+wp anypress surecart switch --user=admin --undo
+```
+
+The abilities are `anypress/check-surecart` and `anypress/switch-surecart`, with `{"mode": "test"}` for test mode (live is the default). On Tools, Migrate to Fluent the mode is a list.
+
+| SureCart | FluentCart |
+|---|---|
+| A product (not archived) | A draft product with the same name and description, one variation per price: one-time, subscription (its interval, trial days, setup fee and number of payments), in the price's amount. Products have no mode in SureCart, so they come across in both modes. |
+| A customer of the mode | A FluentCart customer with the same email and name, linked to the website user with that email. An existing FluentCart customer with the email is used as it is. |
+| A paid order | A FluentCart order with its customer, items, totals, payment (as a transaction with the processor's charge id), refund status and date, in FluentCart's live or test mode to match. |
+| An active, trialing or past-due subscription | A FluentCart subscription on its first order (or a record order when SureCart has none), due on SureCart's renewal date (the end of the trial when trialing), with the payments left when it has a set number. |
+
+How each subscription keeps billing:
+
+- **On a card saved in Stripe** (SureCart's Stripe processor with a `pm_` payment method), when FluentCart's Stripe is connected for that mode: the subscription is store-billed, so FluentCart charges the same card itself at each renewal (`SystemChargeService::promoteToSystem`). FluentCart's Stripe must be connected to the same Stripe account SureCart uses, so it can see the card.
+- **Anything else** (PayPal, Mollie, a card FluentCart's Stripe can't see): the subscription is paid by invoice, and FluentCart emails a payment link at each renewal.
+
+Before the first renewal, cancel the subscriptions in SureCart (or turn off its processors) so customers aren't charged twice: the check warns about this, and the switch never touches SureCart.
+
+What doesn't come across: coupons, order bumps, upsells, affiliates, licences, downloads and shipping settings; product photos and product options (each price becomes a variation); pages built with SureCart's blocks; abandoned checkouts and unpaid or cancelled orders and subscriptions. Undo deletes what the switch made; a subscription FluentCart has already renewed is kept, with its order and customer. Sources: `src/Moving/SureCartImport.php` (on `NativeImport`) and `src/Moving/SureCartBilling.php`. Tested end to end (`npm run surecart`) on a website before it moves in, with the FluentCart the store template installs and SureCart from wordpress.org, against a fake SureCart API holding a real SureCart test store's data and a fake Stripe API.
 
 ## The Website Assistant Beside the Page
 

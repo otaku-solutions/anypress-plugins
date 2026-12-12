@@ -222,6 +222,13 @@ abstract class NativeImport
             return new WP_Error('anypress_import_busy', __('This switch is already running on this website. Try again in a few minutes.', 'anypress-client'), ['status' => 409]);
         }
         try {
+            // A second request that passed the check while the first was running finds its record here.
+            wp_cache_delete($this->option(), 'options');
+            $ran = $this->state();
+            if (!empty($ran['source'])) {
+                /* translators: %s: a date. */
+                return new WP_Error('anypress_import_not_ready', sprintf(__('This switch already ran here (%s). Undo it first to run it again.', 'anypress-client'), (string) ($ran['at'] ?? '')), ['status' => 409]);
+            }
             if (function_exists('set_time_limit')) {
                 // A switch copies a whole plugin's data in one admin request.
                 @set_time_limit(0); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged, WordPress.PHP.NoSilencedErrors.Discouraged
@@ -289,7 +296,7 @@ abstract class NativeImport
             try {
                 $removed = $this->remove($state, $dry_run);
             } catch (\RuntimeException $error) {
-                // Refused before anything changed: the undo record stays, so Undo can run again once fixed.
+                // Refused (before anything changed, or with what couldn't be taken out): the undo record stays, so Undo can run again.
                 return new WP_Error('anypress_import_undo_blocked', $error->getMessage(), ['status' => 409]);
             }
             if (!$dry_run) {
