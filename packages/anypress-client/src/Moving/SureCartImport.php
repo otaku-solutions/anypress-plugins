@@ -197,9 +197,10 @@ class SureCartImport extends NativeImport
         foreach ($this->each('Customer', ['live_mode' => $live]) as $customer) {
             if (!self::customer($customer, [], $state)) {
                 $skipped++;
+                continue;
             }
+            $save();
         }
-        $save();
 
         // Orders, each with its customer: paid checkouts with their line items, payment and refunds.
         $orders = [];
