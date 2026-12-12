@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.11.0
+Stable tag: 1.12.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -17,6 +17,7 @@ Each switch copies one plugin's data into the Fluent plugin that replaces it, us
 * Forms: Contact Form 7, WPForms, Ninja Forms and Gravity Forms into Fluent Forms, with entries, and the pages that show them.
 * Shop: WooCommerce into FluentCart, with the FluentCart Migrator add-on.
 * Digital shop: Easy Digital Downloads 3 into FluentCart, with the FluentCart Migrator add-on, and the pages that show it.
+* SureCart: a SureCart store into FluentCart, read through the SureCart plugin: products and prices, customers, paid orders and active subscriptions. A subscription whose card SureCart saved in Stripe keeps charging that card from FluentCart when FluentCart's Stripe is connected to the same Stripe account; others are paid by invoice.
 * Contacts: WooCommerce buyers, MailPoet and Newsletter subscribers into FluentCRM.
 * Help desk: Awesome Support, SupportCandy or JS Help Desk into Fluent Support.
 * Affiliates: AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into FluentAffiliate.
@@ -41,11 +42,15 @@ All the code is plain, readable PHP, with nothing compiled or minified.
 
 == External services ==
 
-This plugin connects to two outside services, each only when you run its switch: Circle for the Circle switch, and Calendly for the Calendly switch.
+This plugin connects to outside services only when you run a switch that needs one: Circle for the Circle switch, Calendly for the Calendly switch, and SureCart and Stripe for the SureCart switch.
 
 * **Circle** (circle.so), through Circle's Admin API at `https://app.circle.so/api/admin/v2/`. It is used to read your Circle community (spaces, members, posts, comments and courses) so the switch can copy them into FluentCommunity. Requests are sent only when an administrator runs Check or Switch for Circle, and they carry the Admin API token the administrator types in, which is used for that run only and never saved. Nothing is sent to Circle beyond those read requests. Circle's terms: https://circle.so/terms , privacy policy: https://circle.so/privacy
 
 * **Calendly** (calendly.com), through Calendly's API at `https://api.calendly.com/`. It is used to read your Calendly account (your user, availability schedules, event types, upcoming scheduled events and their invitees) so the switch can copy them into FluentBooking. Requests are sent only when an administrator runs Check or Switch for Calendly, and they carry the personal access token the administrator types in, which is used for that run only and never saved. Nothing is sent to Calendly beyond those read requests. Calendly's terms: https://calendly.com/legal/customer-terms-conditions , privacy notice: https://calendly.com/legal/privacy-notice
+
+* **SureCart** (surecart.com). The SureCart switch reads your store through the SureCart plugin you already have, which asks SureCart's API at `https://api.surecart.com/v1/` with the connection saved in SureCart's settings. It reads your products, prices, customers, paid orders and active subscriptions so the switch can copy them into FluentCart. Requests are sent only when an administrator runs Check or Switch for SureCart, and nothing is changed in SureCart. SureCart's terms: https://surecart.com/terms-and-conditions/ , privacy policy: https://surecart.com/privacy-policy/
+
+* **Stripe** (stripe.com). For each subscription whose card SureCart saved in Stripe, the SureCart switch asks Stripe's API at `https://api.stripe.com/v1/` (through FluentCart's own Stripe settings and secret key) which Stripe customer the saved card belongs to, so FluentCart can charge it at renewal. It sends only the saved card's Stripe id, only when an administrator runs Switch for SureCart, and only if FluentCart's Stripe is connected. Nothing is charged or changed in Stripe by the switch. Stripe's terms: https://stripe.com/legal/ssa , privacy policy: https://stripe.com/privacy
 
 No other switch sends anything off your site. The Skool switch reads only the CSV file you upload, which is used for that run and never saved. The Shop switch links to FluentCart's own page for its free Migrator add-on but never downloads it; you install it yourself.
 
@@ -55,6 +60,9 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.12.0 =
+* SureCart: a new switch moves a SureCart store into FluentCart, read through the SureCart plugin's own connection: products and their prices as draft FluentCart products (one variation per price, one-time or subscription, with trial days and setup fees), customers (linked to the WordPress user with the same email), paid orders with their items, payment and refunds, and active, trialing and past-due subscriptions due on their SureCart renewal date. A subscription whose card SureCart saved in Stripe becomes one FluentCart charges itself, on that saved card, when FluentCart's Stripe is connected to the same Stripe account; the rest are paid by invoice. Live or test data. Nothing is charged or emailed, and Undo takes it all out again (keeping any subscription FluentCart has already renewed). Cancel the subscriptions in SureCart before their next renewal, so nobody is charged twice.
 
 = 1.11.0 =
 * MemberPress: a new "sales" option brings past payments into FluentCart as orders, with their dates, amounts, tax, payment method and refunds, and without emails, so FluentCart's reports show each membership's sales. Each membership gets a draft FluentCart product. Payments taken on a gateway in test mode stay behind. With billing on too, a moved Stripe subscription's first payment is counted once. Undo takes the orders, the customers it added and the products out.

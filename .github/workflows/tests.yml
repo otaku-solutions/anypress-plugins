@@ -898,6 +898,48 @@ jobs:
           ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
         run: npm run calendly
 
+  playground-surecart:
+    # The SureCart switch (wp anypress surecart switch and its abilities) on a website before it moves in, as the EDD
+    # test does: a SureCart store (a fake SureCart API with a real test store's data) into the store template's
+    # FluentCart: draft products with a variation per price, customers, paid orders, a subscription on a card saved in
+    # Stripe made store-billed through a fake Stripe API and one paid by invoice, a renewal FluentCart schedules itself,
+    # nothing written to SureCart or Stripe and no email, runs once, undoes, runs again from WP-CLI.
+    name: anypress-client SureCart switch on WordPress Playground
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template's FluentCart pin
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: templates/anypress-store/build.sh
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: SureCart switch test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run surecart
+
   playground-languages:
     # The Languages switch on a Playground store of the online-store and community site types: Polylang set up once
     # when turned on, a page's Spanish copy at /es/, the menu's language switcher and links, and turning it off.

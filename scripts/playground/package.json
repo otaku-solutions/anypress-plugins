@@ -30,6 +30,7 @@
     "products": "node products.mjs",
     "courses": "node courses.mjs",
     "calendly": "node calendly.mjs",
+    "surecart": "node surecart.mjs",
     "circle": "node circle.mjs",
     "lms": "node lms.mjs",
     "memberpress": "node memberpress.mjs",

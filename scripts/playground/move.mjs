@@ -29,7 +29,7 @@ const PORT = Number(process.env.PLAYGROUND_PORT || 9408);
 const SERVE = process.argv.includes('--serve');
 const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 const TUTOR = process.env.TUTOR || 'latest-stable';
-const SWITCHES = ['forms', 'shop', 'edd', 'crm', 'support', 'affiliate', 'community', 'course', 'circle', 'skool', 'calendly', 'memberpress'];
+const SWITCHES = ['forms', 'shop', 'edd', 'crm', 'support', 'affiliate', 'community', 'course', 'circle', 'skool', 'calendly', 'memberpress', 'surecart'];
 
 for (const [path, fix] of [
     [resolve(MOVE, 'lib/Moving/CourseImport.php'), 'run scripts/build-move.sh'],
@@ -192,6 +192,8 @@ await check('Each switch opens on its own with Check, Switch and Undo, and its f
         expect(!/ (onclick|style)=/.test(html), `${k}: no inline script or style attributes`);
     }
     expect((await page('circle')).html.includes('type="password" id="circle-token"') && (await page('calendly')).html.includes('type="password" id="calendly-token"'), 'the Circle and Calendly tokens are password fields');
+    const surecart = (await page('surecart')).html;
+    expect(surecart.includes('<select') && surecart.includes('id="surecart-mode"') && surecart.includes('value="test"'), 'the SureCart switch picks live or test mode from a list');
     const skool = (await page('skool')).html;
     expect(skool.includes('type="file" accept=".csv,text/csv" id="skool-csv"') && skool.includes('type="number" id="skool-space"') && skool.includes('enctype="multipart/form-data"'), 'the Skool switch takes the members CSV as a file upload and a space id');
 });
