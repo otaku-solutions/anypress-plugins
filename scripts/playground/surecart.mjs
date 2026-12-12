@@ -199,7 +199,7 @@ await check('the check counts SureCart\'s test data, warns about double charges 
     const res = await ability('check-surecart', { mode: 'test' }, { method: 'GET' });
     const p = res.data.preflight;
     expect(res.status === 200 && p.ready, short(res));
-    expect(JSON.stringify(p.sources.surecart.counts) === JSON.stringify({ products: 11, customers: 3, orders: 3, subscriptions: 2 }), short(p.sources));
+    expect(JSON.stringify(p.sources.surecart.counts) === JSON.stringify({ products: 11, customers: 3, orders: 3, subscriptions: 3 }), short(p.sources));
     expect(p.warnings.some((w) => w.includes('charged twice')) && p.warnings.some((w) => w.startsWith('Test mode')), short(p.warnings));
     expect(res.data.lost.some((l) => l.startsWith('Coupons')), short(res.data.lost));
     const after = await state();
@@ -226,6 +226,9 @@ await check('the switch brings the SureCart store across', async () => {
     // The three paid orders; the record made for the active subscription's first order isn't counted as one.
     expect(row(report, 'orders').added === 3 && row(report, 'orders').missing === 0, short(report.compare));
     expect(report.fixed.some((f) => f.startsWith('1 subscriptions keep charging') && f.includes('1 are paid by invoice')), short(report.fixed));
+    // The third is set to end with its period in SureCart, so it isn't made to renew in FluentCart.
+    const ending = fixtures.subscriptions[2];
+    expect(report.skipped === 1 && report.fixed.some((f) => f.includes(ending.id) && f.includes('set to end')) && row(report, 'subscriptions').missing === 1, short({ skipped: report.skipped, fixed: report.fixed }));
 });
 
 let after;

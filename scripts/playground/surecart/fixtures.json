@@ -938,6 +938,81 @@
      "exp_year": 2099
     }
    }
+  },
+  {
+   "id": "5a1e0c55-0000-4000-8000-000000000003",
+   "object": "subscription",
+   "status": "active",
+   "currency": "usd",
+   "quantity": 1,
+   "created_at": 1797107055,
+   "current_period_start_at": 1797107055,
+   "current_period_end_at": 1799699055,
+   "trial_start_at": null,
+   "trial_end_at": null,
+   "remaining_period_count": null,
+   "finite": false,
+   "live_mode": false,
+   "cancel_at_period_end": true,
+   "customer": {
+    "id": "d0dba867-a72a-4a97-ad52-9db943398334",
+    "object": "customer",
+    "email": "metz.maybelle@jones.example",
+    "first_name": "Maybelle",
+    "last_name": "Metz",
+    "name": "Maybelle Metz",
+    "phone": "(465) 286-8187",
+    "billing_address": null,
+    "live_mode": false,
+    "created_at": 1797107053
+   },
+   "price": {
+    "id": "22764ca5-e844-42fd-bbbd-ec7fca56f1fa",
+    "object": "price",
+    "product": "2a563f28-2958-45e7-b772-a3e688182444",
+    "name": "Monthly Subscription",
+    "amount": 1000,
+    "currency": "usd",
+    "position": 0,
+    "archived": false,
+    "ad_hoc": false,
+    "ad_hoc_min_amount": 0,
+    "ad_hoc_max_amount": null,
+    "scratch_amount": null,
+    "recurring_interval": "month",
+    "recurring_interval_count": 1,
+    "recurring_period_count": null,
+    "trial_duration_days": null,
+    "setup_fee_enabled": false,
+    "setup_fee_amount": 0,
+    "setup_fee_name": null,
+    "created_at": 1797107051
+   },
+   "purchase": {
+    "id": "5a1e0c55-0000-4000-8000-0000000000p2",
+    "object": "purchase",
+    "initial_order": "5a1e0c55-0000-4000-8000-0000000000o2",
+    "product": "2a563f28-2958-45e7-b772-a3e688182444",
+    "price": "22764ca5-e844-42fd-bbbd-ec7fca56f1fa"
+   },
+   "payment_method": {
+    "id": "1825064e-576d-43cd-8413-de113b547a94",
+    "object": "payment_method",
+    "external_payment_method_id": null,
+    "live_mode": false,
+    "processor_type": "mock",
+    "reusable": true,
+    "type": "card",
+    "customer": "d0dba867-a72a-4a97-ad52-9db943398334",
+    "card": {
+     "id": "0d99f83c-242c-418d-bf56-f36f5d91a008",
+     "object": "card",
+     "brand": "mock",
+     "last4": "1234",
+     "exp_month": 12,
+     "exp_year": 2099
+    }
+   }
   }
  ]
 }
