@@ -41,7 +41,7 @@ class SureCartBilling
             return false;
         }
         // Older FluentCart releases have no store-billed subscriptions.
-        if (!method_exists('FluentCart\App\Modules\Subscriptions\Services\SystemChargeService', 'promoteToSystem')) {
+        if (!method_exists('\FluentCart\App\Modules\Subscriptions\Services\SystemChargeService', 'promoteToSystem')) {
             return false;
         }
         $settings = new \FluentCart\App\Modules\PaymentMethods\StripeGateway\StripeSettingsBase();
