@@ -296,7 +296,7 @@ abstract class NativeImport
             try {
                 $removed = $this->remove($state, $dry_run);
             } catch (\RuntimeException $error) {
-                // Refused before anything changed: the undo record stays, so Undo can run again once fixed.
+                // Refused (before anything changed, or with what couldn't be taken out): the undo record stays, so Undo can run again.
                 return new WP_Error('anypress_import_undo_blocked', $error->getMessage(), ['status' => 409]);
             }
             if (!$dry_run) {

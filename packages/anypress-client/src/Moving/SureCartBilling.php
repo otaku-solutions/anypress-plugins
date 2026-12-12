@@ -259,10 +259,16 @@ class SureCartBilling
         if ($customers) {
             Customer::whereIn('id', $customers)->delete();
         }
+        $refused = [];
         foreach ($products as $id) {
             if (get_post($id) !== null && is_wp_error(\FluentCart\Api\Resource\ProductResource::delete($id))) {
-                $removed['products']--;
+                $refused[] = $id;
             }
+        }
+        // The undo record stays (NativeImport keeps it on this error), so Undo can run again for these products.
+        if ($refused) {
+            /* translators: %s: a list of FluentCart product ids. */
+            throw new \RuntimeException(esc_html(sprintf(__('Everything else was taken out, but FluentCart would not delete products %s. Undo again to retry them.', 'anypress-client'), implode(', ', $refused))));
         }
 
         return $removed;
