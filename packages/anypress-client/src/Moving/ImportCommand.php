@@ -135,6 +135,10 @@ class ImportCommand
         $csv = self::csv((string) WP_CLI\Utils\get_flag_value($assoc_args, 'file', ''));
         $space = (int) WP_CLI\Utils\get_flag_value($assoc_args, 'space', 0);
         $mode = (string) WP_CLI\Utils\get_flag_value($assoc_args, 'mode', 'live');
+        $modes = (array) ($this->import->inputs()['mode']['enum'] ?? []);
+        if ($modes && !in_array($mode, $modes, true)) {
+            WP_CLI::error(sprintf('--mode must be one of: %s.', implode(', ', $modes)));
+        }
         $this->import->configure(array_intersect_key(['token' => $token, 'map' => $map, 'billing' => $billing, 'sales' => $sales, 'csv' => $csv, 'space' => $space, 'mode' => $mode], $this->import->inputs()));
         $report = $undo ? $this->import->undo($dry_run) : $this->import->run($dry_run, $from);
         if (is_wp_error($report)) {

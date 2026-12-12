@@ -223,8 +223,8 @@ await check('the switch brings the SureCart store across', async () => {
     report = res.data;
     expect(res.status === 200 && report.dry_run === false, short(res));
     expect(row(report, 'products').added === 11 && row(report, 'customers').added === 3 && row(report, 'subscriptions').added === 2, short(report.compare));
-    // Three paid orders, plus a record of the active subscription's first order, which SureCart had no paid order for.
-    expect(row(report, 'orders').added === 4, short(report.compare));
+    // The three paid orders; the record made for the active subscription's first order isn't counted as one.
+    expect(row(report, 'orders').added === 3 && row(report, 'orders').missing === 0, short(report.compare));
     expect(report.fixed.some((f) => f.startsWith('1 subscriptions keep charging') && f.includes('1 are paid by invoice')), short(report.fixed));
 });
 
@@ -302,10 +302,15 @@ await check('undo takes out everything the switch made, with the renewal invoice
     expect(now.products.length === 0 && now.orders.length === 0 && now.subscriptions.length === 0 && now.customers.length === 0, short(now));
 });
 
+await check('the command turns down a mode it doesn\'t know', async () => {
+    const out = await wpCLI(cli.playground, { command: 'wp anypress surecart switch --user=admin --mode=tset' }).then((r) => r.text, (e) => String(e?.message || e) + JSON.stringify(e?.messages || ''));
+    expect(/--mode must be one of: live, test/.test(out), out.slice(0, 400));
+});
+
 await check('the command runs it again with --mode=test', async () => {
     const before = await state();
     const res = await wp('wp anypress surecart switch --user=admin --mode=test --format=json');
-    expect(row(res, 'orders').added === 4 && row(res, 'subscriptions').added === 2, short(res.compare));
+    expect(row(res, 'orders').added === 3 && row(res, 'subscriptions').added === 2, short(res.compare));
     const now = await state();
     expect(now.subscriptions.filter((s) => s.collection === 'system').length === 1, short(now.subscriptions));
     expect(now.mail === before.mail && now.writes === 0, short({ mail: now.subjects.slice(before.mail), writes: now.writes }));

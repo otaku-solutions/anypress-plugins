@@ -123,7 +123,8 @@ class SureCartImport extends NativeImport
         return [
             'products' => (int) (wp_count_posts('fluent-products')->publish ?? 0) + (int) (wp_count_posts('fluent-products')->draft ?? 0),
             'customers' => (int) Customer::query()->count(),
-            'orders' => (int) Order::query()->whereIn('type', ['payment', 'subscription'])->count(),
+            // Without the records of a subscription's first order the switch makes when SureCart had no paid one.
+            'orders' => (int) Order::query()->whereIn('type', ['payment', 'subscription'])->whereNotIn('id', array_map('intval', (array) ($this->state()['records'] ?? [])) ?: [0])->count(),
             'subscriptions' => (int) Subscription::query()->count(),
         ];
     }
@@ -165,7 +166,7 @@ class SureCartImport extends NativeImport
     protected function import(string $source, array $before): array
     {
         $state = $this->state();
-        $state += ['mode' => $this->mode, 'products' => [], 'customers' => [], 'orders' => [], 'subscriptions' => [], 'variations' => []];
+        $state += ['mode' => $this->mode, 'products' => [], 'customers' => [], 'orders' => [], 'records' => [], 'subscriptions' => [], 'variations' => [], 'physical' => []];
         $save = function () use (&$state) {
             update_option($this->option(), $state, false);
         };
@@ -185,11 +186,22 @@ class SureCartImport extends NativeImport
             }
             $state['products'][(string) $product['id']] = $made['product'];
             $state['variations'] += $made['variations'];
+            if (!empty($product['shipping_enabled'])) {
+                $state['physical'][(string) $product['id']] = true;
+            }
             $save();
         }
 
-        // Orders, each with its customer: paid checkouts with their line items, payment and refunds.
+        // Customers of this mode, also those with no paid order or subscription.
         $live = $this->mode === 'live';
+        foreach ($this->each('Customer', ['live_mode' => $live]) as $customer) {
+            if (!self::customer($customer, [], $state)) {
+                $skipped++;
+            }
+        }
+        $save();
+
+        // Orders, each with its customer: paid checkouts with their line items, payment and refunds.
         $orders = [];
         foreach ($this->each('Order', ['live_mode' => $live, 'status' => ['paid']], ['checkout', 'checkout.line_items', 'line_item.price', 'checkout.charge', 'checkout.customer', 'checkout.payment_method', 'payment_method.card']) as $order) {
             $checkout = (array) ($order['checkout'] ?? []);
@@ -198,13 +210,13 @@ class SureCartImport extends NativeImport
                 $skipped++;
                 continue;
             }
-            $orders[(string) $order['id']] = $this->order($order, $checkout, $customer, $state['products'], $state['variations']);
-            $state['orders'][] = $orders[(string) $order['id']];
-            $save();
+            $orders[(string) $order['id']] = $this->order($order, $checkout, $customer, $state, $save);
         }
 
         // Subscriptions, each on its first order (made here when SureCart's order wasn't among the paid ones).
         $billing = new SureCartBilling($this->mode);
+        $kept = (array) get_option($this->kept_option(), []);
+        $retained = 0;
         foreach ($this->each('Subscription', ['live_mode' => $live, 'status' => SureCartBilling::STATUSES], ['customer', 'price', 'purchase', 'payment_method', 'payment_method.card']) as $item) {
             $customer = self::customer((array) ($item['customer'] ?? []), [], $state);
             $price = (array) ($item['price'] ?? []);
@@ -217,14 +229,25 @@ class SureCartImport extends NativeImport
                 }
                 continue;
             }
-            $first = (string) ($item['purchase']['initial_order'] ?? '');
-            $parent = $orders[$first] ?? 0;
-            $made = $billing->carry($item, $customer, $parent, $interval, $state);
-            $state['subscriptions'][] = $made['subscription'];
-            if ($made['order']) {
-                $state['orders'][] = $made['order'];
+            // Set to end with its period: FluentCart has no "cancel at period end", so it isn't made to renew.
+            if (!empty($item['cancel_at_period_end'])) {
+                $skipped++;
+                /* translators: 1: a SureCart subscription id, 2: a date. */
+                $fixed[] = sprintf(__('SureCart subscription %1$s was set to end on %2$s, so it isn\'t brought across to renew.', 'anypress-client'), (string) $item['id'], self::date($item['current_period_end_at'] ?? null, '?'));
+                continue;
             }
-            $save();
+            // Kept by an earlier undo because FluentCart had already renewed it: it is billing there already.
+            $held = (int) ($kept[$this->mode . ':' . (string) $item['id']] ?? 0);
+            if ($held && Subscription::find($held)) {
+                $retained++;
+                continue;
+            }
+            $first = (string) ($item['purchase']['initial_order'] ?? '');
+            $billing->carry($item, $customer, $orders[$first] ?? 0, $interval, $state, $save);
+        }
+        if ($retained) {
+            /* translators: %d: a number of subscriptions. */
+            $fixed[] = sprintf(__('%d subscriptions were already in FluentCart (kept by an earlier undo after a renewal), so they weren\'t made again.', 'anypress-client'), $retained);
         }
         $counts = $billing->counts();
         if ($counts['stripe'] || $counts['invoice']) {
@@ -238,7 +261,7 @@ class SureCartImport extends NativeImport
             }
         }
 
-        return ['mode' => $this->mode, 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'subscriptions' => $state['subscriptions'], 'skipped' => $skipped, 'fixed' => $fixed];
+        return ['mode' => $this->mode, 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'records' => $state['records'], 'physical' => $state['physical'], 'subscriptions' => $state['subscriptions'], 'skipped' => $skipped, 'fixed' => $fixed];
     }
 
     protected function remove(array $state, bool $dry_run): array
@@ -247,7 +270,13 @@ class SureCartImport extends NativeImport
             return ['products' => 0, 'customers' => 0, 'orders' => 0, 'subscriptions' => 0, 'kept' => 0];
         }
 
-        return SureCartBilling::remove($state, $dry_run);
+        return SureCartBilling::remove($state, $dry_run, $this->kept_option());
+    }
+
+    /** Where undo remembers the subscriptions it kept, by mode and SureCart id. */
+    private function kept_option(): string
+    {
+        return $this->option() . '_kept';
     }
 
     /** FluentCart's interval for a SureCart billing period ('month', 1 => 'monthly'), or '' when it has none. */
@@ -363,9 +392,12 @@ class SureCartImport extends NativeImport
     }
 
     /** One paid SureCart order as a FluentCart order with its items, its payment and any refund. */
-    private function order(array $order, array $checkout, int $customer, array $products, array $variations): int
+    private function order(array $order, array $checkout, int $customer, array &$state, callable $save): int
     {
+        $products = $state['products'];
+        $variations = $state['variations'];
         $lines = (array) ($checkout['line_items']['data'] ?? []);
+        $physical = fn ($line) => !empty($state['physical'][(string) ($line['price']['product'] ?? '')]);
         $recurring = (bool) array_filter($lines, fn ($line) => (string) ($line['price']['recurring_interval'] ?? '') !== '');
         $currency = strtoupper((string) ($checkout['currency'] ?? 'usd'));
         $total = (int) ($checkout['paid_amount'] ?? ($checkout['total_amount'] ?? 0));
@@ -377,7 +409,7 @@ class SureCartImport extends NativeImport
         $made = Order::create([
             'status' => 'completed',
             'type' => $recurring ? 'subscription' : 'payment',
-            'fulfillment_type' => 'digital',
+            'fulfillment_type' => array_filter($lines, $physical) ? 'physical' : 'digital',
             'customer_id' => $customer,
             'payment_method' => $stripe ? 'stripe' : 'offline_payment',
             'payment_method_title' => $stripe ? 'Stripe' : 'SureCart',
@@ -396,6 +428,8 @@ class SureCartImport extends NativeImport
             'note' => sprintf('SureCart order %s', (string) ($order['number'] ?? $order['id'])),
             'config' => ['surecart_order_id' => (string) $order['id'], 'surecart_checkout_id' => (string) ($checkout['id'] ?? '')],
         ]);
+        $state['orders'][] = (int) $made->id;
+        $save();
         foreach ($lines as $line) {
             $price = (array) ($line['price'] ?? []);
             $price_id = (string) ($price['id'] ?? '');
@@ -407,7 +441,7 @@ class SureCartImport extends NativeImport
                 'object_id' => (int) ($variations[$price_id] ?? 0),
                 'post_title' => isset($products[(string) ($price['product'] ?? '')]) ? get_the_title((int) $products[(string) $price['product']]) : (string) ($price['name'] ?? ''),
                 'title' => (string) ($price['name'] ?? ''),
-                'fulfillment_type' => 'digital',
+                'fulfillment_type' => $physical($line) ? 'physical' : 'digital',
                 'payment_type' => (string) ($price['recurring_interval'] ?? '') !== '' ? 'subscription' : 'onetime',
                 'quantity' => $quantity,
                 'unit_price' => (int) round($subtotal / $quantity),

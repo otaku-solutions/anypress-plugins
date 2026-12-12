@@ -59,13 +59,16 @@ class SureCartBilling
      * Makes the FluentCart subscription for a SureCart one (and its first order when $first_order is 0), then switches it
      * to charging the saved Stripe card when it can.
      *
-     * @return array{subscription: int, order: int} The subscription, and the order made for it (0 when none was).
+     * Each record is written into $state and saved ($save) as soon as it exists, so undo finds it even when a later
+     * write fails.
      */
-    public function carry(array $item, int $customer, int $first_order, string $interval, array &$state): array
+    public function carry(array $item, int $customer, int $first_order, string $interval, array &$state, callable $save): void
     {
         $price = (array) ($item['price'] ?? []);
         $quantity = max(1, (int) ($item['quantity'] ?? 1));
-        $amount = (int) ($price['amount'] ?? 0) * $quantity;
+        // A pay-what-you-want price bills the amount agreed on the subscription, not the price's own.
+        $unit = !empty($price['ad_hoc']) && is_numeric($item['ad_hoc_amount'] ?? null) ? (int) $item['ad_hoc_amount'] : (int) ($price['amount'] ?? 0);
+        $amount = $unit * $quantity;
         $currency = strtoupper((string) ($item['currency'] ?? ($price['currency'] ?? 'usd')));
         $started = SureCartImport::date($item['created_at'] ?? null, gmdate('Y-m-d H:i:s'));
         $product = (int) ($state['products'][(string) ($price['product'] ?? '')] ?? 0);
@@ -95,6 +98,9 @@ class SureCartBilling
             ]);
             $made_order = (int) $order->id;
             $parent = $made_order;
+            $state['orders'][] = $made_order;
+            $state['records'][] = $made_order;
+            $save();
         }
         if (!OrderItem::where('order_id', $parent)->where('payment_type', 'subscription')->exists()) {
             OrderItem::create([
@@ -106,7 +112,7 @@ class SureCartBilling
                 'fulfillment_type' => 'digital',
                 'payment_type' => 'subscription',
                 'quantity' => $quantity,
-                'unit_price' => (int) ($price['amount'] ?? 0),
+                'unit_price' => $unit,
                 'subtotal' => $made_order ? 0 : $amount,
                 'line_total' => $made_order ? 0 : $amount,
                 'other_info' => ['payment_type' => 'subscription', 'repeat_interval' => $interval],
@@ -141,6 +147,8 @@ class SureCartBilling
             'status' => (string) $item['status'],
             'config' => ['surecart_subscription_id' => (string) $item['id'], 'migrated_from' => 'surecart'],
         ]);
+        $state['subscriptions'][] = (int) $subscription->id;
+        $save();
         OrderTransaction::where('order_id', $parent)->update(['subscription_id' => (int) $subscription->id]);
 
         $card = $this->stripe_card((array) ($item['payment_method'] ?? []));
@@ -149,8 +157,6 @@ class SureCartBilling
         } else {
             $this->counts['invoice']++;
         }
-
-        return ['subscription' => (int) $subscription->id, 'order' => $made_order];
     }
 
     /**
@@ -188,7 +194,7 @@ class SureCartBilling
      * products. A subscription FluentCart has already renewed is kept, with its first order, customer and product:
      * those renewals are real payments, and undo never deletes them.
      */
-    public static function remove(array $state, bool $dry_run): array
+    public static function remove(array $state, bool $dry_run, string $kept_option): array
     {
         $subscriptions = array_map('intval', (array) ($state['subscriptions'] ?? []));
         $orders = array_map('intval', (array) ($state['orders'] ?? []));
@@ -213,6 +219,14 @@ class SureCartBilling
         // A customer with an order or subscription the switch didn't make stays.
         $customers = array_values(array_filter(array_diff($customers, $keep['customers']), fn ($id) => !Order::where('customer_id', $id)->whereNotIn('id', $orders ?: [0])->exists()));
         $products = array_values(array_diff($products, $keep['products']));
+        // FluentCart won't delete a product with an order on hold or processing (a checkout made since the switch).
+        // Stop before anything changes, so undo can run again once those orders are dealt with.
+        if ($products) {
+            $open = array_diff(array_map('intval', Order::query()->whereIn('status', ['on-hold', 'processing'])->pluck('id')->toArray()), $orders);
+            if ($open && OrderItem::query()->whereIn('post_id', $products)->whereIn('order_id', $open)->exists()) {
+                throw new \RuntimeException(esc_html__('A product this switch made has an order on hold or processing in FluentCart. Complete or cancel that order, then undo again.', 'anypress-client'));
+            }
+        }
         $removed = [
             'products' => count(array_filter($products, fn ($id) => get_post($id) !== null)),
             'customers' => $customers ? Customer::whereIn('id', $customers)->count() : 0,
@@ -222,6 +236,14 @@ class SureCartBilling
         ];
         if ($dry_run) {
             return $removed;
+        }
+        // The subscriptions kept, by SureCart id and mode, so running the switch again doesn't make them twice.
+        if ($keep['subscriptions']) {
+            $kept = (array) get_option($kept_option, []);
+            foreach (Subscription::whereIn('id', $keep['subscriptions'])->get() as $subscription) {
+                $kept[(string) ($state['mode'] ?? 'live') . ':' . (string) ($subscription->config['surecart_subscription_id'] ?? '')] = (int) $subscription->id;
+            }
+            update_option($kept_option, $kept, false);
         }
         if ($subscriptions) {
             \FluentCart\App\Models\SubscriptionMeta::whereIn('subscription_id', $subscriptions)->delete();
@@ -238,7 +260,9 @@ class SureCartBilling
             Customer::whereIn('id', $customers)->delete();
         }
         foreach ($products as $id) {
-            \FluentCart\Api\Resource\ProductResource::delete($id);
+            if (get_post($id) !== null && is_wp_error(\FluentCart\Api\Resource\ProductResource::delete($id))) {
+                $removed['products']--;
+            }
         }
 
         return $removed;

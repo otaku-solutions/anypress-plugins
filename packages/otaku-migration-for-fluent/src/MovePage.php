@@ -182,9 +182,14 @@ class MovePage
             $value = trim(sanitize_text_field(wp_unslash($_POST[$name] ?? '')));
             $type = $schema['type'] ?? '';
             $input[$name] = $type === 'object' ? self::pairs($value) : ($type === 'boolean' ? $value === '1' : ($type === 'integer' ? absint($value) : $value));
+            if (!empty($schema['enum']) && !in_array($input[$name], $schema['enum'], true)) {
+                wp_die(esc_html__('Unknown choice.', 'otaku-migration-for-fluent'), 400);
+            }
         }
         $result = $this->act($key, $act, $input);
-        set_transient(self::RESULT . get_current_user_id(), ['switch' => $key, 'act' => $act, 'result' => $result], HOUR_IN_SECONDS);
+        // The choices from a list (such as SureCart's test mode) stay picked on the page that comes back.
+        $picked = array_intersect_key($input, array_filter($this->fields($key), fn ($schema) => !empty($schema['enum'])));
+        set_transient(self::RESULT . get_current_user_id(), ['switch' => $key, 'act' => $act, 'result' => $result, 'picked' => $picked], HOUR_IN_SECONDS);
         wp_safe_redirect(add_query_arg(['page' => self::SLUG, 'switch' => $key], admin_url('tools.php')) . '#report');
         exit;
     }
@@ -379,7 +384,7 @@ class MovePage
         echo '<form method="post" enctype="multipart/form-data" action="' . esc_url(admin_url('admin-post.php')) . '" data-no="' . esc_attr__('Not now', 'otaku-migration-for-fluent') . '">';
         wp_nonce_field(self::ACTION);
         echo '<input type="hidden" name="action" value="' . esc_attr(self::ACTION) . '"><input type="hidden" name="switch" value="' . esc_attr($key) . '">';
-        $this->inputs($key);
+        $this->inputs($key, (array) ($last['picked'] ?? []));
         echo '<p class="otaku-migration-actions">';
         echo '<button class="button' . ($step === 1 ? ' button-primary' : '') . '" name="act" value="check">' . esc_html__('Check (changes nothing)', 'otaku-migration-for-fluent') . '</button> ';
         /* translators: %s: a Fluent plugin, such as FluentCommunity. */
@@ -422,7 +427,7 @@ class MovePage
     }
 
     /** The fields a switch takes besides its buttons: which plugin to move from, and any token, file or mapping. */
-    private function inputs(string $key): void
+    private function inputs(string $key, array $picked = []): void
     {
         $choices = isset($this->imports[$key]) ? $this->imports[$key]->source_choices() : [];
         if (count($choices) > 1) {
@@ -442,8 +447,9 @@ class MovePage
                 continue;
             }
             if (!empty($schema['enum'])) {
+                $chosen = (string) ($picked[$name] ?? '');
                 echo '<p><label for="' . esc_attr($key . '-' . $name) . '">' . esc_html__('Which SureCart orders and subscriptions to bring across', 'otaku-migration-for-fluent') . '</label><br><select id="' . esc_attr($key . '-' . $name) . '" name="' . esc_attr($name) . '">';
-                echo '<option value="live">' . esc_html__('Live (real orders)', 'otaku-migration-for-fluent') . '</option><option value="test">' . esc_html__('Test mode (to try the switch first)', 'otaku-migration-for-fluent') . '</option></select></p>';
+                echo '<option value="live"' . selected($chosen, 'live', false) . '>' . esc_html__('Live (real orders)', 'otaku-migration-for-fluent') . '</option><option value="test"' . selected($chosen, 'test', false) . '>' . esc_html__('Test mode (to try the switch first)', 'otaku-migration-for-fluent') . '</option></select></p>';
                 continue;
             }
             if ($name === 'csv') {
