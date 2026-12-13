@@ -242,7 +242,7 @@ class FormSubscriptionsImport extends NativeImport
      */
     private static function livemode(FormSubscription $subscription, string $fallback): string
     {
-        $invoice = maybe_unserialize((string) $subscription->vendor_response);
+        $invoice = self::invoice($subscription);
         $invoice = is_object($invoice) ? (array) $invoice : $invoice;
         if (is_array($invoice) && array_key_exists('livemode', $invoice)) {
             return $invoice['livemode'] ? 'live' : 'test';
@@ -382,18 +382,40 @@ class FormSubscriptionsImport extends NativeImport
         return (int) $state['variations'][$plan];
     }
 
+    /** The Stripe invoice Fluent Forms kept on a subscription when it was made (its model may unserialize it already). */
+    private static function invoice(FormSubscription $subscription): mixed
+    {
+        $kept = $subscription->vendor_response;
+
+        return is_string($kept) ? maybe_unserialize($kept) : $kept;
+    }
+
     /**
-     * The next billing date after the last payment, counted in whole periods from the first payment as Stripe bills:
+     * When the subscription's first billing period ended, from the Stripe invoice Fluent Forms kept when it was made:
+     * Stripe's own billing date, which differs from the first payment's date when the plan has a billing anchor of its
+     * own. 0 when that invoice isn't there.
+     */
+    private static function period_end(FormSubscription $subscription): int
+    {
+        $invoice = json_decode((string) wp_json_encode(self::invoice($subscription)), true);
+        $end = is_array($invoice) ? ($invoice['lines']['data'][0]['period']['end'] ?? 0) : 0;
+
+        return is_numeric($end) ? (int) $end : 0;
+    }
+
+    /**
+     * The next billing date after the last payment, counted in whole periods from Stripe's first period end (with
+     * $from 0) or else from the first payment, as Stripe bills:
      * a monthly plan that started on 31 January renews on 28 February, then 31 March (not 28 March).
      */
-    private static function after(string $anchor, string $last, string $unit): int|false
+    private static function after(string $anchor, string $last, string $unit, int $from = 1): int|false
     {
         $start = strtotime($anchor . ' UTC');
         $paid = strtotime($last . ' UTC');
         if ($start === false || $paid === false) {
             return false;
         }
-        for ($count = 1; $count < 1000; $count++) {
+        for ($count = $from; $count < 1000; $count++) {
             if ($unit === 'month' || $unit === 'year') {
                 $day = (int) gmdate('j', $start);
                 $first = strtotime(gmdate('Y-m-01 H:i:s', $start) . ' UTC +' . $count . ' ' . $unit);
@@ -517,10 +539,12 @@ class FormSubscriptionsImport extends NativeImport
         $status = (string) $subscription->status === 'trialling' ? 'trialing' : (string) $subscription->status;
         $last = $payments ? end($payments) : $first;
         $from = $last && $last->created_at ? (string) $last->created_at : (string) $subscription->created_at;
+        $unit = (string) array_search($interval, self::INTERVALS, true);
+        $period = self::period_end($subscription);
         $anchor = $first && $first->created_at ? (string) $first->created_at : (string) $subscription->created_at;
         $next = $status === 'trialing'
             ? strtotime((string) $subscription->created_at . ' UTC +' . (int) $subscription->trial_days . ' days')
-            : self::after($anchor, $from, (string) array_search($interval, self::INTERVALS, true));
+            : ($period ? self::after(gmdate('Y-m-d H:i:s', $period), $from, $unit, 0) : self::after($anchor, $from, $unit));
         $made = Subscription::create([
             'customer_id' => $customer,
             'parent_order_id' => $parent,

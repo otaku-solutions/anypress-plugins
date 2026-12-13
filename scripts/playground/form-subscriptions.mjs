@@ -218,8 +218,9 @@ $amy = $sub($members, 'amy', ['plan_name' => 'Monthly', 'recurring_amount' => 20
 Transaction::create(['transaction_hash' => 'refund-amy', 'form_id' => $members, 'submission_id' => Subscription::find($amy)->submission_id, 'subscription_id' => $amy, 'transaction_type' => 'refund', 'payment_method' => 'stripe', 'charge_id' => 're_amy', 'payment_total' => 500, 'status' => 'refunded', 'currency' => 'USD', 'payment_mode' => 'test', 'created_at' => '2026-11-02 10:00:00']);
 // Ben: yearly in a 14-day trial, no payment yet; his email comes from the WordPress user who sent the form.
 $benSub = $sub($members, 'ben', ['plan_name' => 'Yearly', 'recurring_amount' => 15000, 'billing_interval' => 'year', 'trial_days' => 14, 'status' => 'trialling', 'vendor_subscription_id' => 'sub_ff_yearly', 'vendor_customer_id' => 'cus_ff_ben', 'created_at' => '2026-12-01 10:00:00'], [], $ben);
-// Cy: weekly coaching, six payments, a sign-up fee in the first.
-$cy = $sub($coaching, 'cy', ['item_name' => 'Coaching', 'plan_name' => 'Weekly', 'recurring_amount' => 1000, 'initial_amount' => 500, 'bill_times' => 6, 'billing_interval' => 'week', 'bill_count' => 1, 'status' => 'active', 'vendor_subscription_id' => 'sub_ff_weekly', 'vendor_customer_id' => 'cus_ff_cy'], [['payment_total' => 1500, 'created_at' => '2026-12-05 10:00:00']]);
+// Cy: weekly coaching, six payments, a sign-up fee in the first; billed on Wednesdays (a billing anchor of its own), so
+// the Stripe invoice Fluent Forms kept says the first week ended on 9 December, not a week after the payment.
+$cy = $sub($coaching, 'cy', ['item_name' => 'Coaching', 'plan_name' => 'Weekly', 'recurring_amount' => 1000, 'initial_amount' => 500, 'bill_times' => 6, 'billing_interval' => 'week', 'bill_count' => 1, 'status' => 'active', 'vendor_subscription_id' => 'sub_ff_weekly', 'vendor_customer_id' => 'cus_ff_cy', 'vendor_response' => maybe_serialize(['id' => 'in_cy_0', 'object' => 'invoice', 'livemode' => false, 'lines' => ['data' => [['period' => ['start' => strtotime('2026-12-05 10:00:00 UTC'), 'end' => strtotime('2026-12-09 10:00:00 UTC')]]]]])], [['payment_total' => 1500, 'created_at' => '2026-12-05 10:00:00']]);
 // Stay behind: a PayPal subscription, a cancelled one; and Dee's is live.
 $sub($members, 'gil', ['plan_name' => 'Monthly', 'recurring_amount' => 2000, 'billing_interval' => 'month', 'status' => 'active', 'vendor_subscription_id' => 'I-PAYPALGIL'], [['payment_total' => 2000, 'payment_method' => 'paypal', 'charge_id' => 'PAYPAL-GIL']]);
 $sub($members, 'hal', ['plan_name' => 'Monthly', 'recurring_amount' => 2000, 'billing_interval' => 'month', 'status' => 'cancelled', 'vendor_subscription_id' => 'sub_ff_cancelled'], [['payment_total' => 2000]]);
@@ -306,6 +307,7 @@ await check('each subscription keeps its Stripe ids, its first payment as its or
     expect(after.orders.find((o) => o.id === ben.parent)?.note === `Fluent Forms subscription ${seed.ben} (sub_ff_yearly)`, short(ben));
     const cy = after.subscriptions.find((s) => s.stripe === 'sub_ff_weekly');
     expect(cy && cy.interval === 'weekly' && cy.fee === 500 && cy.times === 6 && cy.bills === 1 && after.orders.find((o) => o.id === cy.parent)?.total === 1500, short(cy));
+    expect(cy.next.startsWith('2026-12-09'), `next payment on Stripe's billing date from the kept invoice: ${cy.next}`);
     expect(after.subscriptions.length === 3 && after.customers.length === 3 && after.customers.find((c) => c.email === 'ben@anypress.example')?.name === 'Ben Ortiz', short(after.customers));
 });
 

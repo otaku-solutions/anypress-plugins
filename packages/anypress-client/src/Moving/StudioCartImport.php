@@ -422,7 +422,11 @@ class StudioCartImport extends NativeImport
             return null;
         }
         if ($existing && get_post($existing)) {
-            return ['product' => $existing, 'variations' => self::variations($existing, $ids)];
+            // The plans' variations as this switch made them, by plan, so a plan StudioCart has moved since still
+            // finds its own variation.
+            $made = array_map('intval', (array) get_post_meta($existing, '_studiocart_variations', true));
+
+            return ['product' => $existing, 'variations' => $made ?: self::variations($existing, $ids)];
         }
         $result = (new \FluentCart\App\Services\BulkProductInsertService())->insertChunk([[
             '_cid' => 'studiocart',
@@ -437,8 +441,10 @@ class StudioCartImport extends NativeImport
             return null;
         }
         update_post_meta($made, '_studiocart_product_id', $id);
+        $variations = self::variations($made, $ids);
+        update_post_meta($made, '_studiocart_variations', $variations);
 
-        return ['product' => $made, 'variations' => self::variations($made, $ids)];
+        return ['product' => $made, 'variations' => $variations];
     }
 
     /**
