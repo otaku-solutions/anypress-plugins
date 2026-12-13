@@ -209,9 +209,10 @@ class SureCartBilling
     /**
      * Takes out what the switch made: subscriptions, orders with their items and payments, customers it made and its
      * products. A subscription FluentCart has already renewed is kept, with its first order, customer and product:
-     * those renewals are real payments, and undo never deletes them.
+     * those renewals are real payments, and undo never deletes them. $kept_ids gets the ids of the subscriptions kept
+     * (in a dry run too).
      */
-    public static function remove(array $state, bool $dry_run, string $kept_option, string $source_key = 'surecart_subscription_id'): array
+    public static function remove(array $state, bool $dry_run, string $kept_option, string $source_key = 'surecart_subscription_id', ?array &$kept_ids = null): array
     {
         $subscriptions = array_map('intval', (array) ($state['subscriptions'] ?? []));
         $orders = array_map('intval', (array) ($state['orders'] ?? []));
@@ -258,6 +259,7 @@ class SureCartBilling
             'subscriptions' => $subscriptions ? Subscription::whereIn('id', $subscriptions)->count() : 0,
             'kept' => count($keep['subscriptions']),
         ];
+        $kept_ids = $keep['subscriptions'];
         if ($dry_run) {
             return $removed;
         }

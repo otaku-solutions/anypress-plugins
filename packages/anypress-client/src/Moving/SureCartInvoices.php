@@ -27,10 +27,11 @@ class SureCartInvoices
     {
         $until = microtime(true) + $seconds;
         foreach ((array) ($state['invoices'] ?? []) as $order => $invoice) {
-            if ($invoice['file'] !== '' || ($invoice['tries'] ?? 0) >= self::TRIES || microtime(true) > $until) {
+            $budget = (int) ceil($until - microtime(true));
+            if ($invoice['file'] !== '' || ($invoice['tries'] ?? 0) >= self::TRIES || $budget < 1) {
                 continue;
             }
-            $file = self::download((string) $invoice['url'], (string) $invoice['number']);
+            $file = self::download((string) $invoice['url'], (string) $invoice['number'], min(30, $budget));
             if ($file !== '' && Order::find((int) $order)) {
                 $state['invoices'][$order]['file'] = $file;
                 Order::find((int) $order)->updateMeta(self::META, ['file' => $file, 'number' => (string) $invoice['number']]);
@@ -99,7 +100,7 @@ class SureCartInvoices
     }
 
     /** One PDF from SureCart, saved under a random name; '' when it isn't a PDF or can't be fetched. */
-    private static function download(string $url, string $number): string
+    private static function download(string $url, string $number, int $timeout = 30): string
     {
         $path = (string) wp_parse_url($url, PHP_URL_PATH);
         if (wp_parse_url($url, PHP_URL_SCHEME) !== 'https' || $path === '') {
@@ -107,7 +108,7 @@ class SureCartInvoices
         }
         // SureCart's pdf_url opens its statement page; the same address with .pdf is the PDF.
         $pdf = substr($path, -4) === '.pdf' ? $url : str_replace($path, $path . '.pdf', $url);
-        $response = wp_safe_remote_get($pdf, ['timeout' => 30, 'redirection' => 5]);
+        $response = wp_safe_remote_get($pdf, ['timeout' => $timeout, 'redirection' => 5]);
         $body = is_wp_error($response) ? '' : (string) wp_remote_retrieve_body($response);
         if (wp_remote_retrieve_response_code($response) !== 200 || strpos($body, '%PDF') !== 0) {
             return '';

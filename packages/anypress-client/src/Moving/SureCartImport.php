@@ -428,10 +428,11 @@ class SureCartImport extends NativeImport
             return ['products' => 0, 'customers' => 0, 'orders' => 0, 'subscriptions' => 0, 'kept' => 0, 'invoices' => 0, 'renewing_again' => 0];
         }
         $stopped = (array) ($state['stopped'] ?? []);
-        $removed = SureCartBilling::remove($state, $dry_run, $this->kept_option());
+        $kept = [];
+        $removed = SureCartBilling::remove($state, $dry_run, $this->kept_option(), 'surecart_subscription_id', $kept);
         $removed['invoices'] = SureCartInvoices::remove($state, $dry_run, self::INVOICE_HOOK);
-        // SureCart's subscriptions renew again, except those whose FluentCart subscription undo kept (it bills them).
-        $kept = $removed['kept'] ? array_map('intval', array_values((array) get_option($this->kept_option(), []))) : [];
+        // SureCart's subscriptions renew again, except those whose FluentCart subscription undo keeps (it bills them).
+        $kept = array_map('intval', (array) $kept);
         $again = array_filter($stopped, fn ($made) => !$made || !in_array((int) $made, $kept, true));
         $removed['renewing_again'] = count($again);
         if ($dry_run || !$again) {
@@ -491,7 +492,15 @@ class SureCartImport extends NativeImport
         if (empty($state['invoices'])) {
             return;
         }
-        SureCartInvoices::save($state, fn () => update_option($this->option(), $state, false), 20, self::INVOICE_HOOK);
+        // Only the invoices are written back, into the record as it is now: undo may have run meanwhile.
+        $save = function () use (&$state): void {
+            $now = $this->state();
+            if (!empty($now['invoices'])) {
+                $now['invoices'] = $state['invoices'];
+                update_option($this->option(), $now, false);
+            }
+        };
+        SureCartInvoices::save($state, $save, 20, self::INVOICE_HOOK);
     }
 
     /**
