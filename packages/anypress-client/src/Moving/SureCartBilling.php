@@ -28,6 +28,8 @@ class SureCartBilling
 
     private string $mode;
     private array $counts = ['stripe' => 0, 'invoice' => 0];
+    /** SureCart subscriptions paid by invoice, by id. */
+    private array $by_invoice = [];
 
     public function __construct(string $mode)
     {
@@ -55,20 +57,31 @@ class SureCartBilling
         return $this->counts;
     }
 
+    /** The SureCart subscriptions paid by invoice, as FluentCart can't charge their saved payment method. */
+    public function by_invoice(): array
+    {
+        return $this->by_invoice;
+    }
+
     /**
      * Makes the FluentCart subscription for a SureCart one (and its first order when $first_order is 0), then switches it
-     * to charging the saved Stripe card when it can.
+     * to charging the saved Stripe card when it can. $tax is SureCart's tax on it (SureCartImport::renewal_tax()): each
+     * renewal carries the same rate, on top of the price or included in it. Returns the FluentCart subscription's id.
      *
      * Each record is written into $state and saved ($save) as soon as it exists, so undo finds it even when a later
      * write fails.
      */
-    public function carry(array $item, int $customer, int $first_order, string $interval, array &$state, callable $save): void
+    public function carry(array $item, int $customer, int $first_order, string $interval, array &$state, callable $save, array $tax = []): int
     {
         $price = (array) ($item['price'] ?? []);
         $quantity = max(1, (int) ($item['quantity'] ?? 1));
         // A pay-what-you-want price bills the amount agreed on the subscription, not the price's own.
         $unit = !empty($price['ad_hoc']) && is_numeric($item['ad_hoc_amount'] ?? null) ? (int) $item['ad_hoc_amount'] : (int) ($price['amount'] ?? 0);
         $amount = $unit * $quantity;
+        // FluentCart charges recurring_total; recurring_tax_total is the tax in it (as FluentCart's checkout stores them).
+        $rate = (float) ($tax['rate'] ?? 0);
+        $inclusive = !empty($tax['inclusive']);
+        $tax_total = $rate > 0 ? (int) round($inclusive ? $amount * $rate / (1 + $rate) : $amount * $rate) : 0;
         $currency = strtoupper((string) ($item['currency'] ?? ($price['currency'] ?? 'usd')));
         $started = SureCartImport::date($item['created_at'] ?? null, gmdate('Y-m-d H:i:s'));
         $product = (int) ($state['products'][(string) ($price['product'] ?? '')] ?? 0);
@@ -91,6 +104,7 @@ class SureCartBilling
                 'total_amount' => 0,
                 'total_paid' => 0,
                 'mode' => $this->mode,
+                'tax_behavior' => $inclusive ? 2 : ($tax_total > 0 ? 1 : 0),
                 'completed_at' => $started,
                 'created_at' => $started,
                 'note' => sprintf('SureCart subscription %s', (string) $item['id']),
@@ -133,8 +147,8 @@ class SureCartBilling
             'billing_interval' => $interval,
             'signup_fee' => 0,
             'recurring_amount' => $amount,
-            'recurring_tax_total' => 0,
-            'recurring_total' => $amount,
+            'recurring_tax_total' => $tax_total,
+            'recurring_total' => $inclusive ? $amount : $amount + $tax_total,
             'bill_times' => is_numeric($remaining) ? $paid + (int) $remaining : 0,
             'bill_count' => $paid,
             'collection_method' => 'manual',
@@ -156,7 +170,10 @@ class SureCartBilling
             $this->counts['stripe']++;
         } else {
             $this->counts['invoice']++;
+            $this->by_invoice[] = (string) $item['id'];
         }
+
+        return (int) $subscription->id;
     }
 
     /**
