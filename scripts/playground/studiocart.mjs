@@ -245,6 +245,10 @@ const start = await state();
 
 await check('the store holds StudioCart\'s posts without StudioCart, and an empty FluentCart', async () => {
     expect(!seed.studiocart && seed.s1 && start.products.length === 0 && start.orders.length === 0, short({ seed, start }));
+    // The Move plugin's Tools page finds the orders this way with StudioCart off (wp_count_posts() answers nothing
+    // for a post type that isn't registered).
+    const found = await php(`echo json_encode([\\AnyPressClient\\Moving\\StudioCartImport::present(), (array) wp_count_posts('sc_order')]);`);
+    expect(found[0] === true, short(found));
 });
 
 await check('the check counts StudioCart\'s test data, warns that Stripe keeps charging, and changes nothing', async () => {

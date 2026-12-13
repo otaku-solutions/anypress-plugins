@@ -10,6 +10,7 @@ use OtakuMigration\Lib\Crm\CrmSwitch;
 use OtakuMigration\Lib\Forms\FormsSwitch;
 use OtakuMigration\Lib\Moving\CourseImport;
 use OtakuMigration\Lib\Moving\NativeImport;
+use OtakuMigration\Lib\Moving\StudioCartImport;
 use OtakuMigration\Lib\Shop\ShopSwitch;
 use WP_Error;
 
@@ -134,7 +135,7 @@ class MovePage
             'surecart' => ['SureCart' => defined('SURECART_PLUGIN_FILE')],
             // StudioCart's posts stay when it is switched off (it left wordpress.org), so look for them too.
             'form-subscriptions' => ['Fluent Forms' => defined('FLUENTFORM_VERSION') && get_option('__fluentform_payment_module_settings')],
-            'studiocart' => ['StudioCart' => defined('NCS_CART_VERSION') || array_sum((array) wp_count_posts('sc_order')) > 0],
+            'studiocart' => ['StudioCart' => StudioCartImport::present()],
         ];
 
         return array_keys(array_filter($checks[$key] ?? []));

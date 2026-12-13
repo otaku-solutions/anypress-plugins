@@ -281,7 +281,16 @@ class StudioCartImport extends NativeImport
      * knows, and StudioCart registers its own ("paid", "active"...) only while it is on, so they are registered here
      * for this request when it is off.
      */
-    private static function posts(string $type, array $statuses): array
+    /**
+     * Whether this site has StudioCart orders to move: StudioCart is active, or its orders are still there with it
+     * switched off (wp_count_posts() can't tell then, as it answers nothing for a post type that isn't registered).
+     */
+    public static function present(): bool
+    {
+        return defined('NCS_CART_VERSION') || self::posts('sc_order', self::PAID, 1) !== [];
+    }
+
+    private static function posts(string $type, array $statuses, int $limit = -1): array
     {
         foreach ($statuses as $status) {
             if (!get_post_status_object($status)) {
@@ -292,7 +301,7 @@ class StudioCartImport extends NativeImport
         return array_map('intval', get_posts([
             'post_type' => $type,
             'post_status' => $statuses,
-            'numberposts' => -1,
+            'numberposts' => $limit,
             'orderby' => 'ID',
             'order' => 'ASC',
             'fields' => 'ids',
