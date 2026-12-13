@@ -27,7 +27,7 @@ class SureCartInvoices
     {
         $until = microtime(true) + $seconds;
         foreach ((array) ($state['invoices'] ?? []) as $order => $invoice) {
-            $budget = (int) ceil($until - microtime(true));
+            $budget = (int) floor($until - microtime(true));
             if ($invoice['file'] !== '' || ($invoice['tries'] ?? 0) >= self::TRIES || $budget < 1) {
                 continue;
             }
