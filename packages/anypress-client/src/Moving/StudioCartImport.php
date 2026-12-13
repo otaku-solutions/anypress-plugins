@@ -81,6 +81,9 @@ class StudioCartImport extends NativeImport
 
     protected function sources(): array
     {
+        if (!self::present()) {
+            return ['studiocart' => ['name' => 'StudioCart', 'found' => false, 'counts' => []]];
+        }
         $counts = [
             'products' => count(self::posts('sc_product', ['publish', 'draft', 'private'])),
             'customers' => count($this->emails()),
