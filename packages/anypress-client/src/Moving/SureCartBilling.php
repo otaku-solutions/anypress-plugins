@@ -194,15 +194,16 @@ class SureCartBilling
      * products. A subscription FluentCart has already renewed is kept, with its first order, customer and product:
      * those renewals are real payments, and undo never deletes them.
      */
-    public static function remove(array $state, bool $dry_run, string $kept_option): array
+    public static function remove(array $state, bool $dry_run, string $kept_option, string $source_key = 'surecart_subscription_id'): array
     {
         $subscriptions = array_map('intval', (array) ($state['subscriptions'] ?? []));
         $orders = array_map('intval', (array) ($state['orders'] ?? []));
         $customers = array_map('intval', array_values((array) ($state['customers'] ?? [])));
         $products = array_map('intval', array_values((array) ($state['products'] ?? [])));
         $keep = ['subscriptions' => [], 'orders' => [], 'customers' => [], 'products' => []];
-        // Only a paid renewal counts: an open renewal invoice FluentCart made ahead of the due date goes with its order.
-        $renewed = $orders ? Order::whereIn('parent_id', $orders)->where('type', 'renewal')->whereIn('payment_status', ['paid', 'partially_refunded', 'refunded'])->pluck('parent_id')->all() : [];
+        // Only a paid renewal FluentCart recorded since counts (not one the switch brought across): an open renewal
+        // invoice FluentCart made ahead of the due date goes with its order.
+        $renewed = $orders ? Order::whereIn('parent_id', $orders)->whereNotIn('id', $orders)->where('type', 'renewal')->whereIn('payment_status', ['paid', 'partially_refunded', 'refunded'])->pluck('parent_id')->all() : [];
         if ($renewed) {
             foreach (Subscription::whereIn('id', $subscriptions ?: [0])->whereIn('parent_order_id', $renewed)->get() as $subscription) {
                 $keep['subscriptions'][] = (int) $subscription->id;
@@ -211,6 +212,11 @@ class SureCartBilling
                 $keep['products'][] = (int) $subscription->product_id;
             }
         }
+        // A kept subscription keeps its earlier renewals the switch brought across too, and every order whose payment
+        // is tied to it (FluentCart counts its payments from those).
+        if ($keep['orders']) {
+            $keep['orders'] = array_merge($keep['orders'], array_map('intval', Order::whereIn('parent_id', $keep['orders'])->pluck('id')->all()), array_map('intval', OrderTransaction::whereIn('subscription_id', $keep['subscriptions'])->pluck('order_id')->all()));
+        }
         $subscriptions = array_values(array_diff($subscriptions, $keep['subscriptions']));
         $orders = array_values(array_diff($orders, $keep['orders']));
         if ($orders) {
@@ -218,7 +224,8 @@ class SureCartBilling
         }
         // A customer with an order or subscription the switch didn't make stays.
         $customers = array_values(array_filter(array_diff($customers, $keep['customers']), fn ($id) => !Order::where('customer_id', $id)->whereNotIn('id', $orders ?: [0])->exists()));
-        $products = array_values(array_diff($products, $keep['products']));
+        // A product a subscription outside this undo uses (one an earlier undo kept, reused by this run) stays too.
+        $products = array_values(array_filter(array_diff($products, $keep['products']), fn ($id) => !Subscription::where('product_id', $id)->whereNotIn('id', $subscriptions ?: [0])->exists()));
         // FluentCart won't delete a product with an order on hold or processing (a checkout made since the switch).
         // Stop before anything changes, so undo can run again once those orders are dealt with.
         if ($products) {
@@ -237,11 +244,12 @@ class SureCartBilling
         if ($dry_run) {
             return $removed;
         }
-        // The subscriptions kept, by SureCart id and mode, so running the switch again doesn't make them twice.
+        // The subscriptions kept, by mode and the source's subscription id (in config, under $source_key), so running
+        // the switch again doesn't make them twice.
         if ($keep['subscriptions']) {
             $kept = (array) get_option($kept_option, []);
             foreach (Subscription::whereIn('id', $keep['subscriptions'])->get() as $subscription) {
-                $kept[(string) ($state['mode'] ?? 'live') . ':' . (string) ($subscription->config['surecart_subscription_id'] ?? '')] = (int) $subscription->id;
+                $kept[(string) ($state['mode'] ?? 'live') . ':' . (string) ($subscription->config[$source_key] ?? '')] = (int) $subscription->id;
             }
             update_option($kept_option, $kept, false);
         }

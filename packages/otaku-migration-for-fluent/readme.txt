@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.12.0
+Stable tag: 1.13.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -18,6 +18,8 @@ Each switch copies one plugin's data into the Fluent plugin that replaces it, us
 * Shop: WooCommerce into FluentCart, with the FluentCart Migrator add-on.
 * Digital shop: Easy Digital Downloads 3 into FluentCart, with the FluentCart Migrator add-on, and the pages that show it.
 * SureCart: a SureCart store into FluentCart, read through the SureCart plugin: products and prices, customers, paid orders and active subscriptions. A subscription whose card SureCart saved in Stripe keeps charging that card from FluentCart when FluentCart's Stripe is connected to the same Stripe account; others are paid by invoice.
+* StudioCart: a StudioCart shop into FluentCart, read from StudioCart's own data (it works with StudioCart switched off): products and payment plans, customers, paid orders and active Stripe subscriptions. Stripe keeps charging those subscriptions, and FluentCart records each renewal once its Stripe is connected to the same Stripe account.
+* Form subscriptions: Fluent Forms' Stripe subscriptions into FluentCart, with their payments: a draft product per form, the subscribers as customers, and each subscription with the same Stripe subscription id, which Stripe keeps charging. The forms keep working in Fluent Forms.
 * Contacts: WooCommerce buyers, MailPoet and Newsletter subscribers into FluentCRM.
 * Help desk: Awesome Support, SupportCandy or JS Help Desk into Fluent Support.
 * Affiliates: AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into FluentAffiliate.
@@ -60,6 +62,10 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.13.0 =
+* StudioCart: a new switch moves a StudioCart shop into FluentCart, read from StudioCart's own posts so it works with StudioCart switched off: products and their payment plans as draft FluentCart products (one variation per plan, one-time or subscription, with trial days, sign-up fees and instalments), customers (linked to the WordPress user with the same email), paid orders with their payment and refunds, and active, trialing and past-due Stripe subscriptions with the same Stripe subscription id, so Stripe goes on charging them and FluentCart records each renewal once its Stripe uses the same Stripe account and webhook. PayPal subscriptions stay in StudioCart. Live or test orders. Nothing is charged or emailed, and Undo takes it all out again (keeping any subscription FluentCart has already recorded a renewal for).
+* Form subscriptions: a new switch moves Fluent Forms' active Stripe subscriptions into FluentCart through Fluent Forms' own code: a draft product per form with a variation per plan (interval, trial, sign-up fee, number of payments), the subscribers as customers, the first payment as each subscription's order and later payments as its renewals, with refunds, and the same Stripe subscription id, so Stripe goes on charging and FluentCart records each new renewal once its Stripe uses the same Stripe account and webhook. One-time payments, PayPal and cancelled subscriptions stay in Fluent Forms. Live or test payments; nothing is charged or emailed, and Undo takes it out again (keeping any subscription FluentCart has recorded a new renewal for).
 
 = 1.12.0 =
 * SureCart: a new switch moves a SureCart store into FluentCart, read through the SureCart plugin's own connection: products and their prices as draft FluentCart products (one variation per price, one-time or subscription, with trial days and setup fees), customers (linked to the WordPress user with the same email), paid orders with their items, payment and refunds, and active, trialing and past-due subscriptions due on their SureCart renewal date. A subscription whose card SureCart saved in Stripe becomes one FluentCart charges itself, on that saved card, when FluentCart's Stripe is connected to the same Stripe account; the rest are paid by invoice. Live or test data. Nothing is charged or emailed, and Undo takes it all out again (keeping any subscription FluentCart has already renewed). Cancel the subscriptions in SureCart before their next renewal, so nobody is charged twice.

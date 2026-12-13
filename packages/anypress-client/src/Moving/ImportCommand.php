@@ -37,6 +37,11 @@ class ImportCommand
      * surecart: a SureCart store through SureCart's own plugin: products and prices as draft FluentCart products,
      * customers, paid orders with their payments and refunds, and active subscriptions due on their SureCart renewal
      * date (charging the saved Stripe card when FluentCart's Stripe uses the same Stripe account).
+     * studiocart: a StudioCart shop from its own posts (StudioCart may be switched off): products and payment plans as
+     * draft FluentCart products, customers, paid orders with their payments and refunds, and active Stripe subscriptions
+     * with the same Stripe subscription id, which Stripe keeps charging.
+     * form-subscriptions: Fluent Forms' active Stripe subscriptions and their payments into FluentCart, on a draft
+     * product per form, with the same Stripe subscription id, which Stripe keeps charging.
      * memberpress: everyone with an active
      * MemberPress membership into the FluentCommunity space or course for it, tagged in FluentCRM; with --billing, active Stripe
      * subscriptions move to FluentCart and keep renewing in Stripe; with --sales, past payments come into FluentCart's
@@ -63,7 +68,7 @@ class ImportCommand
      * "Skool members" is made.
      *
      * [--mode=<mode>]
-     * : surecart only: live (the default) or test, which SureCart data to bring across.
+     * : surecart, studiocart and form-subscriptions only: live (the default) or test, which orders to bring across.
      *
      * [--map=<pairs>]
      * : memberpress only: which FluentCommunity space or course each membership opens, as
@@ -103,6 +108,8 @@ class ImportCommand
      *     wp anypress skool switch --user=admin --file=members.csv --dry-run
      *     wp anypress skool switch --user=admin --file=members.csv --space=12
      *     wp anypress surecart switch --user=admin --mode=test --dry-run
+     *     wp anypress studiocart switch --user=admin --dry-run
+     *     wp anypress form-subscriptions switch --user=admin --mode=test
      *     wp anypress memberpress switch --user=admin --map=12:5,14:9
      *     wp anypress memberpress switch --user=admin --billing --dry-run
      *     wp anypress memberpress switch --user=admin --sales --billing

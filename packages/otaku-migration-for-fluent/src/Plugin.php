@@ -20,6 +20,8 @@ use OtakuMigration\Lib\Moving\CourseGradesCommand;
 use OtakuMigration\Lib\Moving\ImportCommand;
 use OtakuMigration\Lib\Moving\MemberPressImport;
 use OtakuMigration\Lib\Moving\SkoolImport;
+use OtakuMigration\Lib\Moving\StudioCartImport;
+use OtakuMigration\Lib\Moving\FormSubscriptionsImport;
 use OtakuMigration\Lib\Moving\SureCartImport;
 use OtakuMigration\Lib\Moving\SupportImport;
 use OtakuMigration\Lib\Shop\ShopCommand;
@@ -39,7 +41,7 @@ class Plugin
         $forms = new FormsSwitch();
         $shop = new ShopSwitch();
         $crm = new CrmSwitch();
-        $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new MemberPressImport()];
+        $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new StudioCartImport(), new FormSubscriptionsImport(), new MemberPressImport()];
 
         new MovePage($forms, $shop, $crm, ...$imports);
 
