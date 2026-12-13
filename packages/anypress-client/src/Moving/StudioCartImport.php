@@ -149,7 +149,7 @@ class StudioCartImport extends NativeImport
         $skipped = 0;
         $fixed = [];
 
-        // Subscriptions an earlier undo kept (FluentCart had recorded a renewal) keep their product and first order:
+        // Subscriptions an earlier undo kept (FluentCart had recorded a renewal) keep their product and paid orders:
         // reuse those instead of making them twice.
         $kept = (array) get_option($this->kept_option(), []);
         $reuse = [];
@@ -163,6 +163,14 @@ class StudioCartImport extends NativeImport
             $source = self::meta((int) substr($key, strlen($this->mode) + 1));
             $reuse[(int) ($source['product_id'] ?? 0)] = (int) $subscription->product_id;
             $firsts[(int) ($source['first_order'] ?? 0)] = (int) $subscription->parent_order_id;
+            // Its other paid orders were kept with it too.
+            $paid = OrderTransaction::where('subscription_id', (int) $subscription->id)->pluck('order_id')->all();
+            foreach (Order::whereIn('id', $paid ?: [0])->get() as $made) {
+                $from = (int) ($made->config['studiocart_order_id'] ?? 0);
+                if ($from) {
+                    $firsts[$from] = (int) $made->id;
+                }
+            }
         }
 
         foreach (self::posts('sc_product', ['publish', 'draft', 'private']) as $id) {
@@ -177,6 +185,7 @@ class StudioCartImport extends NativeImport
         }
 
         $orders = [];
+        $bills = [];
         foreach ($this->orders() as $id) {
             if (!empty($firsts[$id])) {
                 $orders[$id] = $firsts[$id];
@@ -190,6 +199,10 @@ class StudioCartImport extends NativeImport
                 continue;
             }
             $orders[$id] = $this->order($id, $meta, $customer, $state, $save);
+            $paid_for = (int) ($meta['subscription_id'] ?? 0);
+            if ($paid_for) {
+                $bills[$paid_for][] = $orders[$id];
+            }
         }
 
         $retained = 0;
@@ -220,7 +233,7 @@ class StudioCartImport extends NativeImport
                 $retained++;
                 continue;
             }
-            $this->carry($id, $meta, $customer, (int) ($orders[(int) ($meta['first_order'] ?? 0)] ?? 0), $interval, $state, $save);
+            $this->carry($id, $meta, $customer, (int) ($orders[(int) ($meta['first_order'] ?? 0)] ?? 0), (array) ($bills[$id] ?? []), $interval, $state, $save);
             $carried++;
         }
         if ($carried) {
@@ -590,9 +603,10 @@ class StudioCartImport extends NativeImport
 
     /**
      * A StudioCart Stripe subscription as a FluentCart subscription with the same Stripe subscription id, on its first
-     * order (or on a record of it made here when that order wasn't among the paid ones).
+     * order (or on a record of it made here when that order wasn't among the paid ones). $bills are the FluentCart orders
+     * made from its paid StudioCart orders: their payments are tied to it, as FluentCart counts its payments from them.
      */
-    private function carry(int $id, array $meta, int $customer, int $first, string $interval, array &$state, callable $save): void
+    private function carry(int $id, array $meta, int $customer, int $first, array $bills, string $interval, array &$state, callable $save): void
     {
         $product = (int) ($meta['product_id'] ?? 0);
         $variation = (int) ($state['variations'][$product . ':' . (string) ($meta['option_id'] ?? '')] ?? 0);
@@ -659,7 +673,7 @@ class StudioCartImport extends NativeImport
             'recurring_tax_total' => $tax,
             'recurring_total' => $amount + $tax,
             'bill_times' => $installments > 1 ? $installments : 0,
-            'bill_count' => $paid ? 1 : 0,
+            'bill_count' => max($paid ? 1 : 0, count($bills)),
             'collection_method' => 'automatic',
             'trial_days' => $trialing ? (int) ($meta['free_trial_days'] ?? 0) : 0,
             'next_billing_date' => self::date($meta['sub_next_bill_date'] ?? null) ?: null,
@@ -672,5 +686,8 @@ class StudioCartImport extends NativeImport
         ]);
         $state['subscriptions'][] = (int) $subscription->id;
         $save();
+        if ($bills) {
+            OrderTransaction::whereIn('order_id', $bills)->update(['subscription_id' => (int) $subscription->id]);
+        }
     }
 }

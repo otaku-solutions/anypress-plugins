@@ -439,28 +439,23 @@ class FormSubscriptionsImport extends NativeImport
     private static function refunded(FormTransaction $payment): int
     {
         $status = (string) $payment->status;
-        if ($status === 'refunded') {
-            return (int) $payment->payment_total;
-        }
-        if ($status !== 'partially-refunded') {
+        if (!in_array($status, ['refunded', 'partially-refunded'], true)) {
             return 0;
         }
+        // Shared out of the entry's refunds, so the shares never add up to more than was refunded.
         $charges = FormTransaction::query()->where('submission_id', $payment->submission_id)->where('transaction_type', '!=', 'refund')->whereIn('status', self::PAID)->orderBy('id')->get()->all();
         $pool = (int) FormTransaction::query()->where('submission_id', $payment->submission_id)->where('transaction_type', 'refund')->sum('payment_total');
-        foreach ($charges as $charge) {
-            if ((string) $charge->status === 'refunded') {
-                $pool -= (int) $charge->payment_total;
+        foreach (['refunded', 'partially-refunded'] as $kind) {
+            foreach ($charges as $charge) {
+                if ((string) $charge->status !== $kind) {
+                    continue;
+                }
+                $share = min((int) $charge->payment_total, max(0, $pool));
+                if ((int) $charge->id === (int) $payment->id) {
+                    return $share;
+                }
+                $pool -= $share;
             }
-        }
-        foreach ($charges as $charge) {
-            if ((string) $charge->status !== 'partially-refunded') {
-                continue;
-            }
-            $share = min((int) $charge->payment_total, max(0, $pool));
-            if ((int) $charge->id === (int) $payment->id) {
-                return $share;
-            }
-            $pool -= $share;
         }
 
         return 0;

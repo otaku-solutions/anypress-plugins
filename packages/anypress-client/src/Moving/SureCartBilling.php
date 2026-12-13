@@ -212,9 +212,10 @@ class SureCartBilling
                 $keep['products'][] = (int) $subscription->product_id;
             }
         }
-        // A kept subscription keeps its earlier renewals the switch brought across too.
+        // A kept subscription keeps its earlier renewals the switch brought across too, and every order whose payment
+        // is tied to it (FluentCart counts its payments from those).
         if ($keep['orders']) {
-            $keep['orders'] = array_merge($keep['orders'], array_map('intval', Order::whereIn('parent_id', $keep['orders'])->pluck('id')->all()));
+            $keep['orders'] = array_merge($keep['orders'], array_map('intval', Order::whereIn('parent_id', $keep['orders'])->pluck('id')->all()), array_map('intval', OrderTransaction::whereIn('subscription_id', $keep['subscriptions'])->pluck('order_id')->all()));
         }
         $subscriptions = array_values(array_diff($subscriptions, $keep['subscriptions']));
         $orders = array_values(array_diff($orders, $keep['orders']));

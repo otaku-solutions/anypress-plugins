@@ -218,11 +218,13 @@ $o6 = $order('pending-payment', 'zed', $course, 'once', '199');
 $s1 = $make('sc_subscription', 'active', '#0 carol', ['email' => 'carol@anypress.example', 'first_name' => 'Carol', 'product_id' => $course, 'option_id' => 'monthly', 'item_name' => 'Online Course', 'sub_amount' => '29', 'sub_interval' => 'month', 'sub_frequency' => 1, 'sub_next_bill_date' => ${NEXT_BILL}, 'subscription_id' => 'sub_test_monthly', 'customer_id' => 'cus_test_carol', 'pay_method' => 'stripe', 'gateway_mode' => 'test', 'currency' => 'USD']);
 $o3 = $order('paid', 'carol', $course, 'monthly', '29', ['subscription_id' => $s1, 'transaction_id' => 'pi_carol_first']);
 update_post_meta($s1, '_sc_first_order', $o3);
+// StudioCart records each renewal Stripe charges as another paid order of the subscription.
+$o7 = $order('paid', 'carol', $course, 'monthly', '29', ['subscription_id' => $s1, 'transaction_id' => 'pi_carol_second']);
 // Older StudioCart versions also kept the Stripe ids under "stripe_subscription_id" and "stripe_customer_id".
 $s2 = $make('sc_subscription', 'trialing', '#0 frank', ['email' => 'frank@anypress.example', 'first_name' => 'Frank', 'product_id' => $course, 'option_id' => 'yearly', 'sub_amount' => '290', 'sub_interval' => 'year', 'sub_frequency' => 1, 'free_trial_days' => 7, 'sub_next_bill_date' => '2026-12-20', 'subscription_id' => 'sub_test_yearly', 'stripe_subscription_id' => 'sub_test_yearly', 'stripe_customer_id' => 'cus_test_frank', 'pay_method' => 'stripe', 'gateway_mode' => 'test']);
 $s3 = $make('sc_subscription', 'active', '#0 gina', ['email' => 'gina@anypress.example', 'product_id' => $course, 'option_id' => 'monthly', 'sub_amount' => '29', 'sub_interval' => 'month', 'sub_frequency' => 1, 'subscription_id' => 'I-PAYPALGINA', 'pay_method' => 'paypal', 'gateway_mode' => 'test']);
 $s4 = $make('sc_subscription', 'canceled', '#0 hal', ['email' => 'hal@anypress.example', 'product_id' => $course, 'option_id' => 'monthly', 'sub_amount' => '29', 'sub_interval' => 'month', 'sub_frequency' => 1, 'subscription_id' => 'sub_test_canceled', 'pay_method' => 'stripe', 'gateway_mode' => 'test']);
-echo json_encode(['course' => $course, 'exams' => $exams, 'o1' => $o1, 'o2' => $o2, 'o3' => $o3, 'o4' => $o4, 's1' => $s1, 's2' => $s2, 's3' => $s3, 'studiocart' => defined('NCS_CART_VERSION')]);`);
+echo json_encode(['course' => $course, 'exams' => $exams, 'o1' => $o1, 'o2' => $o2, 'o3' => $o3, 'o4' => $o4, 'o7' => $o7, 's1' => $s1, 's2' => $s2, 's3' => $s3, 'studiocart' => defined('NCS_CART_VERSION')]);`);
 
 /** What FluentCart holds now, through its own models, and StudioCart's posts. */
 const state = () =>
@@ -255,7 +257,7 @@ await check('the check counts StudioCart\'s test data, warns that Stripe keeps c
     const res = await ability('check-studiocart', { mode: 'test' }, { method: 'GET' });
     const p = res.data.preflight;
     expect(res.status === 200 && p.ready, short(res));
-    expect(JSON.stringify(p.sources.studiocart.counts) === JSON.stringify({ products: 2, customers: 5, orders: 4, subscriptions: 3 }), short(p.sources));
+    expect(JSON.stringify(p.sources.studiocart.counts) === JSON.stringify({ products: 2, customers: 5, orders: 5, subscriptions: 3 }), short(p.sources));
     expect(p.warnings.some((w) => w.startsWith('Test mode')) && p.warnings.some((w) => w.startsWith('Stripe keeps charging')), short(p.warnings));
     expect(res.data.lost.some((l) => l.startsWith('Coupons')) && res.data.lost.some((l) => l.includes('PayPal')), short(res.data.lost));
     const after = await state();
@@ -280,7 +282,7 @@ await check('the switch brings the StudioCart shop across', async () => {
     expect(res.status === 200 && report.dry_run === false, short(res));
     expect(row(report, 'products').added === 2 && row(report, 'customers').added === 5 && row(report, 'subscriptions').added === 2 && row(report, 'subscriptions').missing === 1, short(report.compare));
     // The four paid orders; the record made for the trialing subscription's first order isn't counted as one.
-    expect(row(report, 'orders').added === 4 && row(report, 'orders').missing === 0, short(report.compare));
+    expect(row(report, 'orders').added === 5 && row(report, 'orders').missing === 0, short(report.compare));
     expect(report.fixed.some((f) => f.startsWith('2 Stripe subscriptions came across')) && report.fixed.some((f) => f.includes(`subscription ${seed.s3} isn't billed through Stripe`)), short(report.fixed));
     expect(report.skipped === 1, short(report));
 });
@@ -314,7 +316,7 @@ await check('paid orders keep their customer, plan, total, tax, payment, refunds
 
 await check('the Stripe subscriptions keep their Stripe ids, on their first order or a record of it; the PayPal one stays', async () => {
     const monthly = after.subscriptions.find((s) => s.stripe === 'sub_test_monthly');
-    expect(monthly && monthly.status === 'active' && monthly.collection === 'automatic' && monthly.customer === 'cus_test_carol' && monthly.next === date(NEXT_BILL) && monthly.interval === 'monthly' && monthly.amount === 2900 && monthly.email === 'carol@anypress.example', short(monthly));
+    expect(monthly && monthly.status === 'active' && monthly.collection === 'automatic' && monthly.customer === 'cus_test_carol' && monthly.next === date(NEXT_BILL) && monthly.interval === 'monthly' && monthly.amount === 2900 && monthly.email === 'carol@anypress.example' && monthly.bills === 2, short(monthly));
     expect(after.orders.find((o) => o.id === monthly.parent)?.note === `StudioCart order ${seed.o3}`, short(monthly));
     const yearly = after.subscriptions.find((s) => s.stripe === 'sub_test_yearly');
     expect(yearly && yearly.status === 'trialing' && yearly.trial === 7 && yearly.customer === 'cus_test_frank' && yearly.interval === 'yearly' && yearly.amount === 29000 && yearly.next.startsWith('2026-12-20'), short(yearly));
@@ -353,7 +355,7 @@ await check('a Stripe renewal webhook is recorded by FluentCart on the moved sub
     // The renewal is checked in FluentCart's tables, not the reply: FluentCart then updates the customer's totals with
     // a query Playground's SQLite driver can't translate (stores run MariaDB).
     expect(first.status === 200, short(first));
-    expect(renewals.length === 1 && renewals[0].charges[0] === 'pi_renew' && renewals[0].total === 2900 && sub.bills === 1, short({ sub, renewals }));
+    expect(renewals.length === 1 && renewals[0].charges[0] === 'pi_renew' && renewals[0].total === 2900 && sub.bills === 3, short({ sub, renewals }));
     expect(new Date(sub.next.replace(' ', 'T') + 'Z').getTime() / 1000 > now + 29 * 86400, `next billing date not moved on: ${sub.next}`);
     const again = await hook();
     const now2 = await state();
@@ -362,7 +364,7 @@ await check('a Stripe renewal webhook is recorded by FluentCart on the moved sub
 
 await check('undo keeps the renewed subscription and takes out everything else the switch made', async () => {
     const dry = await wp('wp anypress studiocart switch --user=admin --undo --dry-run --format=json');
-    // Kept: carol's subscription, its first order and renewal, carol, and the Online Course product (alice's order is undone).
+    // Kept: carol's subscription, its paid orders and renewal, carol, and the Online Course product (alice's order is undone).
     expect(dry.removed.kept === 1 && dry.removed.subscriptions === 1 && dry.removed.products === 1 && dry.removed.orders === 4 && dry.removed.customers === 4, short(dry));
     const res = await ability('switch-studiocart', { undo: true });
     expect(res.status === 200 && res.data.undo, short(res));
@@ -385,7 +387,7 @@ await check('the command runs it again with --mode=test, without making the kept
     const counts = now.products.reduce((all, p) => ({ ...all, [p.studiocart]: (all[p.studiocart] || 0) + 1 }), {});
     expect(Object.values(counts).every((n) => n === 1) && now.products.length === 2, short(now.products.map((p) => [p.id, p.studiocart, p.title])));
     const firsts = now.orders.filter((o) => o.note === now.orders.find((x) => x.id === kept.parent).note);
-    expect(firsts.length === 1, short(firsts));
+    expect(firsts.length === 1 && now.orders.filter((o) => o.note === `StudioCart order ${seed.o7}`).length === 1, short(firsts));
     expect(now.stripe.every((c) => c.startsWith('GET ')) && now.source === start.source, short({ stripe: now.stripe }));
 });
 
