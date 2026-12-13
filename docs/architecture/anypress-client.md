@@ -475,6 +475,30 @@ Before the first renewal, cancel the subscriptions in SureCart (or turn off its 
 
 What doesn't come across: coupons, order bumps, upsells, affiliates, licences, downloads and shipping settings; product photos and product options (each price becomes a variation); pages built with SureCart's blocks; abandoned checkouts and unpaid or cancelled orders and subscriptions. Undo deletes what the switch made; a subscription FluentCart has already renewed is kept, with its order and customer. Sources: `src/Moving/SureCartImport.php` (on `NativeImport`) and `src/Moving/SureCartBilling.php`. Tested end to end (`npm run surecart`) on a website before it moves in, with the FluentCart the store template installs and SureCart from wordpress.org, against a fake SureCart API holding a real SureCart test store's data and a fake Stripe API.
 
+## Moving a StudioCart Shop to FluentCart
+
+Since 2.53.0 the StudioCart switch brings a StudioCart shop into FluentCart: products and their payment plans, customers, paid orders and Stripe subscriptions. StudioCart keeps all of these as WordPress posts (`sc_product`, `sc_order`, `sc_subscription`) with their details in `_sc_` post meta, so the switch reads them with WordPress's own functions and works with StudioCart switched off (it left wordpress.org in 2025, so many sites have it off already). It never writes to StudioCart's posts or to Stripe.
+
+```sh
+wp anypress studiocart switch --user=admin --dry-run                 # check and count; changes nothing
+wp anypress studiocart switch --user=admin --mode=test --dry-run     # the same for StudioCart's test orders
+wp anypress studiocart switch --user=admin                           # do it (live orders and subscriptions)
+wp anypress studiocart switch --user=admin --undo
+```
+
+The abilities are `anypress/check-studiocart` and `anypress/switch-studiocart`, with `{"mode": "test"}` for test mode (live is the default). On Tools, Migrate to Fluent the mode is a list.
+
+| StudioCart | FluentCart |
+|---|---|
+| A product (published, draft or private) | A draft product with the same name and description, one variation per payment plan: one payment, a subscription (its interval, trial days, sign-up fee and number of payments) or free. A plan whose period FluentCart has no interval for (every two weeks, say) is left out. |
+| A buyer of the mode | A FluentCart customer with the same email and name, linked to the website user with that email. An existing FluentCart customer with the email is used as it is. |
+| A paid, completed or refunded order | A FluentCart order with its customer, plan, total, tax, payment (a transaction with the processor's charge id), refunds from its refund log and date, in FluentCart's live or test mode to match. |
+| An active, trialing or past-due Stripe subscription | A FluentCart subscription with the same Stripe subscription and customer ids, on its first order (or a record order when it has none), due on StudioCart's next bill date, with the payments left when it has a set number. |
+
+StudioCart bills subscriptions through Stripe Billing, so Stripe goes on charging them on its own schedule, as with the MemberPress switch. Connect FluentCart's Stripe to the same Stripe account and add FluentCart's webhook in Stripe: each `invoice.paid` is then recorded in FluentCart as a renewal of the subscription with that Stripe id. Switch StudioCart's Stripe off afterwards, so a renewal isn't recorded twice. PayPal and other gateways' subscriptions stay in StudioCart.
+
+What doesn't come across: coupons, order bumps (bought ones stay inside their order's total), upsells, checkout pages, integrations and tax rates; unpaid, failed and cancelled orders and subscriptions. Undo deletes what the switch made; a subscription FluentCart has already recorded a renewal for is kept, with its order and customer, and isn't made twice if the switch runs again. Source: `src/Moving/StudioCartImport.php` (on `NativeImport`, sharing undo with `SureCartBilling`). Tested end to end (`npm run studiocart`) on an online-store store with the FluentCart the store template installs, StudioCart's posts seeded as StudioCart 2.9 writes them, and a fake Stripe API for the renewal webhook.
+
 ## The Website Assistant Beside the Page
 
 Since 2.8.0 a store's administrators (anyone who can change its design, `edit_theme_options`) get an **Assistant** panel in the block editor and the Site Editor, opened from its star button in the editor's top bar, and an **Assistant** button in the admin bar that opens the page being viewed (or the Site Editor) with the panel open. The panel frames the website assistant's chat. Since 2.12.0 it is on the website's own domain, `https://<its domain>/.assistant/editor`, which the server's proxy sends to the assistant, so the owner never leaves their website and nothing names the platform (before, `https://assistant.anypress.io/editor`). `ANYPRESS_ASSISTANT_URL` changes it. The dot keeps it from hiding a page: WordPress never gives a page an address starting with one.

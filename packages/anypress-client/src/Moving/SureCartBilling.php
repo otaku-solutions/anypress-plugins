@@ -194,7 +194,7 @@ class SureCartBilling
      * products. A subscription FluentCart has already renewed is kept, with its first order, customer and product:
      * those renewals are real payments, and undo never deletes them.
      */
-    public static function remove(array $state, bool $dry_run, string $kept_option): array
+    public static function remove(array $state, bool $dry_run, string $kept_option, string $source_key = 'surecart_subscription_id'): array
     {
         $subscriptions = array_map('intval', (array) ($state['subscriptions'] ?? []));
         $orders = array_map('intval', (array) ($state['orders'] ?? []));
@@ -237,11 +237,12 @@ class SureCartBilling
         if ($dry_run) {
             return $removed;
         }
-        // The subscriptions kept, by SureCart id and mode, so running the switch again doesn't make them twice.
+        // The subscriptions kept, by mode and the source's subscription id (in config, under $source_key), so running
+        // the switch again doesn't make them twice.
         if ($keep['subscriptions']) {
             $kept = (array) get_option($kept_option, []);
             foreach (Subscription::whereIn('id', $keep['subscriptions'])->get() as $subscription) {
-                $kept[(string) ($state['mode'] ?? 'live') . ':' . (string) ($subscription->config['surecart_subscription_id'] ?? '')] = (int) $subscription->id;
+                $kept[(string) ($state['mode'] ?? 'live') . ':' . (string) ($subscription->config[$source_key] ?? '')] = (int) $subscription->id;
             }
             update_option($kept_option, $kept, false);
         }
