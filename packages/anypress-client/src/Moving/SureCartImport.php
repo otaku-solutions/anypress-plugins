@@ -488,19 +488,23 @@ class SureCartImport extends NativeImport
     /** @internal The background job: saves more of SureCart's invoice PDFs, while the switch's record is here. */
     public function save_invoices(): void
     {
-        $state = $this->state();
-        if (empty($state['invoices'])) {
+        // Never beside a run or an undo: when one holds the lock, try again in a minute.
+        if (!$this->lock()) {
+            wp_schedule_single_event(time() + MINUTE_IN_SECONDS, self::INVOICE_HOOK);
             return;
         }
-        // Only the invoices are written back, into the record as it is now: undo may have run meanwhile.
-        $save = function () use (&$state): void {
-            $now = $this->state();
-            if (!empty($now['invoices'])) {
-                $now['invoices'] = $state['invoices'];
-                update_option($this->option(), $now, false);
+        try {
+            $state = $this->state();
+            if (empty($state['invoices'])) {
+                return;
             }
-        };
-        SureCartInvoices::save($state, $save, 20, self::INVOICE_HOOK);
+            $save = function () use (&$state): void {
+                update_option($this->option(), $state, false);
+            };
+            SureCartInvoices::save($state, $save, 20, self::INVOICE_HOOK);
+        } finally {
+            $this->unlock();
+        }
     }
 
     /**
