@@ -984,6 +984,50 @@ jobs:
           ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
         run: npm run studiocart
 
+  playground-form-subscriptions:
+    # The Fluent Forms subscriptions switch (wp anypress form-subscriptions switch and its abilities) on an online-store
+    # store: Stripe subscriptions and their payments, seeded through Fluent Forms' own models, into the store template's
+    # FluentCart: a draft product per form, customers, subscriptions with their Stripe ids, first payments and renewals
+    # with a refund, a renewal webhook through a fake Stripe API recorded once, PayPal and cancelled ones left behind,
+    # no email, runs once, undo keeping the renewed subscription, runs again from WP-CLI.
+    name: anypress-client Fluent Forms subscriptions switch on WordPress Playground
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template's pins and site types
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: |
+            templates/anypress-store/build.sh
+            templates/anypress-store/roles.json
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: Fluent Forms subscriptions switch test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run form-subscriptions
+
   playground-languages:
     # The Languages switch on a Playground store of the online-store and community site types: Polylang set up once
     # when turned on, a page's Spanish copy at /es/, the menu's language switcher and links, and turning it off.

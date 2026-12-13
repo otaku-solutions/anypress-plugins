@@ -58,6 +58,7 @@ use AnyPressClient\Moving\CalendlyImport;
 use AnyPressClient\Moving\CircleImport;
 use AnyPressClient\Moving\CommunityImport;
 use AnyPressClient\Moving\CourseImport;
+use AnyPressClient\Moving\FormSubscriptionsImport;
 use AnyPressClient\Moving\ImportAbilities;
 use AnyPressClient\Moving\ImportCommand;
 use AnyPressClient\Moving\MemberPressImport;
@@ -168,9 +169,9 @@ if (!wp_doing_ajax()) {
     // Help desk, affiliate and community data into Fluent Support, FluentAffiliate and FluentCommunity with their own
     // importers, LearnDash courses into FluentCommunity courses, and a Circle community into FluentCommunity through
     // Circle's Admin API, a Skool group's members from its Members CSV, and a Calendly account into FluentBooking
-    // through Calendly's API: `wp anypress support|affiliate|community|course|circle|skool|calendly|surecart|studiocart|memberpress switch` and the check-* and switch-*
+    // through Calendly's API: `wp anypress support|affiliate|community|course|circle|skool|calendly|surecart|studiocart|form-subscriptions|memberpress switch` and the check-* and switch-*
     // abilities.
-    $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new StudioCartImport(), new MemberPressImport()];
+    $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new StudioCartImport(), new FormSubscriptionsImport(), new MemberPressImport()];
     new ImportAbilities(...$imports);
     if (defined('WP_CLI') && WP_CLI) {
         foreach ($imports as $import) {

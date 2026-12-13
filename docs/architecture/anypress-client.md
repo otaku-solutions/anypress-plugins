@@ -499,6 +499,30 @@ StudioCart bills subscriptions through Stripe Billing, so Stripe goes on chargin
 
 What doesn't come across: coupons, order bumps (bought ones stay inside their order's total), upsells, checkout pages, integrations and tax rates; unpaid, failed and cancelled orders and subscriptions. Undo deletes what the switch made; a subscription FluentCart has already recorded a renewal for is kept, with its order and customer, and isn't made twice if the switch runs again. Source: `src/Moving/StudioCartImport.php` (on `NativeImport`, sharing undo with `SureCartBilling`). Tested end to end (`npm run studiocart`) on an online-store store with the FluentCart the store template installs, StudioCart's posts seeded as StudioCart 2.9 writes them, and a fake Stripe API for the renewal webhook.
 
+## Moving Fluent Forms Subscriptions to FluentCart
+
+Since 2.53.0 the Fluent Forms subscriptions switch brings the subscriptions people bought through a form's subscription field into FluentCart, so they show and renew alongside the shop's own. It reads them through Fluent Forms' own models (`Subscription`, `Transaction`, `Submission`) and never writes to Fluent Forms or Stripe; the forms keep working in Fluent Forms.
+
+```sh
+wp anypress form-subscriptions switch --user=admin --dry-run                 # check and count; changes nothing
+wp anypress form-subscriptions switch --user=admin --mode=test --dry-run     # the same for test-mode payments
+wp anypress form-subscriptions switch --user=admin                           # do it (live subscriptions)
+wp anypress form-subscriptions switch --user=admin --undo
+```
+
+The abilities are `anypress/check-form-subscriptions` and `anypress/switch-form-subscriptions`, with `{"mode": "test"}` for test mode (live is the default). A subscription's mode is its payments' (with no payment yet, Fluent Forms' Stripe setting).
+
+| Fluent Forms | FluentCart |
+|---|---|
+| A form with subscriptions | A draft product named after the form, one variation per plan (its amount, interval, trial days, sign-up fee and number of payments). |
+| A subscriber | A FluentCart customer with the payer's email and name (or the email of the WordPress user who sent the form), linked to the website user with that email. An existing FluentCart customer with the email is used as it is. |
+| An active, trialling or failing Stripe subscription | A FluentCart subscription with the same Stripe subscription and customer ids, its payments made so far, and its next payment one interval after the last (or when the trial ends). |
+| Its payments | The first as the subscription's order, each later one as a renewal of it, with the charge id, card, date and any refund. |
+
+Stripe Billing keeps charging, as with the StudioCart and MemberPress switches: connect FluentCart's Stripe to the same Stripe account and add FluentCart's webhook in Stripe, then take Fluent Forms' webhook out so a renewal isn't recorded twice.
+
+What doesn't come across: one-time form payments and the forms; PayPal and cancelled or finished subscriptions; coupons and tax settings (each payment keeps its amount and tax). Undo deletes what the switch made; a subscription FluentCart has recorded a new renewal for is kept with its earlier payments, its customer and its product, and isn't made twice if the switch runs again. Source: `src/Moving/FormSubscriptionsImport.php` (on `NativeImport`, sharing undo with `SureCartBilling`). Tested end to end (`npm run form-subscriptions`) on an online-store store with the Fluent Forms and FluentCart the store template installs and a fake Stripe API for the renewal webhook.
+
 ## The Website Assistant Beside the Page
 
 Since 2.8.0 a store's administrators (anyone who can change its design, `edit_theme_options`) get an **Assistant** panel in the block editor and the Site Editor, opened from its star button in the editor's top bar, and an **Assistant** button in the admin bar that opens the page being viewed (or the Site Editor) with the panel open. The panel frames the website assistant's chat. Since 2.12.0 it is on the website's own domain, `https://<its domain>/.assistant/editor`, which the server's proxy sends to the assistant, so the owner never leaves their website and nothing names the platform (before, `https://assistant.anypress.io/editor`). `ANYPRESS_ASSISTANT_URL` changes it. The dot keeps it from hiding a page: WordPress never gives a page an address starting with one.

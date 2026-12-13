@@ -201,8 +201,9 @@ class SureCartBilling
         $customers = array_map('intval', array_values((array) ($state['customers'] ?? [])));
         $products = array_map('intval', array_values((array) ($state['products'] ?? [])));
         $keep = ['subscriptions' => [], 'orders' => [], 'customers' => [], 'products' => []];
-        // Only a paid renewal counts: an open renewal invoice FluentCart made ahead of the due date goes with its order.
-        $renewed = $orders ? Order::whereIn('parent_id', $orders)->where('type', 'renewal')->whereIn('payment_status', ['paid', 'partially_refunded', 'refunded'])->pluck('parent_id')->all() : [];
+        // Only a paid renewal FluentCart recorded since counts (not one the switch brought across): an open renewal
+        // invoice FluentCart made ahead of the due date goes with its order.
+        $renewed = $orders ? Order::whereIn('parent_id', $orders)->whereNotIn('id', $orders)->where('type', 'renewal')->whereIn('payment_status', ['paid', 'partially_refunded', 'refunded'])->pluck('parent_id')->all() : [];
         if ($renewed) {
             foreach (Subscription::whereIn('id', $subscriptions ?: [0])->whereIn('parent_order_id', $renewed)->get() as $subscription) {
                 $keep['subscriptions'][] = (int) $subscription->id;
@@ -210,6 +211,10 @@ class SureCartBilling
                 $keep['customers'][] = (int) $subscription->customer_id;
                 $keep['products'][] = (int) $subscription->product_id;
             }
+        }
+        // A kept subscription keeps its earlier renewals the switch brought across too.
+        if ($keep['orders']) {
+            $keep['orders'] = array_merge($keep['orders'], array_map('intval', Order::whereIn('parent_id', $keep['orders'])->pluck('id')->all()));
         }
         $subscriptions = array_values(array_diff($subscriptions, $keep['subscriptions']));
         $orders = array_values(array_diff($orders, $keep['orders']));
