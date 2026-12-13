@@ -383,23 +383,30 @@ class FormSubscriptionsImport extends NativeImport
     }
 
     /**
-     * One billing period after a payment, the way Stripe bills: a month after 31 January is the last day of February,
-     * not 3 March.
+     * The next billing date after the last payment, counted in whole periods from the first payment as Stripe bills:
+     * a monthly plan that started on 31 January renews on 28 February, then 31 March (not 28 March).
      */
-    private static function after(string $from, string $unit): int|false
+    private static function after(string $anchor, string $last, string $unit): int|false
     {
-        $start = strtotime($from . ' UTC');
-        if ($start === false) {
+        $start = strtotime($anchor . ' UTC');
+        $paid = strtotime($last . ' UTC');
+        if ($start === false || $paid === false) {
             return false;
         }
-        if ($unit !== 'month' && $unit !== 'year') {
-            return strtotime('+1 ' . $unit, $start);
+        for ($count = 1; $count < 1000; $count++) {
+            if ($unit === 'month' || $unit === 'year') {
+                $day = (int) gmdate('j', $start);
+                $first = strtotime(gmdate('Y-m-01 H:i:s', $start) . ' UTC +' . $count . ' ' . $unit);
+                $next = $first + (min($day, (int) gmdate('t', $first)) - 1) * DAY_IN_SECONDS;
+            } else {
+                $next = strtotime('+' . $count . ' ' . $unit, $start);
+            }
+            if ($next > $paid) {
+                return $next;
+            }
         }
-        $day = (int) gmdate('j', $start);
-        $first = strtotime(gmdate('Y-m-01 H:i:s', $start) . ' UTC +1 ' . $unit);
-        $last = (int) gmdate('t', $first);
 
-        return $first + (min($day, $last) - 1) * DAY_IN_SECONDS;
+        return false;
     }
 
     /**
@@ -510,9 +517,10 @@ class FormSubscriptionsImport extends NativeImport
         $status = (string) $subscription->status === 'trialling' ? 'trialing' : (string) $subscription->status;
         $last = $payments ? end($payments) : $first;
         $from = $last && $last->created_at ? (string) $last->created_at : (string) $subscription->created_at;
+        $anchor = $first && $first->created_at ? (string) $first->created_at : (string) $subscription->created_at;
         $next = $status === 'trialing'
             ? strtotime((string) $subscription->created_at . ' UTC +' . (int) $subscription->trial_days . ' days')
-            : self::after($from, (string) array_search($interval, self::INTERVALS, true));
+            : self::after($anchor, $from, (string) array_search($interval, self::INTERVALS, true));
         $made = Subscription::create([
             'customer_id' => $customer,
             'parent_order_id' => $parent,
