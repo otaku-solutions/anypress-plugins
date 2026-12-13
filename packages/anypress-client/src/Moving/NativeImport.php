@@ -293,7 +293,10 @@ abstract class NativeImport
             return new WP_Error('anypress_import_busy', __('This switch is already running on this website. Try again in a few minutes.', 'anypress-client'), ['status' => 409]);
         }
         // Read again once locked: a background job of the switch may have written to it meanwhile.
-        $state = $dry_run ? $state : $this->state();
+        if (!$dry_run) {
+            wp_cache_delete($this->option(), 'options');
+            $state = $this->state();
+        }
         try {
             try {
                 $removed = $this->remove($state, $dry_run);

@@ -494,6 +494,7 @@ class SureCartImport extends NativeImport
             return;
         }
         try {
+            wp_cache_delete($this->option(), 'options');
             $state = $this->state();
             if (empty($state['invoices'])) {
                 return;
