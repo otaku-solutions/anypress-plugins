@@ -80,7 +80,7 @@ class ARMemberImport extends NativeImport
             return ['armember' => ['name' => 'ARMember', 'found' => false, 'counts' => []]];
         }
         $counts = [
-            'products' => count(self::plans(true)),
+            'products' => count(array_filter(self::plans(true), [self::class, 'movable'])),
             'customers' => count($this->people()),
             'orders' => count(self::payments()),
             'subscriptions' => count(array_filter($this->subscriptions(), fn ($item) => $item['how'] !== '')),
@@ -118,9 +118,12 @@ class ARMemberImport extends NativeImport
         }
         if (!empty($how['manual'])) {
             $warnings[] = __('Members who pay each period themselves pay their next renewal in FluentCart, on the date ARMember had it due. Switch ARMember off after the move so it doesn\'t also ask them to pay.', 'anypress-client');
+            if (self::test_mode()) {
+                $warnings[] = __('FluentCart is in test mode. ARMember\'s payments were real, so they come across as live orders, and FluentCart only asks for the next payment of a live subscription while the store is in live mode: set FluentCart > Settings > Store to live before the first renewal date.', 'anypress-client');
+            }
         }
         if (!empty($how[''])) {
-            $warnings[] = __('Some subscriptions are charged automatically by PayPal or another gateway that only reports to ARMember. They stay in ARMember (listed after the switch); those members subscribe again through FluentCart when their PayPal subscription ends.', 'anypress-client');
+            $warnings[] = __('Some subscriptions stay in ARMember (listed after the switch): ones charged automatically by PayPal or another gateway that only reports to ARMember, and ones billed on a period FluentCart doesn\'t have. While any are left, keep ARMember on so it goes on recording them; only its Stripe (and the reminders for plans that moved) should go off. Those members subscribe again through FluentCart when their ARMember subscription ends.', 'anypress-client');
         }
 
         return $warnings;
@@ -170,7 +173,7 @@ class ARMemberImport extends NativeImport
             }
         }
 
-        foreach (self::plans(true) as $plan) {
+        foreach (array_filter(self::plans(true), [self::class, 'movable']) as $plan) {
             $id = (int) $plan->arm_subscription_plan_id;
             $made = self::product($plan, (int) ($reuse[$id] ?? 0));
             if (!$made) {
@@ -200,11 +203,11 @@ class ARMemberImport extends NativeImport
 
         $carried = ['stripe' => 0, 'manual' => 0];
         $retained = 0;
-        $stayed = [];
+        $stayed = ['gateway' => [], 'period' => []];
         foreach ($this->subscriptions() as $item) {
             if ($item['how'] === '') {
                 $skipped++;
-                $stayed[] = $item['label'];
+                $stayed[$item['why']][] = $item['label'];
                 continue;
             }
             $customer = self::customer($item['user'], $state);
@@ -219,7 +222,8 @@ class ARMemberImport extends NativeImport
                 continue;
             }
             $bills = array_values(array_filter(array_map(fn ($log) => (int) ($orders[$log] ?? 0), $item['logs'])));
-            $this->carry($item, $customer, $bills, $state, $save);
+            $trials = array_values(array_filter(array_map(fn ($log) => (int) ($orders[$log] ?? 0), $item['trials'])));
+            $this->carry($item, $customer, $bills, $trials, $state, $save);
             $carried[$item['how']]++;
         }
         if ($carried['stripe']) {
@@ -230,14 +234,21 @@ class ARMemberImport extends NativeImport
             /* translators: %d: a number of subscriptions. */
             $fixed[] = sprintf(__('%d subscriptions members paid each period themselves came across with their start date and next due date: FluentCart asks for the next payment on that date.', 'anypress-client'), $carried['manual']);
         }
-        if ($stayed) {
+        if ($stayed['gateway']) {
             /* translators: %s: a list of members and plans. */
-            $fixed[] = sprintf(__('Charged automatically by PayPal or another gateway, so they stay in ARMember: %s.', 'anypress-client'), implode(', ', array_slice($stayed, 0, 25)) . (count($stayed) > 25 ? ', ...' : ''));
+            $fixed[] = sprintf(__('Charged automatically by PayPal or another gateway, so they stay in ARMember: %s.', 'anypress-client'), self::listed($stayed['gateway']));
+        }
+        if ($stayed['period']) {
+            /* translators: %s: a list of members and plans. */
+            $fixed[] = sprintf(__('Billed on a period FluentCart doesn\'t have (every two months, say), so they stay in ARMember: %s.', 'anypress-client'), self::listed($stayed['period']));
+        }
+        if ($stayed['gateway'] || $stayed['period']) {
+            $fixed[] = __('Keep ARMember on while those subscriptions run, so it goes on recording their payments: switch off only its Stripe and its renewal reminders for the plans that moved.', 'anypress-client');
         }
         $cancelled = array_column(array_filter($this->members(), fn ($item) => $item['cancelled']), 'label');
         if ($cancelled) {
             /* translators: %s: a list of members and plans. */
-            $fixed[] = sprintf(__('Cancelled in ARMember, so they run to their end date there and weren\'t made subscriptions: %s.', 'anypress-client'), implode(', ', array_slice($cancelled, 0, 25)) . (count($cancelled) > 25 ? ', ...' : ''));
+            $fixed[] = sprintf(__('Cancelled in ARMember, so they run to their end date there and weren\'t made subscriptions: %s.', 'anypress-client'), self::listed($cancelled));
         }
         if ($retained) {
             /* translators: %d: a number of subscriptions. */
@@ -260,6 +271,18 @@ class ARMemberImport extends NativeImport
         }
 
         return SureCartBilling::remove($state, $dry_run, $this->kept_option(), 'armember_subscription_key');
+    }
+
+    /** Up to 25 members and plans, comma-separated. */
+    private static function listed(array $labels): string
+    {
+        return implode(', ', array_slice($labels, 0, 25)) . (count($labels) > 25 ? ', ...' : '');
+    }
+
+    /** Whether FluentCart's store is in test mode, where it doesn't renew the live subscriptions the switch makes. */
+    private static function test_mode(): bool
+    {
+        return (((array) get_option('fluent_cart_store_settings', []))['order_mode'] ?? 'live') === 'test';
     }
 
     /** Where undo remembers the subscriptions it kept, by member and plan. */
@@ -405,6 +428,12 @@ class ARMemberImport extends NativeImport
         return min(365, $days);
     }
 
+    /** Whether a plan can become a FluentCart product: a one-time plan, or a recurring one with a period FluentCart has. */
+    private static function movable($plan): bool
+    {
+        return !self::recurring($plan) || (bool) array_filter(self::cycles($plan), fn ($cycle) => $cycle['interval'] !== '');
+    }
+
     /**
      * A draft FluentCart product for an ARMember plan, made by FluentCart's own bulk insert: one variation per payment
      * cycle of a recurring plan (a cycle FluentCart has no interval for is left out), or one one-time variation.
@@ -503,8 +532,14 @@ class ARMemberImport extends NativeImport
             $plans[(int) $plan->arm_subscription_plan_id] = $plan;
         }
         $logs = [];
+        $trials = [];
         foreach (self::payments() as $log) {
-            $logs[(int) $log->arm_user_id . ':' . (int) $log->arm_plan_id][] = (int) $log->arm_log_id;
+            $key = (int) $log->arm_user_id . ':' . (int) $log->arm_plan_id;
+            if (!empty($log->arm_is_trial)) {
+                $trials[$key][] = (int) $log->arm_log_id;
+            } else {
+                $logs[$key][] = (int) $log->arm_log_id;
+            }
         }
         $now = time();
         foreach (self::holders() as $user_id => $plan_ids) {
@@ -530,6 +565,7 @@ class ARMemberImport extends NativeImport
                     'meta' => $meta,
                     'cancelled' => !empty($meta['arm_cencelled_plan']),
                     'logs' => $logs[$user_id . ':' . $plan_id] ?? [],
+                    'trials' => $trials[$user_id . ':' . $plan_id] ?? [],
                 ];
             }
         }
@@ -560,10 +596,12 @@ class ARMemberImport extends NativeImport
             } elseif ($gateway === 'stripe' && strpos($stripe_id, 'sub_') === 0) {
                 $how = 'stripe';
             }
+            $why = $how === '' ? 'gateway' : '';
             if (!$cycle || $cycle['interval'] === '') {
                 $how = '';
+                $why = 'period';
             }
-            $out[] = $item + ['how' => $how, 'stripe_id' => $how === 'stripe' ? $stripe_id : '', 'gateway' => $gateway, 'cycle_data' => $cycle ?: []];
+            $out[] = $item + ['how' => $how, 'why' => $why, 'stripe_id' => $how === 'stripe' ? $stripe_id : '', 'gateway' => $gateway, 'cycle_data' => $cycle ?: []];
         }
 
         return $out;
@@ -630,7 +668,7 @@ class ARMemberImport extends NativeImport
         $cycle = max(0, (int) $log->arm_payment_cycle);
         $variation = (int) ($state['variations'][$plan . ':' . ($recurring ? $cycle : 'once')] ?? ($state['variations'][$plan . ':0'] ?? 0));
         $total = self::cents($log->arm_amount);
-        $date = get_gmt_from_date((string) $log->arm_payment_date) ?: gmdate('Y-m-d H:i:s');
+        $date = self::paid_at($log);
         [$method, $title] = self::method((string) $log->arm_payment_gateway);
         $currency = strtoupper((string) $log->arm_currency) ?: self::currency();
         $product = (int) ($state['products'][$plan] ?? 0);
@@ -687,6 +725,21 @@ class ARMemberImport extends NativeImport
         return (int) $made->id;
     }
 
+    /**
+     * When an ARMember payment was made, in UTC. ARMember writes arm_payment_date with the site's clock
+     * (current_time('mysql')), except for PayPal's IPN, which writes PayPal's own time through PHP's date(), so in UTC;
+     * arm_created_date is always the site's clock, so a PayPal payment's date is taken from it.
+     */
+    private static function paid_at(object $log): string
+    {
+        $local = (string) $log->arm_payment_date;
+        if ((string) $log->arm_payment_gateway === 'paypal' && !empty($log->arm_created_date) && strpos((string) $log->arm_created_date, '1970-') !== 0) {
+            $local = (string) $log->arm_created_date;
+        }
+
+        return get_gmt_from_date($local) ?: gmdate('Y-m-d H:i:s');
+    }
+
     /** ARMember's shop currency (its general settings' "paymentcurrency", or a custom one), USD when unset. */
     private static function currency(): string
     {
@@ -715,8 +768,9 @@ class ARMemberImport extends NativeImport
      * A running ARMember plan as a FluentCart subscription, on its first paid order (or a record of it made here when
      * the log has none), started when the member joined and next due when ARMember had it due. $bills are the FluentCart
      * orders made from its paid payments: their payments are tied to it, as FluentCart counts its payments from them.
+     * $trials are the orders of paid trials, tied to it too but not counted as billing periods.
      */
-    private function carry(array $item, int $customer, array $bills, array &$state, callable $save): void
+    private function carry(array $item, int $customer, array $bills, array $trials, array &$state, callable $save): void
     {
         $meta = $item['meta'];
         $cycle = $item['cycle_data'];
@@ -726,7 +780,7 @@ class ARMemberImport extends NativeImport
         $title = $product ? get_the_title($product) : wp_strip_all_tags(stripslashes((string) ($item['detail']->arm_subscription_plan_name ?? 'ARMember plan')));
         $started = self::local_time($meta['arm_start_plan'] ?? '') ?: gmdate('Y-m-d H:i:s');
         $currency = self::currency();
-        $first = $bills[0] ?? 0;
+        $first = $bills[0] ?? ($trials[0] ?? 0);
         [$method] = self::method($stripe ? 'stripe' : $item['gateway']);
         if (!$first) {
             $record = Order::create([
@@ -799,8 +853,16 @@ class ARMemberImport extends NativeImport
         $save();
         // The date the member joined, which FluentCart's model doesn't take on create.
         Subscription::where('id', (int) $subscription->id)->update(['created_at' => $started]);
-        if ($bills) {
-            OrderTransaction::whereIn('order_id', $bills)->update(['subscription_id' => (int) $subscription->id]);
+        if ($bills || $trials) {
+            OrderTransaction::whereIn('order_id', array_merge($bills, $trials))->update(['subscription_id' => (int) $subscription->id]);
+        }
+        // FluentCart recounts bill_count from the paid charges tied to a subscription on each renewal: paid trials
+        // aren't billing periods, and periods ARMember counted whose payment log is gone still are.
+        if ($trials) {
+            $subscription->updateMeta('billed_cycles_deduction', count($trials));
+        }
+        if ($done > count($bills)) {
+            $subscription->updateMeta('billed_cycles_offset', $done - count($bills));
         }
     }
 }

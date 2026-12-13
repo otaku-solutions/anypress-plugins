@@ -191,10 +191,15 @@ const expect = (condition, message) => {
 const short = (value) => String(JSON.stringify(value)).slice(0, 900);
 const row = (report, item) => report.compare.find((r) => r.item === item) || {};
 const at = (y, m, d) => Math.floor(Date.UTC(y, m - 1, d, 12) / 1000);
+// Dates still to come are counted from today, at noon UTC, so the fixtures stay trialing, running or due whenever this runs.
+const ahead = (days) => {
+    const d = new Date();
+    return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + days, 12) / 1000);
+};
 const date = (unix) => new Date(unix * 1000).toISOString().slice(0, 19).replace('T', ' ');
-const ALICE_NEXT = at(2027, 1, 1);
-const BOB_NEXT = at(2027, 3, 10);
-const GINA_TRIAL_END = at(2027, 1, 5);
+const ALICE_NEXT = ahead(20);
+const BOB_NEXT = ahead(90);
+const GINA_TRIAL_END = ahead(5);
 
 // ---- Seed: ARMember's tables and user meta, as ARMember 4 writes them.
 const seed = await php(String.raw`
@@ -211,25 +216,29 @@ $gold = $plan('Gold', 'recurring', 20, ['access_type' => 'finite', 'payment_type
     ['cycle_label' => 'Yearly', 'cycle_amount' => 200, 'billing_type' => 'Y', 'billing_cycle' => 1, 'recurring_time' => 'infinite'],
     ['cycle_label' => 'Every two months', 'cycle_amount' => 35, 'billing_type' => 'M', 'billing_cycle' => 2, 'recurring_time' => 'infinite'],
 ]]);
+// A plan billed only every two months: FluentCart has no such period, so it doesn't become a product.
+$plan('Every Other Month', 'recurring', 35, ['access_type' => 'finite', 'payment_type' => 'subscription', 'recurring' => ['type' => 'M', 'months' => 2, 'time' => 'infinite']]);
 $life = $plan('Lifetime Pass', 'paid_infinite', 99, ['access_type' => 'lifetime', 'payment_type' => 'one_time']);
 $free = $plan('Free', 'free', 0, ['access_type' => 'lifetime']);
 $gone = $plan('Old Plan', 'paid_infinite', 10, ['access_type' => 'lifetime', 'payment_type' => 'one_time'], 1);
 $user = function ($login) { return wp_insert_user(['user_login' => $login, 'user_email' => "$login@anypress.example", 'user_pass' => wp_generate_password(), 'first_name' => ucfirst($login), 'last_name' => 'Member', 'role' => 'subscriber']); };
 $member = function ($id, $plan_id, array $meta) { update_user_meta($id, 'arm_user_plan_ids', [$plan_id]); update_user_meta($id, 'arm_user_plan_' . $plan_id, $meta); };
-$pay = function ($id, $plan_id, $gateway, $type, $amount, $txn, $when, $status = 'success', $cycle = 0) use ($wpdb, $p) {
-    $wpdb->insert($p . 'arm_payment_log', ['arm_user_id' => $id, 'arm_plan_id' => $plan_id, 'arm_payment_gateway' => $gateway, 'arm_payment_type' => $type, 'arm_transaction_id' => $txn, 'arm_transaction_status' => $status, 'arm_payment_date' => $when, 'arm_payment_cycle' => $cycle, 'arm_amount' => $amount, 'arm_currency' => 'USD', 'arm_created_date' => $when]);
+$pay = function ($id, $plan_id, $gateway, $type, $amount, $txn, $when, $status = 'success', $cycle = 0, $trial = 0, $paid = null) use ($wpdb, $p) {
+    $wpdb->insert($p . 'arm_payment_log', ['arm_user_id' => $id, 'arm_plan_id' => $plan_id, 'arm_payment_gateway' => $gateway, 'arm_payment_type' => $type, 'arm_transaction_id' => $txn, 'arm_transaction_status' => $status, 'arm_payment_date' => $paid ?? $when, 'arm_payment_cycle' => $cycle, 'arm_amount' => $amount, 'arm_currency' => 'USD', 'arm_is_trial' => $trial, 'arm_created_date' => $when]);
     return (int) $wpdb->insert_id;
 };
 $u = [];
 foreach (['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'gina', 'hal', 'zed'] as $login) { $u[$login] = $user($login); }
 $goldRow = (array) $wpdb->get_row("SELECT * FROM {$p}arm_subscription_plans WHERE arm_subscription_plan_id = $gold");
 // Stripe auto-debit (ARMember Pro): the Stripe subscription id in arm_subscr_id, Stripe's details in arm_stripe.
-$member($u['alice'], $gold, ['arm_current_plan_detail' => $goldRow, 'arm_start_plan' => ${at(2026, 6, 1)}, 'arm_expire_plan' => '', 'arm_payment_mode' => 'auto_debit_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'stripe', 'arm_subscr_id' => 'sub_test_alice', 'arm_next_due_payment' => ${ALICE_NEXT}, 'arm_completed_recurring' => 2, 'arm_stripe' => ['transaction_id' => 'sub_test_alice', 'customer_id' => 'cus_test_alice']]);
+$member($u['alice'], $gold, ['arm_current_plan_detail' => $goldRow, 'arm_start_plan' => ${at(2026, 6, 1)}, 'arm_expire_plan' => '', 'arm_payment_mode' => 'auto_debit_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'stripe', 'arm_subscr_id' => 'sub_test_alice', 'arm_next_due_payment' => ${ALICE_NEXT}, 'arm_completed_recurring' => 3, 'arm_stripe' => ['transaction_id' => 'sub_test_alice', 'customer_id' => 'cus_test_alice']]);
 $a1 = $pay($u['alice'], $gold, 'stripe', 'subscription', 20, 'ch_alice_1', '2026-06-01 12:00:00');
 $a2 = $pay($u['alice'], $gold, 'stripe', 'subscription', 20, 'ch_alice_2', '2026-07-01 12:00:00');
 // Manual ("semi-automatic"): the member pays each period, here through PayPal.
 $member($u['bob'], $gold, ['arm_start_plan' => ${at(2026, 3, 10)}, 'arm_expire_plan' => ${BOB_NEXT}, 'arm_payment_mode' => 'manual_subscription', 'arm_payment_cycle' => 1, 'arm_user_gateway' => 'paypal', 'arm_next_due_payment' => ${BOB_NEXT}, 'arm_completed_recurring' => 1]);
 $b1 = $pay($u['bob'], $gold, 'paypal', 'subscription', 200, 'PAYPAL-BOB', '2026-03-10 12:00:00', 'completed', 1);
+// A paid trial, logged by PayPal's IPN: arm_payment_date is PayPal's time, arm_created_date the site's clock.
+$t1 = $pay($u['bob'], $gold, 'paypal', 'subscription', 5, 'PAYPAL-BOB-TRIAL', '2026-03-03 12:00:00', 'completed', 1, 1, '2026-03-03 20:00:00');
 // PayPal auto-debit: only ARMember hears about its renewals.
 $member($u['carol'], $gold, ['arm_start_plan' => ${at(2026, 9, 1)}, 'arm_payment_mode' => 'auto_debit_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'paypal', 'arm_subscr_id' => 'I-PAYPALCAROL', 'arm_next_due_payment' => ${ALICE_NEXT}]);
 // Cancelled: runs to its end date.
@@ -247,7 +256,7 @@ $member($u['hal'], $gold, ['arm_start_plan' => ${at(2025, 1, 1)}, 'arm_expire_pl
 // Not paid.
 $pay($u['zed'], $gold, 'paypal', 'subscription', 20, 'PAYPAL-ZED', '2026-11-01 12:00:00', 'pending');
 update_option('arm_global_settings', ['general_settings' => ['paymentcurrency' => 'USD']]);
-echo json_encode(['gold' => $gold, 'life' => $life, 'free' => $free, 'gone' => $gone, 'a1' => $a1, 'a2' => $a2, 'b1' => $b1, 'd1' => $d1, 'e1' => $e1, 'users' => $u, 'armember' => defined('MEMBERSHIPLITE_VERSION')]);`);
+echo json_encode(['gold' => $gold, 'life' => $life, 'free' => $free, 'gone' => $gone, 'a1' => $a1, 'a2' => $a2, 'b1' => $b1, 't1' => $t1, 'd1' => $d1, 'e1' => $e1, 'users' => $u, 'armember' => defined('MEMBERSHIPLITE_VERSION')]);`);
 
 /** What FluentCart holds now, through its own models, and ARMember's data. */
 const state = () =>
@@ -278,8 +287,8 @@ await check('the check counts plans, members, payments and subscriptions, warns 
     const res = await ability('check-armember', {}, { method: 'GET' });
     const p = res.data.preflight;
     expect(res.status === 200 && p.ready, short(res));
-    expect(JSON.stringify(p.sources.armember.counts) === JSON.stringify({ products: 2, customers: 5, orders: 5, subscriptions: 3 }), short(p.sources));
-    expect(p.warnings.some((w) => w.startsWith('Stripe keeps charging')) && p.warnings.some((w) => w.startsWith('Members who pay each period')) && p.warnings.some((w) => w.includes('PayPal')), short(p.warnings));
+    expect(JSON.stringify(p.sources.armember.counts) === JSON.stringify({ products: 2, customers: 5, orders: 6, subscriptions: 3 }), short(p.sources));
+    expect(p.warnings.some((w) => w.startsWith('Stripe keeps charging')) && p.warnings.some((w) => w.startsWith('Members who pay each period')) && p.warnings.some((w) => w.includes('PayPal') && w.includes('keep ARMember on')) && p.warnings.some((w) => w.startsWith('FluentCart is in test mode')), short(p.warnings));
     expect(res.data.lost.some((l) => l.startsWith('ARMember\'s content rules')) && res.data.lost.some((l) => l.startsWith('Free plans')), short(res.data.lost));
     const after = await state();
     expect(after.products.length === 0 && after.source === start.source && after.stripe.length === 0, short(after));
@@ -295,9 +304,10 @@ await check('the switch brings ARMember\'s members across', async () => {
     const res = await ability('switch-armember', {});
     report = res.data;
     expect(res.status === 200 && report.dry_run === false, short(res));
-    expect(row(report, 'products').added === 2 && row(report, 'customers').added === 5 && row(report, 'orders').added === 5 && row(report, 'subscriptions').added === 3, short(report.compare));
+    expect(row(report, 'products').added === 2 && row(report, 'customers').added === 5 && row(report, 'orders').added === 6 && row(report, 'subscriptions').added === 3, short(report.compare));
     expect(report.fixed.some((f) => f.startsWith('2 Stripe subscriptions came across')) && report.fixed.some((f) => f.startsWith('1 subscriptions members paid each period')), short(report.fixed));
-    expect(report.fixed.some((f) => f.startsWith('Charged automatically by PayPal') && f.includes('carol@anypress.example (Gold)') && f.includes('frank@anypress.example (Gold)')), short(report.fixed));
+    expect(report.fixed.some((f) => f.startsWith('Charged automatically by PayPal') && f.includes('carol@anypress.example (Gold)') && !f.includes('frank')), short(report.fixed));
+    expect(report.fixed.some((f) => f.startsWith('Billed on a period FluentCart doesn\'t have') && f.includes('frank@anypress.example (Gold)')) && report.fixed.some((f) => f.startsWith('Keep ARMember on')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Cancelled in ARMember') && f.includes('dave@anypress.example')), short(report.fixed));
     expect(report.skipped === 2, short(report));
 });
@@ -319,6 +329,8 @@ await check('paid payments are orders on their own dates, with their gateway and
     expect(a1 && a1.total === 2000 && a1.status === 'paid' && a1.method === 'stripe' && a1.type === 'subscription' && a1.customer === 'alice@anypress.example' && a1.charges[0] === 'ch_alice_1' && a1.items[0].variation > 0 && a1.date === '2026-06-01 12:00:00', short(a1));
     const b1 = note(seed.b1);
     expect(b1 && b1.total === 20000 && b1.method === 'offline_payment' && b1.title === 'ARMember (PayPal)' && b1.charges[0] === 'PAYPAL-BOB', short(b1));
+    const t1 = note(seed.t1);
+    expect(t1 && t1.total === 500 && t1.date === '2026-03-03 12:00:00', short(t1));
     const e1 = note(seed.e1);
     expect(e1 && e1.type === 'payment' && e1.total === 9900 && e1.title === 'ARMember (Bank Transfer)' && e1.items[0].type === 'onetime', short(e1));
     expect(note(seed.d1) && !after.orders.some((o) => o.customer === 'zed@anypress.example'), 'dave\'s payment missing, or the unpaid one came across');
@@ -327,10 +339,15 @@ await check('paid payments are orders on their own dates, with their gateway and
 
 await check('subscriptions keep their start date, next due date and renewals paid; Stripe ones keep their Stripe ids', async () => {
     const alice = after.subscriptions.find((s) => s.email === 'alice@anypress.example');
-    expect(alice && alice.status === 'active' && alice.collection === 'automatic' && alice.stripe === 'sub_test_alice' && alice.customer === 'cus_test_alice' && alice.next === date(ALICE_NEXT) && alice.created === date(at(2026, 6, 1)) && alice.interval === 'monthly' && alice.amount === 2000 && alice.bills === 2, short(alice));
+    expect(alice && alice.status === 'active' && alice.collection === 'automatic' && alice.stripe === 'sub_test_alice' && alice.customer === 'cus_test_alice' && alice.next === date(ALICE_NEXT) && alice.created === date(at(2026, 6, 1)) && alice.interval === 'monthly' && alice.amount === 2000 && alice.bills === 3, short(alice));
     expect(after.orders.find((o) => o.id === alice.parent)?.note === `ARMember payment ${seed.a1}`, short(alice));
     const bob = after.subscriptions.find((s) => s.email === 'bob@anypress.example');
     expect(bob && bob.status === 'active' && bob.collection === 'manual' && bob.stripe === '' && bob.next === date(BOB_NEXT) && bob.created === date(at(2026, 3, 10)) && bob.interval === 'yearly' && bob.amount === 20000 && bob.bills === 1 && bob.method === 'offline_payment', short(bob));
+    expect(after.orders.find((o) => o.id === bob.parent)?.note === `ARMember payment ${seed.b1}`, short(bob));
+    // FluentCart's own recount, as it runs on each renewal: the paid trial isn't a period, alice's third payment whose
+    // log is gone still is.
+    const recount = await php(`echo json_encode(array_map(fn ($id) => \\FluentCart\\App\\Models\\Subscription::find($id)->calculateBillCount(), [${alice.id}, ${bob.id}]));`);
+    expect(recount[0] === 3 && recount[1] === 1, short(recount));
     const gina = after.subscriptions.find((s) => s.email === 'gina@anypress.example');
     expect(gina && gina.status === 'trialing' && gina.trial === 7 && gina.trial_end === date(GINA_TRIAL_END) && gina.stripe === 'sub_test_gina' && gina.customer === 'cus_test_gina' && gina.next === date(GINA_TRIAL_END) && gina.bills === 0, short(gina));
     expect(after.orders.find((o) => o.id === gina.parent)?.note === `ARMember plan ${seed.gold} of user ${seed.users.gina}`, short(gina));
@@ -381,7 +398,7 @@ await check('a Stripe renewal webhook is recorded by FluentCart on the moved sub
     const sub = now1.subscriptions.find((s) => s.stripe === 'sub_test_alice');
     const renewals = now1.orders.filter((o) => o.parent === sub.parent && o.type === 'renewal');
     expect(first.status === 200, short(first));
-    expect(renewals.length === 1 && renewals[0].charges[0] === 'pi_renew' && renewals[0].total === 2000 && sub.bills === 3, short({ sub, renewals }));
+    expect(renewals.length === 1 && renewals[0].charges[0] === 'pi_renew' && renewals[0].total === 2000 && sub.bills === 4, short({ sub, renewals }));
     const again = await hook();
     const now2 = await state();
     expect(again.status === 200 && now2.orders.filter((o) => o.type === 'renewal' && o.parent === sub.parent).length === 1, `a second delivery made another renewal: ${short(again)}`);
