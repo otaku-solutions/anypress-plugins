@@ -211,11 +211,12 @@ $sub = function ($formId, $who, array $data, array $payments = [], $user = 0) {
     }
     return $s->id;
 };
-// Amy: monthly, three payments, the last partly refunded (Fluent Forms adds a refund row and marks the payment).
-$amy = $sub($members, 'amy', ['plan_name' => 'Monthly', 'recurring_amount' => 2000, 'billing_interval' => 'month', 'bill_count' => 3, 'status' => 'active', 'vendor_subscription_id' => 'sub_ff_monthly', 'vendor_customer_id' => 'cus_ff_amy'], [
-    ['payment_total' => 2000, 'created_at' => '2026-09-01 10:00:00'], ['payment_total' => 2000, 'created_at' => '2026-10-01 10:00:00'], ['payment_total' => 2000, 'status' => 'partially-refunded', 'created_at' => '2026-11-01 10:00:00'],
+// Amy: monthly from 31 May, three payments, the last partly refunded (Fluent Forms adds a refund row and marks the
+// payment). Stripe bills her on the 31st, or the month's last day: the kept invoice's first period ends 30 June.
+$amy = $sub($members, 'amy', ['plan_name' => 'Monthly', 'recurring_amount' => 2000, 'billing_interval' => 'month', 'bill_count' => 3, 'status' => 'active', 'vendor_subscription_id' => 'sub_ff_monthly', 'vendor_customer_id' => 'cus_ff_amy', 'vendor_response' => maybe_serialize(['id' => 'in_amy_0', 'object' => 'invoice', 'livemode' => false, 'lines' => ['data' => [['period' => ['start' => strtotime('2026-05-31 10:00:00 UTC'), 'end' => strtotime('2026-06-30 10:00:00 UTC')]]]]])], [
+    ['payment_total' => 2000, 'created_at' => '2026-05-31 10:00:00'], ['payment_total' => 2000, 'created_at' => '2026-06-30 10:00:00'], ['payment_total' => 2000, 'status' => 'partially-refunded', 'created_at' => '2026-07-31 10:00:00'],
 ]);
-Transaction::create(['transaction_hash' => 'refund-amy', 'form_id' => $members, 'submission_id' => Subscription::find($amy)->submission_id, 'subscription_id' => $amy, 'transaction_type' => 'refund', 'payment_method' => 'stripe', 'charge_id' => 're_amy', 'payment_total' => 500, 'status' => 'refunded', 'currency' => 'USD', 'payment_mode' => 'test', 'created_at' => '2026-11-02 10:00:00']);
+Transaction::create(['transaction_hash' => 'refund-amy', 'form_id' => $members, 'submission_id' => Subscription::find($amy)->submission_id, 'subscription_id' => $amy, 'transaction_type' => 'refund', 'payment_method' => 'stripe', 'charge_id' => 're_amy', 'payment_total' => 500, 'status' => 'refunded', 'currency' => 'USD', 'payment_mode' => 'test', 'created_at' => '2026-08-01 10:00:00']);
 // Ben: yearly in a 14-day trial, no payment yet; his email comes from the WordPress user who sent the form.
 $benSub = $sub($members, 'ben', ['plan_name' => 'Yearly', 'recurring_amount' => 15000, 'billing_interval' => 'year', 'trial_days' => 14, 'status' => 'trialling', 'vendor_subscription_id' => 'sub_ff_yearly', 'vendor_customer_id' => 'cus_ff_ben', 'created_at' => '2026-12-01 10:00:00'], [], $ben);
 // Cy: weekly coaching, six payments, a sign-up fee in the first; billed on Wednesdays (a billing anchor of its own), so
@@ -297,10 +298,10 @@ await check('a draft product per form, a variation per plan: monthly, yearly wit
 await check('each subscription keeps its Stripe ids, its first payment as its order and later ones as renewals, with the refund', async () => {
     const amy = after.subscriptions.find((s) => s.stripe === 'sub_ff_monthly');
     expect(amy && amy.status === 'active' && amy.collection === 'automatic' && amy.customer === 'cus_ff_amy' && amy.bills === 3 && amy.amount === 2000 && amy.email === 'amy@anypress.example', short(amy));
-    expect(amy.next.startsWith('2026-12-01'), `next payment a month after the last: ${amy.next}`);
+    expect(amy.next.startsWith('2026-08-31'), `next payment on the 31st, as Stripe bills, not the 30th: ${amy.next}`);
     const parent = after.orders.find((o) => o.id === amy.parent);
     const renewals = after.orders.filter((o) => o.parent === amy.parent);
-    expect(parent.type === 'subscription' && parent.charges[0] === 'ch_amy_0' && parent.date === '2026-09-01 10:00:00' && parent.mode === 'test', short(parent));
+    expect(parent.type === 'subscription' && parent.charges[0] === 'ch_amy_0' && parent.date === '2026-05-31 10:00:00' && parent.mode === 'test', short(parent));
     expect(renewals.length === 2 && renewals.every((o) => o.type === 'renewal' && o.total === 2000 && o.variation === parent.variation) && renewals[1].status === 'partially_refunded' && renewals[1].refund === 500, short(renewals));
     const ben = after.subscriptions.find((s) => s.stripe === 'sub_ff_yearly');
     expect(ben && ben.status === 'trialing' && ben.trial === 14 && ben.customer === 'cus_ff_ben' && ben.next.startsWith('2026-12-15') && ben.email === 'ben@anypress.example', short(ben));

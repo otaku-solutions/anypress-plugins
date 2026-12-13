@@ -391,21 +391,25 @@ class FormSubscriptionsImport extends NativeImport
     }
 
     /**
-     * When the subscription's first billing period ended, from the Stripe invoice Fluent Forms kept when it was made:
-     * Stripe's own billing date, which differs from the first payment's date when the plan has a billing anchor of its
-     * own. 0 when that invoice isn't there.
+     * The subscription's first billing period, from the Stripe invoice Fluent Forms kept when it was made: Stripe's own
+     * billing dates, which differ from the first payment's date when the plan has a billing anchor of its own. Empty
+     * when that invoice isn't there.
+     *
+     * @return array{0?: int, 1?: int} its start and end
      */
-    private static function period_end(FormSubscription $subscription): int
+    private static function period(FormSubscription $subscription): array
     {
         $invoice = json_decode((string) wp_json_encode(self::invoice($subscription)), true);
-        $end = is_array($invoice) ? ($invoice['lines']['data'][0]['period']['end'] ?? 0) : 0;
+        $period = is_array($invoice) ? ($invoice['lines']['data'][0]['period'] ?? []) : [];
+        $start = $period['start'] ?? 0;
+        $end = $period['end'] ?? 0;
 
-        return is_numeric($end) ? (int) $end : 0;
+        return is_numeric($start) && is_numeric($end) && (int) $end > 0 ? [(int) $start, (int) $end] : [];
     }
 
     /**
-     * The next billing date after the last payment, counted in whole periods from Stripe's first period end (with
-     * $from 0) or else from the first payment, as Stripe bills:
+     * The next billing date after the last payment, counted in whole periods from the anchor (from its first period
+     * on, or with $from 0 from the anchor itself), as Stripe bills:
      * a monthly plan that started on 31 January renews on 28 February, then 31 March (not 28 March).
      */
     private static function after(string $anchor, string $last, string $unit, int $from = 1): int|false
@@ -535,11 +539,20 @@ class FormSubscriptionsImport extends NativeImport
         $last = $payments ? end($payments) : $first;
         $from = $last && $last->created_at ? (string) $last->created_at : (string) $subscription->created_at;
         $unit = (string) array_search($interval, self::INTERVALS, true);
-        $period = self::period_end($subscription);
+        $period = self::period($subscription);
         $anchor = $first && $first->created_at ? (string) $first->created_at : (string) $subscription->created_at;
-        $next = $status === 'trialing'
-            ? strtotime((string) $subscription->created_at . ' UTC +' . (int) $subscription->trial_days . ' days')
-            : ($period ? self::after(gmdate('Y-m-d H:i:s', $period), $from, $unit, 0) : self::after($anchor, $from, $unit));
+        if ($period) {
+            // A first period of one whole interval counts on from its start (so a plan begun on 31 January renews on
+            // 31 March); a shorter one, up to the plan's own billing anchor, counts on from its end.
+            $start = gmdate('Y-m-d H:i:s', $period[0]);
+            $whole = self::after($start, $start, $unit) === $period[1];
+            $next = $whole ? self::after($start, $from, $unit) : self::after(gmdate('Y-m-d H:i:s', $period[1]), $from, $unit, 0);
+        } else {
+            $next = self::after($anchor, $from, $unit);
+        }
+        if ($status === 'trialing') {
+            $next = strtotime((string) $subscription->created_at . ' UTC +' . (int) $subscription->trial_days . ' days');
+        }
         $made = Subscription::create([
             'customer_id' => $customer,
             'parent_order_id' => $parent,
