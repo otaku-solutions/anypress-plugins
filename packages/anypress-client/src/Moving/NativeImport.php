@@ -292,6 +292,11 @@ abstract class NativeImport
         if (!$dry_run && !$this->lock()) {
             return new WP_Error('anypress_import_busy', __('This switch is already running on this website. Try again in a few minutes.', 'anypress-client'), ['status' => 409]);
         }
+        // Read again once locked: a background job of the switch may have written to it meanwhile.
+        if (!$dry_run) {
+            wp_cache_delete($this->option(), 'options');
+            $state = $this->state();
+        }
         try {
             try {
                 $removed = $this->remove($state, $dry_run);
@@ -465,7 +470,7 @@ abstract class NativeImport
     }
 
     /** One run at a time (the command and the ability together must not import twice). */
-    private function lock(): bool
+    protected function lock(): bool
     {
         if (add_option($this->lock_option(), time(), '', false)) {
             return true;
@@ -479,7 +484,7 @@ abstract class NativeImport
         return false;
     }
 
-    private function unlock(): void
+    protected function unlock(): void
     {
         delete_option($this->lock_option());
     }

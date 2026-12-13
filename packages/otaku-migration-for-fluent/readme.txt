@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.13.0
+Stable tag: 1.14.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -50,7 +50,7 @@ This plugin connects to outside services only when you run a switch that needs o
 
 * **Calendly** (calendly.com), through Calendly's API at `https://api.calendly.com/`. It is used to read your Calendly account (your user, availability schedules, event types, upcoming scheduled events and their invitees) so the switch can copy them into FluentBooking. Requests are sent only when an administrator runs Check or Switch for Calendly, and they carry the personal access token the administrator types in, which is used for that run only and never saved. Nothing is sent to Calendly beyond those read requests. Calendly's terms: https://calendly.com/legal/customer-terms-conditions , privacy notice: https://calendly.com/legal/privacy-notice
 
-* **SureCart** (surecart.com). The SureCart switch reads your store through the SureCart plugin you already have, which asks SureCart's API at `https://api.surecart.com/v1/` with the connection saved in SureCart's settings. It reads your products, prices, customers, paid orders and active subscriptions so the switch can copy them into FluentCart. Requests are sent only when an administrator runs Check or Switch for SureCart, and nothing is changed in SureCart. SureCart's terms: https://surecart.com/terms-and-conditions/ , privacy policy: https://surecart.com/privacy-policy/
+* **SureCart** (surecart.com). The SureCart switch reads your store through the SureCart plugin you already have, which asks SureCart's API at `https://api.surecart.com/v1/` with the connection saved in SureCart's settings. It reads your products, prices, customers, paid orders, active subscriptions and customer email settings so the switch can copy them into FluentCart. The one change it makes in SureCart: each subscription that moved is set to end with its current period (no refund), unless you untick that box, and Undo sets them to renew again. It also downloads each paid order's invoice PDF from `https://app.surecart.com/statements/orders/`, the address SureCart gives for it, sending only that address. Requests are sent only when an administrator runs Check, Switch or Undo for SureCart, and for invoices left to download, a few a minute afterwards. SureCart's terms: https://surecart.com/terms-and-conditions/ , privacy policy: https://surecart.com/privacy-policy/
 
 * **Stripe** (stripe.com). For each subscription whose card SureCart saved in Stripe, the SureCart switch asks Stripe's API at `https://api.stripe.com/v1/` (through FluentCart's own Stripe settings and secret key) which Stripe customer the saved card belongs to, so FluentCart can charge it at renewal. It sends only the saved card's Stripe id, only when an administrator runs Switch for SureCart, and only if FluentCart's Stripe is connected. Nothing is charged or changed in Stripe by the switch. Stripe's terms: https://stripe.com/legal/ssa , privacy policy: https://stripe.com/privacy
 
@@ -62,6 +62,12 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.14.0 =
+* SureCart: each subscription that moves is now set to end with its current period in SureCart (SureCart's own cancel at the end of the period, no refund), so only FluentCart charges the next renewal; Undo sets them to renew in SureCart again. Untick the box to cancel them yourself. It isn't done while SureCart's "Subscription cancellation" email is on, so customers aren't told their subscription was cancelled.
+* SureCart: subscriptions keep SureCart's tax on renewals, on top of the price or included in it, and orders keep their tax.
+* SureCart: paid orders keep SureCart's order number as their invoice number, and SureCart's original invoice PDF is saved on each order; customers download it from the order in their FluentCart account.
+* SureCart: the report lists what SureCart's integrations give each product's buyers (courses, groups, roles), FluentCRM automations that start from SureCart, and the subscriptions paid by invoice, to set up again in FluentCart.
 
 = 1.13.0 =
 * StudioCart: a new switch moves a StudioCart shop into FluentCart, read from StudioCart's own posts so it works with StudioCart switched off: products and their payment plans as draft FluentCart products (one variation per plan, one-time or subscription, with trial days, sign-up fees and instalments), customers (linked to the WordPress user with the same email), paid orders with their payment and refunds, and active, trialing and past-due Stripe subscriptions with the same Stripe subscription id, so Stripe goes on charging them and FluentCart records each renewal once its Stripe uses the same Stripe account and webhook. PayPal subscriptions stay in StudioCart. Live or test orders. Nothing is charged or emailed, and Undo takes it all out again (keeping any subscription FluentCart has already recorded a renewal for).

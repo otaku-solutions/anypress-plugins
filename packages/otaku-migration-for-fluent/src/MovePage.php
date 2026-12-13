@@ -193,8 +193,8 @@ class MovePage
             }
         }
         $result = $this->act($key, $act, $input);
-        // The choices from a list (such as SureCart's test mode) stay picked on the page that comes back.
-        $picked = array_intersect_key($input, array_filter($this->fields($key), fn ($schema) => !empty($schema['enum'])));
+        // The choices from a list (such as SureCart's test mode) and the boxes stay as picked on the page that comes back.
+        $picked = array_intersect_key($input, array_filter($this->fields($key), fn ($schema) => !empty($schema['enum']) || ($schema['type'] ?? '') === 'boolean'));
         set_transient(self::RESULT . get_current_user_id(), ['switch' => $key, 'act' => $act, 'result' => $result, 'picked' => $picked], HOUR_IN_SECONDS);
         wp_safe_redirect(add_query_arg(['page' => self::SLUG, 'switch' => $key], admin_url('tools.php')) . '#report');
         exit;
@@ -446,10 +446,12 @@ class MovePage
         }
         foreach ($this->fields($key) as $name => $schema) {
             if (($schema['type'] ?? '') === 'boolean') {
-                $label = $name === 'sales'
-                    ? __('Also bring past payments into FluentCart as orders, with their dates, amounts and refunds, so its reports show each membership\'s sales (FluentCart must be active).', 'otaku-migration-for-fluent')
-                    : __('Also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe (FluentCart must be active). PayPal and other gateways stay in MemberPress.', 'otaku-migration-for-fluent');
-                echo '<p><label><input type="checkbox" name="' . esc_attr($name) . '" value="1"> ' . esc_html($label) . '</label></p>';
+                $labels = [
+                    'sales' => __('Also bring past payments into FluentCart as orders, with their dates, amounts and refunds, so its reports show each membership\'s sales (FluentCart must be active).', 'otaku-migration-for-fluent'),
+                    'stop_renewals' => __('Set each subscription that moves to end with its current period in SureCart (no refund), so only FluentCart charges the next renewal. Undo sets them to renew in SureCart again. Untick to cancel them in SureCart yourself.', 'otaku-migration-for-fluent'),
+                ];
+                $label = $labels[$name] ?? __('Also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe (FluentCart must be active). PayPal and other gateways stay in MemberPress.', 'otaku-migration-for-fluent');
+                echo '<p><label><input type="checkbox" name="' . esc_attr($name) . '" value="1"' . checked(array_key_exists($name, $picked) ? !empty($picked[$name]) : !empty($schema['default']), true, false) . '> ' . esc_html($label) . '</label></p>';
                 continue;
             }
             if (!empty($schema['enum'])) {
@@ -500,6 +502,7 @@ class MovePage
         self::items(__('In the way', 'otaku-migration-for-fluent'), $blockers);
         self::items(__('Good to know', 'otaku-migration-for-fluent'), (array) ($result['preflight']['warnings'] ?? $result['warnings'] ?? []));
         self::items('', (array) ($result['notes'] ?? []));
+        self::items(__('What the switch did', 'otaku-migration-for-fluent'), array_filter((array) ($result['fixed'] ?? []), 'is_string'));
         $compare = array_values(array_filter((array) ($result['compare'] ?? []), 'is_array'));
         if ($compare) {
             $columns = array_keys((array) $compare[0]);
