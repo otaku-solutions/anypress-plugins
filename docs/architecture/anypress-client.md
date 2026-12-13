@@ -519,7 +519,7 @@ The abilities are `anypress/check-form-subscriptions` and `anypress/switch-form-
 | An active, trialling or failing Stripe subscription | A FluentCart subscription with the same Stripe subscription and customer ids, its payments made so far, and its next payment one interval after the last (or when the trial ends). |
 | Its payments | The first as the subscription's order, each later one as a renewal of it, with the charge id, card, date and any refund. |
 
-Stripe Billing keeps charging, as with the StudioCart and MemberPress switches: connect FluentCart's Stripe to the same Stripe account and add FluentCart's webhook in Stripe, then take Fluent Forms' webhook out so a renewal isn't recorded twice.
+Stripe Billing keeps charging, as with the StudioCart and MemberPress switches: connect FluentCart's Stripe to the same Stripe account and add FluentCart's webhook in Stripe. Leave Fluent Forms' webhook in place, since payment forms that stay on the site still need it; while both are on, Fluent Forms also notes each renewal on its old entry, and FluentCart's record is the one to go by.
 
 What doesn't come across: one-time form payments and the forms; PayPal and cancelled or finished subscriptions; coupons and tax settings (each payment keeps its amount and tax). Undo deletes what the switch made; a subscription FluentCart has recorded a new renewal for is kept with its earlier payments, its customer and its product, and isn't made twice if the switch runs again. Source: `src/Moving/FormSubscriptionsImport.php` (on `NativeImport`, sharing undo with `SureCartBilling`). Tested end to end (`npm run form-subscriptions`) on an online-store store with the Fluent Forms and FluentCart the store template installs and a fake Stripe API for the renewal webhook.
 

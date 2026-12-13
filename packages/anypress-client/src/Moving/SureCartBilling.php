@@ -223,7 +223,8 @@ class SureCartBilling
         }
         // A customer with an order or subscription the switch didn't make stays.
         $customers = array_values(array_filter(array_diff($customers, $keep['customers']), fn ($id) => !Order::where('customer_id', $id)->whereNotIn('id', $orders ?: [0])->exists()));
-        $products = array_values(array_diff($products, $keep['products']));
+        // A product a subscription outside this undo uses (one an earlier undo kept, reused by this run) stays too.
+        $products = array_values(array_filter(array_diff($products, $keep['products']), fn ($id) => !Subscription::where('product_id', $id)->whereNotIn('id', $subscriptions ?: [0])->exists()));
         // FluentCart won't delete a product with an order on hold or processing (a checkout made since the switch).
         // Stop before anything changes, so undo can run again once those orders are dealt with.
         if ($products) {

@@ -110,7 +110,7 @@ class FormSubscriptionsImport extends NativeImport
         if ($this->mode === 'test') {
             $warnings[] = __('Test mode: Fluent Forms\' test subscriptions come across as FluentCart test orders. Undo takes them out before you move the live ones.', 'anypress-client');
         }
-        $warnings[] = __('Stripe keeps charging the subscriptions either way. For FluentCart to record those renewals, connect FluentCart\'s Stripe to the same Stripe account Fluent Forms uses and add FluentCart\'s webhook in Stripe, then take Fluent Forms\' webhook out of Stripe so a renewal isn\'t recorded twice.', 'anypress-client');
+        $warnings[] = __('Stripe keeps charging the subscriptions either way. For FluentCart to record those renewals, connect FluentCart\'s Stripe to the same Stripe account Fluent Forms uses and add FluentCart\'s webhook in Stripe, and leave Fluent Forms\' webhook in place for any payment forms you keep. While both webhooks are on, Fluent Forms also notes each renewal on its old entry; FluentCart\'s record is the one to go by.', 'anypress-client');
 
         return $warnings;
     }
@@ -156,6 +156,7 @@ class FormSubscriptionsImport extends NativeImport
                 continue;
             }
             $customer = self::customer($subscription, $state);
+            $save();
             if (!$customer) {
                 $skipped++;
                 /* translators: %d: a Fluent Forms subscription id. */
@@ -163,6 +164,12 @@ class FormSubscriptionsImport extends NativeImport
                 continue;
             }
             $variation = $this->variation($subscription, $interval, $state, $save);
+            if (!$variation) {
+                $skipped++;
+                /* translators: %d: a Fluent Forms subscription id. */
+                $fixed[] = sprintf(__('FluentCart couldn\'t make a product for Fluent Forms subscription %d, so it stays in Fluent Forms.', 'anypress-client'), (int) $subscription->id);
+                continue;
+            }
             $this->carry($subscription, $customer, $variation, $interval, $state, $save);
             $carried++;
         }
@@ -220,13 +227,28 @@ class FormSubscriptionsImport extends NativeImport
                 continue;
             }
             $payment = FormTransaction::query()->where('subscription_id', $subscription->id)->orderBy('id')->first();
-            $mode = $payment ? ((string) $payment->payment_mode === 'test' ? 'test' : 'live') : $default;
+            $mode = $payment ? ((string) $payment->payment_mode === 'test' ? 'test' : 'live') : self::livemode($subscription, $default);
             if ($mode === $this->mode) {
                 $found[] = $subscription;
             }
         }
 
         return $found;
+    }
+
+    /**
+     * The mode of a subscription with no payment yet (a trial), from the Stripe invoice Fluent Forms kept when it was
+     * made, which says whether it was live; Fluent Forms' Stripe setting only when that invoice isn't there.
+     */
+    private static function livemode(FormSubscription $subscription, string $fallback): string
+    {
+        $invoice = maybe_unserialize((string) $subscription->vendor_response);
+        $invoice = is_object($invoice) ? (array) $invoice : $invoice;
+        if (is_array($invoice) && array_key_exists('livemode', $invoice)) {
+            return $invoice['livemode'] ? 'live' : 'test';
+        }
+
+        return $fallback;
     }
 
     /**
@@ -360,6 +382,61 @@ class FormSubscriptionsImport extends NativeImport
         return (int) $state['variations'][$plan];
     }
 
+    /**
+     * One billing period after a payment, the way Stripe bills: a month after 31 January is the last day of February,
+     * not 3 March.
+     */
+    private static function after(string $from, string $unit): int|false
+    {
+        $start = strtotime($from . ' UTC');
+        if ($start === false) {
+            return false;
+        }
+        if ($unit !== 'month' && $unit !== 'year') {
+            return strtotime('+1 ' . $unit, $start);
+        }
+        $day = (int) gmdate('j', $start);
+        $first = strtotime(gmdate('Y-m-01 H:i:s', $start) . ' UTC +1 ' . $unit);
+        $last = (int) gmdate('t', $first);
+
+        return $first + (min($day, $last) - 1) * DAY_IN_SECONDS;
+    }
+
+    /**
+     * How much of a payment was refunded. Fluent Forms keeps refunds per form entry, not per charge, and every payment
+     * of a subscription shares one entry, so the entry's refunds go first to the payments it marks fully refunded and
+     * the rest to its partly refunded ones, oldest first, as Fluent Forms itself counts them.
+     */
+    private static function refunded(FormTransaction $payment): int
+    {
+        $status = (string) $payment->status;
+        if ($status === 'refunded') {
+            return (int) $payment->payment_total;
+        }
+        if ($status !== 'partially-refunded') {
+            return 0;
+        }
+        $charges = FormTransaction::query()->where('submission_id', $payment->submission_id)->where('transaction_type', '!=', 'refund')->whereIn('status', self::PAID)->orderBy('id')->get()->all();
+        $pool = (int) FormTransaction::query()->where('submission_id', $payment->submission_id)->where('transaction_type', 'refund')->sum('payment_total');
+        foreach ($charges as $charge) {
+            if ((string) $charge->status === 'refunded') {
+                $pool -= (int) $charge->payment_total;
+            }
+        }
+        foreach ($charges as $charge) {
+            if ((string) $charge->status !== 'partially-refunded') {
+                continue;
+            }
+            $share = min((int) $charge->payment_total, max(0, $pool));
+            if ((int) $charge->id === (int) $payment->id) {
+                return $share;
+            }
+            $pool -= $share;
+        }
+
+        return 0;
+    }
+
     /** A Fluent Forms payment (or, with none, a record of the first) as a FluentCart order of this type, with its item. */
     private function order(FormSubscription $subscription, ?FormTransaction $payment, string $type, int $parent_order, int $customer, int $variation, string $interval, array &$state, callable $save): int
     {
@@ -368,12 +445,7 @@ class FormSubscriptionsImport extends NativeImport
         $tax = min($tax, $total);
         $currency = strtoupper((string) ($payment->currency ?? '') ?: 'USD');
         $date = $payment && $payment->created_at ? gmdate('Y-m-d H:i:s', strtotime((string) $payment->created_at . ' UTC')) : gmdate('Y-m-d H:i:s', strtotime((string) $subscription->created_at . ' UTC') ?: time());
-        $refunded = 0;
-        if ($payment && (string) $payment->status === 'refunded') {
-            $refunded = $total;
-        } elseif ($payment && (string) $payment->status === 'partially-refunded') {
-            $refunded = min($total, (int) FormTransaction::query()->where('submission_id', $payment->submission_id)->where('transaction_type', 'refund')->where('id', '>', $payment->id)->sum('payment_total'));
-        }
+        $refunded = $payment ? min($total, self::refunded($payment)) : 0;
         $product = (int) ($state['products'][(int) $subscription->form_id] ?? 0);
         $title = trim((string) $subscription->item_name) ?: get_the_title($product);
         $made = Order::create([
@@ -440,7 +512,7 @@ class FormSubscriptionsImport extends NativeImport
         $from = $last && $last->created_at ? (string) $last->created_at : (string) $subscription->created_at;
         $next = $status === 'trialing'
             ? strtotime((string) $subscription->created_at . ' UTC +' . (int) $subscription->trial_days . ' days')
-            : strtotime($from . ' UTC +1 ' . array_search($interval, self::INTERVALS, true));
+            : self::after($from, (string) array_search($interval, self::INTERVALS, true));
         $made = Subscription::create([
             'customer_id' => $customer,
             'parent_order_id' => $parent,

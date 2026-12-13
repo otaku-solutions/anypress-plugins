@@ -11,7 +11,8 @@
 // with their payment and refunds, and the two Stripe subscriptions with their Stripe ids (one on its first order, one
 // on a record of it), while the PayPal one stays; nothing is sent to Stripe and no email goes out; it runs once; a
 // Stripe invoice.paid webhook is recorded once as a FluentCart renewal; undo keeps that subscription and takes out the
-// rest; the command turns down an unknown mode and runs it again, without making the kept subscription twice.
+// rest; the command turns down an unknown mode and runs it again, without making the kept subscription, its product or
+// its first order twice.
 //
 //   cd scripts/playground && npm ci
 //   npm run studiocart            # exit 1 on a failure
@@ -375,6 +376,12 @@ await check('the command runs it again with --mode=test, without making the kept
     expect(res.fixed.some((f) => f.startsWith('1 subscriptions were already in FluentCart')) && res.fixed.some((f) => f.startsWith('1 Stripe subscriptions came across')), short(res.fixed));
     const now = await state();
     expect(now.subscriptions.filter((s) => s.stripe === 'sub_test_monthly').length === 1 && now.subscriptions.length === 2, short(now.subscriptions));
+    // The kept subscription's product and first order are reused, not made again.
+    const kept = now.subscriptions.find((s) => s.stripe === 'sub_test_monthly');
+    const counts = now.products.reduce((all, p) => ({ ...all, [p.studiocart]: (all[p.studiocart] || 0) + 1 }), {});
+    expect(Object.values(counts).every((n) => n === 1) && now.products.length === 2, short(now.products.map((p) => [p.id, p.studiocart, p.title])));
+    const firsts = now.orders.filter((o) => o.note === now.orders.find((x) => x.id === kept.parent).note);
+    expect(firsts.length === 1, short(firsts));
     expect(now.stripe.every((c) => c.startsWith('GET ')) && now.source === start.source, short({ stripe: now.stripe }));
 });
 

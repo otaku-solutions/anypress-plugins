@@ -146,8 +146,24 @@ class StudioCartImport extends NativeImport
         $skipped = 0;
         $fixed = [];
 
+        // Subscriptions an earlier undo kept (FluentCart had recorded a renewal) keep their product and first order:
+        // reuse those instead of making them twice.
+        $kept = (array) get_option($this->kept_option(), []);
+        $reuse = [];
+        $firsts = [];
+        foreach ($kept as $key => $held) {
+            $key = (string) $key;
+            $subscription = strpos($key, $this->mode . ':') === 0 ? Subscription::find((int) $held) : null;
+            if (!$subscription) {
+                continue;
+            }
+            $source = self::meta((int) substr($key, strlen($this->mode) + 1));
+            $reuse[(int) ($source['product_id'] ?? 0)] = (int) $subscription->product_id;
+            $firsts[(int) ($source['first_order'] ?? 0)] = (int) $subscription->parent_order_id;
+        }
+
         foreach (self::posts('sc_product', ['publish', 'draft', 'private']) as $id) {
-            $made = self::product($id);
+            $made = self::product($id, (int) ($reuse[$id] ?? 0));
             if (!$made) {
                 $skipped++;
                 continue;
@@ -159,8 +175,13 @@ class StudioCartImport extends NativeImport
 
         $orders = [];
         foreach ($this->orders() as $id) {
+            if (!empty($firsts[$id])) {
+                $orders[$id] = $firsts[$id];
+                continue;
+            }
             $meta = self::meta($id);
             $customer = self::customer($meta, $state);
+            $save();
             if (!$customer) {
                 $skipped++;
                 continue;
@@ -168,7 +189,6 @@ class StudioCartImport extends NativeImport
             $orders[$id] = $this->order($id, $meta, $customer, $state, $save);
         }
 
-        $kept = (array) get_option($this->kept_option(), []);
         $retained = 0;
         $carried = 0;
         foreach ($this->subscriptions() as $id) {
@@ -187,6 +207,7 @@ class StudioCartImport extends NativeImport
                 continue;
             }
             $customer = self::customer($meta, $state);
+            $save();
             if (!$customer) {
                 $skipped++;
                 continue;
@@ -352,7 +373,7 @@ class StudioCartImport extends NativeImport
      *
      * @return array{product: int, variations: array<string, int>}|null
      */
-    public static function product(int $id): ?array
+    public static function product(int $id, int $existing = 0): ?array
     {
         $variants = [];
         $ids = [];
@@ -387,6 +408,9 @@ class StudioCartImport extends NativeImport
         if (!$variants) {
             return null;
         }
+        if ($existing && get_post($existing)) {
+            return ['product' => $existing, 'variations' => self::variations($existing, $ids)];
+        }
         $result = (new \FluentCart\App\Services\BulkProductInsertService())->insertChunk([[
             '_cid' => 'studiocart',
             'post_title' => (string) get_the_title($id) ?: 'StudioCart product',
@@ -399,15 +423,27 @@ class StudioCartImport extends NativeImport
         if (!$made) {
             return null;
         }
+        update_post_meta($made, '_studiocart_product_id', $id);
+
+        return ['product' => $made, 'variations' => self::variations($made, $ids)];
+    }
+
+    /**
+     * A FluentCart product's variations by the StudioCart plans they were made from, in the order they were made.
+     *
+     * @param array<int, string> $ids The plans' keys, in order.
+     * @return array<string, int>
+     */
+    private static function variations(int $product, array $ids): array
+    {
         $variations = [];
-        foreach (\FluentCart\App\Models\ProductVariation::where('post_id', $made)->orderBy('serial_index')->orderBy('id')->get() as $index => $variation) {
+        foreach (\FluentCart\App\Models\ProductVariation::where('post_id', $product)->orderBy('serial_index')->orderBy('id')->get() as $index => $variation) {
             if (isset($ids[$index])) {
                 $variations[$ids[$index]] = (int) $variation->id;
             }
         }
-        update_post_meta($made, '_studiocart_product_id', $id);
 
-        return ['product' => $made, 'variations' => $variations];
+        return $variations;
     }
 
     /**
@@ -547,6 +583,7 @@ class StudioCartImport extends NativeImport
         $currency = strtoupper((string) ($meta['currency'] ?? '') ?: 'USD');
         $title = (string) ($meta['sub_item_name'] ?? '') ?: (string) ($meta['item_name'] ?? '') ?: (string) ($meta['product_name'] ?? '') ?: get_the_title($id);
         $started = (string) get_post_field('post_date_gmt', $id) ?: gmdate('Y-m-d H:i:s');
+        $paid = $first > 0;
         if (!$first) {
             $record = Order::create([
                 'status' => 'completed',
@@ -588,7 +625,8 @@ class StudioCartImport extends NativeImport
             ]);
         }
         $installments = (int) ($meta['sub_installments'] ?? 0);
-        $trialing = ($meta['status'] ?? '') === 'trialing';
+        $status = in_array($meta['status'] ?? '', ['trialing', 'past_due'], true) ? (string) $meta['status'] : 'active';
+        $trialing = $status === 'trialing';
         $subscription = Subscription::create([
             'customer_id' => $customer,
             'parent_order_id' => $first,
@@ -602,7 +640,7 @@ class StudioCartImport extends NativeImport
             'recurring_tax_total' => $tax,
             'recurring_total' => $amount + $tax,
             'bill_times' => $installments > 1 ? $installments : 0,
-            'bill_count' => 0,
+            'bill_count' => $paid ? 1 : 0,
             'collection_method' => 'automatic',
             'trial_days' => $trialing ? (int) ($meta['free_trial_days'] ?? 0) : 0,
             'next_billing_date' => self::date($meta['sub_next_bill_date'] ?? null) ?: null,
@@ -610,7 +648,7 @@ class StudioCartImport extends NativeImport
             'vendor_plan_id' => '',
             'vendor_subscription_id' => self::stripe_id($meta),
             'current_payment_method' => 'stripe',
-            'status' => $trialing ? 'trialing' : 'active',
+            'status' => $status,
             'config' => ['studiocart_subscription_id' => $id, 'currency' => $currency, 'migrated_from' => 'studiocart'],
         ]);
         $state['subscriptions'][] = (int) $subscription->id;
