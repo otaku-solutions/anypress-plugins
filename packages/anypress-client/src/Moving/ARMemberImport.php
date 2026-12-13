@@ -329,7 +329,7 @@ class ARMemberImport extends NativeImport
             return [];
         }
 
-        return (array) $wpdb->get_results($wpdb->prepare('SELECT l.* FROM %i l JOIN %i u ON u.ID = l.arm_user_id WHERE l.arm_transaction_status IN (%s, %s, %s) AND l.arm_amount > 0 ORDER BY l.arm_payment_date, l.arm_log_id', $wpdb->prefix . 'arm_payment_log', $wpdb->users, ...self::PAID)); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- see above.
+        return (array) $wpdb->get_results($wpdb->prepare('SELECT l.* FROM %i l JOIN %i u ON u.ID = l.arm_user_id WHERE l.arm_transaction_status IN (%s, %s, %s) AND l.arm_amount > 0 ORDER BY l.arm_payment_date, l.arm_log_id', $wpdb->prefix . 'arm_payment_log', $wpdb->users, self::PAID[0], self::PAID[1], self::PAID[2])); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- see above.
     }
 
     /** The members who hold a plan in ARMember: user id => plan ids, from ARMember's own "arm_user_plan_ids" meta. */
