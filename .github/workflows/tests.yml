@@ -948,6 +948,8 @@ jobs:
     # behind, no email, runs once, undo keeping the renewed subscription, runs again from WP-CLI.
     name: anypress-client StudioCart switch on WordPress Playground
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -992,6 +994,8 @@ jobs:
     # no email, runs once, undo keeping the renewed subscription, runs again from WP-CLI.
     name: anypress-client Fluent Forms subscriptions switch on WordPress Playground
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
