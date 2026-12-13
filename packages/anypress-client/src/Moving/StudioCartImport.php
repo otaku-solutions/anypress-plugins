@@ -282,12 +282,13 @@ class StudioCartImport extends NativeImport
      * for this request when it is off.
      */
     /**
-     * Whether this site has StudioCart orders to move: StudioCart is active, or its orders are still there with it
-     * switched off (wp_count_posts() can't tell then, as it answers nothing for a post type that isn't registered).
+     * Whether this site has StudioCart data to move: StudioCart is active, or its orders, subscriptions or products are
+     * still there with it switched off (wp_count_posts() can't tell then: it answers nothing for a post type that isn't
+     * registered).
      */
     public static function present(): bool
     {
-        return defined('NCS_CART_VERSION') || self::posts('sc_order', self::PAID, 1) !== [];
+        return defined('NCS_CART_VERSION') || self::posts('sc_order', self::PAID, 1) !== [] || self::posts('sc_subscription', self::STATUSES, 1) !== [] || self::posts('sc_product', ['publish', 'draft', 'private'], 1) !== [];
     }
 
     private static function posts(string $type, array $statuses, int $limit = -1): array

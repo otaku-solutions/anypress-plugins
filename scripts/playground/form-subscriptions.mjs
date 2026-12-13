@@ -320,6 +320,11 @@ await check('it runs once', async () => {
     expect(res.status === 409, short(res));
 });
 
+await check('before any new renewal, undo would keep nothing (renewals the switch brought across don\'t count)', async () => {
+    const dry = await wp('wp anypress form-subscriptions switch --user=admin --undo --dry-run --format=json');
+    expect(dry.removed.kept === 0 && dry.removed.subscriptions === 3, short(dry));
+});
+
 await check('a Stripe renewal webhook is recorded by FluentCart on the moved subscription, once', async () => {
     const now = Math.floor(Date.now() / 1000);
     const invoice = { id: 'in_renew', object: 'invoice', billing_reason: 'subscription_cycle', subscription: 'sub_ff_monthly', customer: 'cus_ff_amy', amount_paid: 2000, currency: 'usd', status: 'paid', livemode: false, payment_intent: { id: 'pi_renew', object: 'payment_intent' } };
