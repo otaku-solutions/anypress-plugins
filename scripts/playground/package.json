@@ -32,6 +32,7 @@
     "calendly": "node calendly.mjs",
     "surecart": "node surecart.mjs",
     "studiocart": "node studiocart.mjs",
+    "armember": "node armember.mjs",
     "form-subscriptions": "node form-subscriptions.mjs",
     "circle": "node circle.mjs",
     "lms": "node lms.mjs",

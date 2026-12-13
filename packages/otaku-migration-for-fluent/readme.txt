@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.14.0
+Stable tag: 1.15.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -19,6 +19,7 @@ Each switch copies one plugin's data into the Fluent plugin that replaces it, us
 * Digital shop: Easy Digital Downloads 3 into FluentCart, with the FluentCart Migrator add-on, and the pages that show it.
 * SureCart: a SureCart store into FluentCart, read through the SureCart plugin: products and prices, customers, paid orders and active subscriptions. A subscription whose card SureCart saved in Stripe keeps charging that card from FluentCart when FluentCart's Stripe is connected to the same Stripe account; others are paid by invoice.
 * StudioCart: a StudioCart shop into FluentCart, read from StudioCart's own data (it works with StudioCart switched off): products and payment plans, customers, paid orders and active Stripe subscriptions. Stripe keeps charging those subscriptions, and FluentCart records each renewal once its Stripe is connected to the same Stripe account.
+* ARMember: ARMember members into FluentCart without resetting their dates, read from ARMember's own data (it works with ARMember switched off): paid plans, members, past payments, and running subscriptions with their start date, next due date and renewals paid. Stripe subscriptions keep charging in Stripe; ones members pay each period are billed by FluentCart from their next due date.
 * Form subscriptions: Fluent Forms' Stripe subscriptions into FluentCart, with their payments: a draft product per form, the subscribers as customers, and each subscription with the same Stripe subscription id, which Stripe keeps charging. The forms keep working in Fluent Forms.
 * Contacts: WooCommerce buyers, MailPoet and Newsletter subscribers into FluentCRM.
 * Help desk: Awesome Support, SupportCandy or JS Help Desk into Fluent Support.
@@ -62,6 +63,9 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.15.0 =
+* ARMember: a new switch moves ARMember members into FluentCart without resetting their subscription dates, read from ARMember's own tables so it works with ARMember switched off: paid plans as draft FluentCart products (a variation per payment cycle, with the free trial), members as customers (linked to their WordPress user), paid payments as orders on the date they were paid, and running recurring plans as FluentCart subscriptions that keep the date the member joined, the next due date and the renewals already paid. Stripe auto-debit subscriptions (ARMember Pro) keep their Stripe subscription id, so Stripe goes on charging them and FluentCart records each renewal once its Stripe uses the same Stripe account and webhook. Subscriptions members pay each period themselves become manual FluentCart subscriptions, and FluentCart asks for the next payment on the date ARMember had it due. PayPal auto-debit subscriptions, cancelled plans and free plans stay in ARMember and are listed. Nothing is charged or emailed, and Undo takes it all out again (keeping any subscription FluentCart has already recorded a renewal for).
 
 = 1.14.0 =
 * SureCart: each subscription that moves is now set to end with its current period in SureCart (SureCart's own cancel at the end of the period, no refund), so only FluentCart charges the next renewal; Undo sets them to renew in SureCart again. Untick the box to cancel them yourself. It isn't done while SureCart's "Subscription cancellation" email is on, so customers aren't told their subscription was cancelled.

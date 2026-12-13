@@ -29,7 +29,7 @@ const PORT = Number(process.env.PLAYGROUND_PORT || 9408);
 const SERVE = process.argv.includes('--serve');
 const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 const TUTOR = process.env.TUTOR || 'latest-stable';
-const SWITCHES = ['forms', 'shop', 'edd', 'crm', 'support', 'affiliate', 'community', 'course', 'circle', 'skool', 'calendly', 'memberpress', 'surecart', 'studiocart', 'form-subscriptions'];
+const SWITCHES = ['forms', 'shop', 'edd', 'crm', 'support', 'affiliate', 'community', 'course', 'circle', 'skool', 'calendly', 'memberpress', 'surecart', 'studiocart', 'armember', 'form-subscriptions'];
 
 for (const [path, fix] of [
     [resolve(MOVE, 'lib/Moving/CourseImport.php'), 'run scripts/build-move.sh'],

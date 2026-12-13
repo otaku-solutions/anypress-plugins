@@ -503,6 +503,31 @@ StudioCart bills subscriptions through Stripe Billing, so Stripe goes on chargin
 
 What doesn't come across: coupons, order bumps (bought ones stay inside their order's total), upsells, checkout pages, integrations and tax rates; unpaid, failed and cancelled orders and subscriptions. Undo deletes what the switch made; a subscription FluentCart has already recorded a renewal for is kept, with its order and customer, and isn't made twice if the switch runs again. Source: `src/Moving/StudioCartImport.php` (on `NativeImport`, sharing undo with `SureCartBilling`). Tested end to end (`npm run studiocart`) on an online-store store with the FluentCart the store template installs, StudioCart's posts seeded as StudioCart 2.9 writes them, and a fake Stripe API for the renewal webhook.
 
+## Moving ARMember Members to FluentCart
+
+Since 2.55.0 the ARMember switch brings ARMember members into FluentCart without resetting their dates: paid plans, members, paid payments and running subscriptions. ARMember keeps its plans in its own `arm_subscription_plans` table, every payment in `arm_payment_log`, and each member's plan in user meta (`arm_user_plan_ids`, and `arm_user_plan_<plan id>` with the start date, end date, next due date, payment cycle, gateway and subscription id). The switch reads these as they are, so it works with ARMember switched off (ARMember Lite left wordpress.org in 2025). It never writes to ARMember's data or to Stripe.
+
+```sh
+wp anypress armember switch --user=admin --dry-run   # check and count; changes nothing
+wp anypress armember switch --user=admin             # do it
+wp anypress armember switch --user=admin --undo
+```
+
+The abilities are `anypress/check-armember` and `anypress/switch-armember`.
+
+| ARMember | FluentCart |
+|---|---|
+| A paid plan that isn't deleted | A draft product with the same name and description: a recurring plan gets one variation per payment cycle (its price, interval, number of payments and free trial), a one-time plan one "One payment" variation. A cycle FluentCart has no interval for (every two months, say) is left out. Free plans don't come across. |
+| A member who paid or holds a running plan | A FluentCart customer with the member's email and name, linked to their WordPress user. An existing FluentCart customer with the email is used as it is. |
+| A completed payment of more than nothing (`success`, `completed`, or an approved bank transfer) | A FluentCart order on the date it was paid, with its plan, amount, gateway (Stripe, or "ARMember (PayPal)" and so on as an offline payment) and transaction id. |
+| A running recurring plan, Stripe auto-debit (ARMember Pro) | A FluentCart subscription with the same Stripe subscription id (and the Stripe customer id from ARMember's Stripe details), started on the date the member joined, next due on ARMember's next due date, with the renewals already paid; trialing while its free trial runs. Stripe goes on charging it. |
+| A running recurring plan the member pays each period (ARMember's "manual" payments) | A manual FluentCart subscription with the same dates: FluentCart asks for the next payment on ARMember's next due date. |
+| A running plan charged automatically by PayPal or another gateway, a cancelled plan, or an expired one | Stays in ARMember; the first two are listed after the switch. |
+
+For Stripe subscriptions, connect FluentCart's Stripe to the same Stripe account and add FluentCart's webhook in Stripe: each `invoice.paid` is then recorded as a renewal, as with the StudioCart and MemberPress switches. Switch ARMember off afterwards, so it doesn't also record renewals or ask manual members to pay. ARMember's dates are Unix times of the site's own clock, so they are turned into UTC with the site's time zone.
+
+What doesn't come across: ARMember's content rules, forms, profile pages, coupons, emails and shortcodes; unpaid payments. Undo deletes what the switch made; a subscription FluentCart has already recorded a renewal for is kept, with its orders and customer, and isn't made twice if the switch runs again. Source: `src/Moving/ARMemberImport.php` (on `NativeImport`, sharing undo with `SureCartBilling`). Tested end to end (`npm run armember`) on an online-store store with the FluentCart the store template installs, ARMember's tables and user meta seeded as ARMember 4.0.60 writes them, and a fake Stripe API for the renewal webhook. ARMember Pro's own code isn't public, so its Stripe details are read loosely: the subscription id from `arm_subscr_id` when it starts with `sub_`, and the first `cus_` id anywhere in the member's `arm_stripe` details.
+
 ## Moving Fluent Forms Subscriptions to FluentCart
 
 Since 2.53.0 the Fluent Forms subscriptions switch brings the subscriptions people bought through a form's subscription field into FluentCart, so they show and renew alongside the shop's own. It reads them through Fluent Forms' own models (`Subscription`, `Transaction`, `Submission`) and never writes to Fluent Forms or Stripe; the forms keep working in Fluent Forms.
