@@ -275,7 +275,6 @@ class StudioCartImport extends NativeImport
             'orderby' => 'ID',
             'order' => 'ASC',
             'fields' => 'ids',
-            'suppress_filters' => true,
         ]));
     }
 
