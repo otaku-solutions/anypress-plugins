@@ -205,7 +205,7 @@ class CircleImport extends NativeImport
         foreach ($this->api()->all('space_groups') as $group) {
             $made = SpaceGroup::create([
                 'title' => sanitize_text_field((string) ($group['name'] ?? '')),
-                'slug' => self::free_slug('fcom_spaces', (string) ($group['slug'] ?? $group['name'] ?? ''), 'group'),
+                'slug' => self::space_slug('fcom_spaces', (string) ($group['slug'] ?? $group['name'] ?? ''), 'group'),
                 'serial' => $serial++,
                 'settings' => [],
             ]);
@@ -222,7 +222,7 @@ class CircleImport extends NativeImport
             $privacy = empty($space['is_private']) ? 'public' : (empty($space['is_hidden_from_non_members']) ? 'private' : 'secret');
             $made = Space::create([
                 'title' => sanitize_text_field((string) ($space['name'] ?? '')),
-                'slug' => self::free_slug('fcom_spaces', (string) ($space['slug'] ?? $space['name'] ?? ''), 'space'),
+                'slug' => self::space_slug('fcom_spaces', (string) ($space['slug'] ?? $space['name'] ?? ''), 'space'),
                 'privacy' => $privacy,
                 'description' => '',
                 'settings' => ['restricted_post_only' => !empty($space['is_post_disabled']) ? 'yes' : 'no'],
@@ -370,7 +370,7 @@ class CircleImport extends NativeImport
             $term = Term::create([
                 'taxonomy_name' => 'post_topic',
                 'title' => sanitize_text_field((string) $topic['name']),
-                'slug' => self::free_slug('fcom_terms', (string) $topic['name'], 'topic'),
+                'slug' => self::space_slug('fcom_terms', (string) $topic['name'], 'topic'),
             ]);
             $topics[(int) $topic['id']] = (int) $term->id;
             $added['topics'][] = (int) $term->id;
@@ -559,19 +559,5 @@ class CircleImport extends NativeImport
         $time = strtotime((string) $iso);
 
         return $time ? get_date_from_gmt(gmdate('Y-m-d H:i:s', $time)) : current_time('mysql');
-    }
-
-    /** A slug no row of a FluentCommunity table ($table: fcom_spaces or fcom_terms) has yet. */
-    private static function free_slug(string $table, string $name, string $fallback): string
-    {
-        $base = sanitize_title($name) ?: $fallback;
-        $try = $base;
-        $taken = self::count($table, 'slug = %s', [$try]);
-        for ($n = 2; $taken; $n++) {
-            $try = $base . '-' . $n;
-            $taken = self::count($table, 'slug = %s', [$try]);
-        }
-
-        return $try;
     }
 }

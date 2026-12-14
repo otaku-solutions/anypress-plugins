@@ -469,6 +469,20 @@ abstract class NativeImport
         return $dry_run ? (int) $query->count() : (int) $query->delete();
     }
 
+    /** A slug no row of a FluentCommunity table ($table: fcom_spaces or fcom_terms) has yet. */
+    protected static function space_slug(string $table, string $name, string $fallback): string
+    {
+        $base = sanitize_title($name) ?: $fallback;
+        $try = $base;
+        $taken = self::count($table, 'slug = %s', [$try]);
+        for ($n = 2; $taken; $n++) {
+            $try = $base . '-' . $n;
+            $taken = self::count($table, 'slug = %s', [$try]);
+        }
+
+        return $try;
+    }
+
     /** The members FluentCommunity has a profile for (its XProfile model). */
     protected static function profile_ids(): array
     {

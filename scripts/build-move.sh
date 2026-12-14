@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copies AnyPress Client's moving switches (forms, shop, CRM and the support, affiliate, community, course,
-# Circle, Skool, Calendly, SureCart, StudioCart, ARMember and MemberPress imports) into Otaku Migration for Fluent's lib/ folder, in its own namespace,
+# Circle, Skool, Calendly, SureCart, StudioCart, ARMember, bbPress and MemberPress imports) into Otaku Migration for Fluent's lib/ folder, in its own namespace,
 # text domain, option names and WP-CLI command, so the two plugins never load each other's classes or share state.
 # lib/ is built, not kept in git: edit the switches in packages/anypress-client and run this again.
 #

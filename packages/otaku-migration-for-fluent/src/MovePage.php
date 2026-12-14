@@ -12,6 +12,7 @@ use OtakuMigration\Lib\Moving\CourseImport;
 use OtakuMigration\Lib\Moving\NativeImport;
 use OtakuMigration\Lib\Moving\StudioCartImport;
 use OtakuMigration\Lib\Moving\ARMemberImport;
+use OtakuMigration\Lib\Moving\BbPressImport;
 use OtakuMigration\Lib\Shop\ShopSwitch;
 use WP_Error;
 
@@ -99,6 +100,7 @@ class MovePage
         return [
             'course' => [__('Courses', 'otaku-migration-for-fluent'), 'FluentCommunity', __('LearnDash, Tutor LMS or LifterLMS courses into FluentCommunity courses, with sections, lessons, students and their progress.', 'otaku-migration-for-fluent'), 'welcome-learn-more', 'site', __('Reads LearnDash, Tutor LMS or LifterLMS.', 'otaku-migration-for-fluent')],
             'community' => [__('Community', 'otaku-migration-for-fluent'), 'FluentCommunity', __('A BuddyPress or BuddyBoss community into an empty FluentCommunity: groups as spaces with members, posts, comments and reactions.', 'otaku-migration-for-fluent'), 'groups', 'site', __('Reads BuddyPress or BuddyBoss.', 'otaku-migration-for-fluent')],
+            'bbpress' => [__('bbPress', 'otaku-migration-for-fluent'), 'FluentCommunity', __('bbPress forums into FluentCommunity: categories as space groups, forums as spaces with their members and moderators, topics as posts and replies as comments, with their authors and dates. Works with bbPress switched off.', 'otaku-migration-for-fluent'), 'format-chat', 'site', __('Reads bbPress\'s forums, topics and replies.', 'otaku-migration-for-fluent')],
             'memberpress' => [__('MemberPress', 'otaku-migration-for-fluent'), 'FluentCommunity', __('Everyone with an active MemberPress membership into the FluentCommunity space or course it opens, with a FluentCRM tag. Payments stay in MemberPress.', 'otaku-migration-for-fluent'), 'id-alt', 'site', __('Reads MemberPress memberships.', 'otaku-migration-for-fluent')],
             'forms' => [__('Forms', 'otaku-migration-for-fluent'), 'Fluent Forms', __('Contact Form 7, WPForms, Ninja Forms and Gravity Forms forms and entries into Fluent Forms, and the pages that show them.', 'otaku-migration-for-fluent'), 'feedback', 'site', __('Reads Contact Form 7, WPForms, Ninja Forms or Gravity Forms.', 'otaku-migration-for-fluent')],
             'shop' => [__('Shop', 'otaku-migration-for-fluent'), 'FluentCart', __('A WooCommerce shop into FluentCart with the FluentCart Migrator add-on: products, orders, customers, coupons and gallery images.', 'otaku-migration-for-fluent'), 'cart', 'site', __('Reads WooCommerce.', 'otaku-migration-for-fluent')],
@@ -124,7 +126,7 @@ class MovePage
      */
     private function found(string $key): array
     {
-        if (isset($this->imports[$key]) && !in_array($key, ['community', 'memberpress', 'circle', 'skool', 'calendly', 'surecart', 'studiocart', 'armember', 'form-subscriptions'], true)) {
+        if (isset($this->imports[$key]) && !in_array($key, ['community', 'bbpress', 'memberpress', 'circle', 'skool', 'calendly', 'surecart', 'studiocart', 'armember', 'form-subscriptions'], true)) {
             return array_values($this->imports[$key]->source_choices());
         }
         $checks = [
@@ -133,6 +135,8 @@ class MovePage
             'edd' => ['Easy Digital Downloads' => class_exists('Easy_Digital_Downloads')],
             'crm' => ['WooCommerce' => class_exists('WooCommerce'), 'MailPoet' => defined('MAILPOET_VERSION'), 'Newsletter' => defined('NEWSLETTER_VERSION')],
             'community' => [defined('BP_PLATFORM_VERSION') ? 'BuddyBoss' : 'BuddyPress' => function_exists('bp_is_active')],
+            // bbPress's forums are posts, so they stay when it is switched off.
+            'bbpress' => ['bbPress' => BbPressImport::present()],
             'memberpress' => ['MemberPress' => defined('MEPR_VERSION')],
             'surecart' => ['SureCart' => defined('SURECART_PLUGIN_FILE')],
             // StudioCart's posts stay when it is switched off (it left wordpress.org), so look for them too.
