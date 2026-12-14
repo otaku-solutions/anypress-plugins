@@ -289,6 +289,15 @@ await check('the check counts plans, members, payments and subscriptions, warns 
     expect(res.status === 200 && p.ready, short(res));
     expect(JSON.stringify(p.sources.armember.counts) === JSON.stringify({ products: 2, customers: 5, orders: 6, subscriptions: 3 }), short(p.sources));
     expect(p.warnings.some((w) => w.startsWith('Stripe keeps charging')) && p.warnings.some((w) => w.startsWith('Members who pay each period')) && p.warnings.some((w) => w.includes('PayPal') && w.includes('keep ARMember on')) && p.warnings.some((w) => w.startsWith('FluentCart is in test mode')) && !p.warnings.some((w) => w.includes('Switch ARMember off')), short(p.warnings));
+    expect(p.warnings.some((w) => w.startsWith('Stripe keeps charging') && w.includes('switch ARMember\'s Stripe off')), short(p.warnings));
+    // A Stripe subscription on a period FluentCart doesn't have stays in ARMember, so ARMember's Stripe must stay on:
+    // for this check only, Frank's two-monthly plan is charged by Stripe.
+    const key = `arm_user_plan_${seed.gold}`;
+    const frank = await php(`$m = get_user_meta(${seed.users.frank}, '${key}', true); echo json_encode([$m]);`);
+    await php(`update_user_meta(${seed.users.frank}, '${key}', array_merge(json_decode(${JSON.stringify(JSON.stringify(frank[0]))}, true), ['arm_payment_mode' => 'auto_debit_subscription', 'arm_user_gateway' => 'stripe', 'arm_subscr_id' => 'sub_test_frank'])); echo '[]';`);
+    const stays = (await ability('check-armember', {}, { method: 'GET' })).data.preflight.warnings;
+    await php(`update_user_meta(${seed.users.frank}, '${key}', json_decode(${JSON.stringify(JSON.stringify(frank[0]))}, true)); echo '[]';`);
+    expect(stays.some((w) => w.startsWith('Stripe keeps charging') && w.includes('Keep ARMember\'s Stripe on as well')) && !stays.some((w) => w.includes('switch ARMember\'s Stripe off')) && stays.some((w) => w.includes('unless Stripe subscriptions stay')), short(stays));
     expect(res.data.lost.some((l) => l.startsWith('ARMember\'s content rules')) && res.data.lost.some((l) => l.startsWith('Free plans')), short(res.data.lost));
     const after = await state();
     expect(after.products.length === 0 && after.source === start.source && after.stripe.length === 0, short(after));
