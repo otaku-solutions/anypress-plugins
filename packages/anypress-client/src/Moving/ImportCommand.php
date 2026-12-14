@@ -26,6 +26,9 @@ class ImportCommand
      * agents. affiliate: AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro
      * affiliates, referrals, customers, payouts and visits (into an empty FluentAffiliate only). community:
      * BuddyPress or BuddyBoss groups, members, posts, comments and reactions (into an empty FluentCommunity only).
+     * bbpress: bbPress forums from what bbPress keeps in WordPress (bbPress may be switched off): categories as space
+     * groups, forums as spaces with their moderators and members, topics as posts, replies as comments, topic tags as
+     * topics and favourites as bookmarks, each with its author and date.
      * course: LearnDash, Tutor LMS or LifterLMS courses with their outline, students and progress, as FluentCommunity
      * courses (--from=learndash, tutor or lifterlms when more than one is here).
      * circle: a Circle community through Circle's Admin API: discussion spaces with their members and moderators,
@@ -121,6 +124,7 @@ class ImportCommand
      *     wp anypress surecart switch --user=admin --no-stop-renewals
      *     wp anypress studiocart switch --user=admin --dry-run
      *     wp anypress armember switch --user=admin --dry-run
+     *     wp anypress bbpress switch --user=admin --dry-run
      *     wp anypress form-subscriptions switch --user=admin --mode=test
      *     wp anypress memberpress switch --user=admin --map=12:5,14:9
      *     wp anypress memberpress switch --user=admin --billing --dry-run

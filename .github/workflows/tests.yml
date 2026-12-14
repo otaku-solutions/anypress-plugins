@@ -1033,6 +1033,52 @@ jobs:
           ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
         run: npm run armember
 
+  playground-bbpress:
+    # The bbPress switch (wp anypress bbpress switch and its abilities) on a community store: forums, topics and replies
+    # made by bbPress 2.6 itself, with bbPress on and then off, into the store template's FluentCommunity: categories as
+    # space groups, forums as spaces with their privacy, closed rule, moderators and members, topics as posts with tags,
+    # sticky and closed kept, replies as comments (guests shown by name, spam left out), favourites as bookmarks, no
+    # email, runs once, undo, runs again from WP-CLI.
+    name: anypress-client bbPress switch on WordPress Playground
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template's site types
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: |
+            templates/anypress-store/build.sh
+            templates/anypress-store/roles.json
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: bbPress switch test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run bbpress
+
   playground-form-subscriptions:
     # The Fluent Forms subscriptions switch (wp anypress form-subscriptions switch and its abilities) on an online-store
     # store: Stripe subscriptions and their payments, seeded through Fluent Forms' own models, into the store template's

@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.15.0
+Stable tag: 1.16.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -25,6 +25,7 @@ Each switch copies one plugin's data into the Fluent plugin that replaces it, us
 * Help desk: Awesome Support, SupportCandy or JS Help Desk into Fluent Support.
 * Affiliates: AffiliateWP, Affiliates Manager, Solid Affiliate, SliceWP or Ultimate Affiliate Pro into FluentAffiliate.
 * Community: BuddyPress or BuddyBoss into FluentCommunity.
+* bbPress: bbPress forums into FluentCommunity, read from bbPress's own data (it works with bbPress switched off): categories as space groups, forums as spaces with their moderators and members, topics as posts (sticky and closed ones stay so), replies as comments, topic tags as topics and favourites as bookmarks, each with its author and date.
 * Courses: LearnDash, Tutor LMS or LifterLMS into FluentCommunity courses, with students and their progress. Paid one-time orders from Tutor LMS's and LifterLMS's own checkouts come into FluentCart (when it is active) with their dates, amounts and refunds, so FluentCart's reports show each course's past sales, and each sold course gets a FluentCart product that enrols new buyers. Students keep their enrolment and completion dates, and buyers are tagged in FluentCRM.
 * Circle: a Circle community into FluentCommunity, through Circle's Admin API.
 * Skool: a Skool group's members into FluentCommunity, from the members CSV you export from the group's Members tab, with their answers to the membership questions in FluentCRM. Nothing signs in to Skool. Skool has no export for the classroom or posts, so those are rebuilt in FluentCommunity.
@@ -63,6 +64,9 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.16.0 =
+* bbPress: a new switch moves bbPress forums into FluentCommunity, read from what bbPress keeps in WordPress so it works with bbPress switched off. Categories become space groups and forums become spaces with the same privacy (hidden forums become secret spaces, closed forums take posts only from moderators), with their moderators, their subscribers and everyone who posted in them as members. Topics become posts with their author, date and tags, sticky topics stay pinned and closed topics take no more comments; replies become comments, a reply to a reply goes under the reply it answers, and favourites become bookmarks. Guest posts show the guest's name. Members blocked in bbPress keep their posts but aren't made members. Pending, spam and trashed posts stay in bbPress. Nothing is emailed, bbPress's data isn't changed, and Undo takes it all out again.
 
 = 1.15.0 =
 * ARMember: a new switch moves ARMember members into FluentCart without resetting their subscription dates, read from ARMember's own tables so it works with ARMember switched off: paid plans as draft FluentCart products (a variation per payment cycle, with the free trial), members as customers (linked to their WordPress user), paid payments as orders on the date they were paid, and running recurring plans as FluentCart subscriptions that keep the date the member joined, the next due date and the renewals already paid. Stripe auto-debit subscriptions (ARMember Pro) keep their Stripe subscription id, so Stripe goes on charging them and FluentCart records each renewal once its Stripe uses the same Stripe account and webhook. Subscriptions members pay each period themselves become manual FluentCart subscriptions, and FluentCart asks for the next payment on the date ARMember had it due. PayPal auto-debit subscriptions, cancelled plans and free plans stay in ARMember and are listed. Nothing is charged or emailed, and Undo takes it all out again (keeping any subscription FluentCart has already recorded a renewal for).
