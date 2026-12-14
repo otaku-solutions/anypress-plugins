@@ -465,7 +465,6 @@ class BbPressImport extends NativeImport
             'post_status' => $statuses,
             'posts_per_page' => -1,
             'orderby' => ['post_date' => 'ASC', 'ID' => 'ASC'],
-            'suppress_filters' => true,
         ]);
     }
 
