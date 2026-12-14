@@ -40,6 +40,10 @@ class ImportCommand
      * studiocart: a StudioCart shop from its own posts (StudioCart may be switched off): products and payment plans as
      * draft FluentCart products, customers, paid orders with their payments and refunds, and active Stripe subscriptions
      * with the same Stripe subscription id, which Stripe keeps charging.
+     * armember: ARMember's members from its own tables (ARMember may be switched off): paid plans as draft FluentCart
+     * products, members as customers, paid payments as orders, and running recurring plans as subscriptions with their
+     * start and next due dates (Stripe ones keep their Stripe subscription id; ones members pay each period are billed
+     * by FluentCart from the next due date; PayPal auto-debit ones stay in ARMember).
      * form-subscriptions: Fluent Forms' active Stripe subscriptions and their payments into FluentCart, on a draft
      * product per form, with the same Stripe subscription id, which Stripe keeps charging.
      * memberpress: everyone with an active
@@ -116,6 +120,7 @@ class ImportCommand
      *     wp anypress surecart switch --user=admin --mode=test --dry-run
      *     wp anypress surecart switch --user=admin --no-stop-renewals
      *     wp anypress studiocart switch --user=admin --dry-run
+     *     wp anypress armember switch --user=admin --dry-run
      *     wp anypress form-subscriptions switch --user=admin --mode=test
      *     wp anypress memberpress switch --user=admin --map=12:5,14:9
      *     wp anypress memberpress switch --user=admin --billing --dry-run

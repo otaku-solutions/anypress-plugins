@@ -12,7 +12,7 @@ Plugin Name: AnyPress Client
 Plugin URI: https://anypress.io
 Description: Runs on each AnyPress website: one-click login from the storefront, turns plugins on or off to match the store's plan (roles), and lets the AnyPress connector edit the site's design and content.
 Author: Otaku Solutions
-Version: 2.54.0
+Version: 2.55.0
 Author URI: https://otakusolutions.io
 Update URI: anypress-client
 Requires at least: 6.9
@@ -25,7 +25,7 @@ Text Domain: anypress-client
 define( 'ANYPRESS_CLIENT_SLUG', 'anypress-client' );
 define( 'ANYPRESS_CLIENT_BASENAME', plugin_basename( __FILE__ ) );
 define( 'ANYPRESS_CLIENT_UPDATE_URI', 'anypress-client' );
-define( 'ANYPRESS_CLIENT_VERSION', '2.54.0' );
+define( 'ANYPRESS_CLIENT_VERSION', '2.55.0' );
 define( 'ANYPRESS_CLIENT_TEXTDOMAIN', 'anypress-client' );
 
 use AnyPressClient\Api\AdminLogin;
@@ -64,6 +64,7 @@ use AnyPressClient\Moving\ImportCommand;
 use AnyPressClient\Moving\MemberPressImport;
 use AnyPressClient\Moving\SkoolImport;
 use AnyPressClient\Moving\StudioCartImport;
+use AnyPressClient\Moving\ARMemberImport;
 use AnyPressClient\Moving\SureCartImport;
 use AnyPressClient\Moving\SupportImport;
 use AnyPressClient\Shop\ShopAbilities;
@@ -169,9 +170,9 @@ if (!wp_doing_ajax()) {
     // Help desk, affiliate and community data into Fluent Support, FluentAffiliate and FluentCommunity with their own
     // importers, LearnDash courses into FluentCommunity courses, and a Circle community into FluentCommunity through
     // Circle's Admin API, a Skool group's members from its Members CSV, and a Calendly account into FluentBooking
-    // through Calendly's API: `wp anypress support|affiliate|community|course|circle|skool|calendly|surecart|studiocart|form-subscriptions|memberpress switch` and the check-* and switch-*
+    // through Calendly's API: `wp anypress support|affiliate|community|course|circle|skool|calendly|surecart|studiocart|armember|form-subscriptions|memberpress switch` and the check-* and switch-*
     // abilities.
-    $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new StudioCartImport(), new FormSubscriptionsImport(), new MemberPressImport()];
+    $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new StudioCartImport(), new ARMemberImport(), new FormSubscriptionsImport(), new MemberPressImport()];
     new ImportAbilities(...$imports);
     if (defined('WP_CLI') && WP_CLI) {
         foreach ($imports as $import) {

@@ -11,6 +11,7 @@ use OtakuMigration\Lib\Forms\FormsSwitch;
 use OtakuMigration\Lib\Moving\CourseImport;
 use OtakuMigration\Lib\Moving\NativeImport;
 use OtakuMigration\Lib\Moving\StudioCartImport;
+use OtakuMigration\Lib\Moving\ARMemberImport;
 use OtakuMigration\Lib\Shop\ShopSwitch;
 use WP_Error;
 
@@ -104,6 +105,7 @@ class MovePage
             'edd' => [__('Digital shop', 'otaku-migration-for-fluent'), 'FluentCart', __('An Easy Digital Downloads 3 shop into FluentCart with the FluentCart Migrator add-on: downloads, orders, customers, coupons, subscriptions and licences, and the pages that show them.', 'otaku-migration-for-fluent'), 'download', 'site', __('Reads Easy Digital Downloads 3.', 'otaku-migration-for-fluent')],
             'surecart' => [__('SureCart', 'otaku-migration-for-fluent'), 'FluentCart', __('A SureCart store into FluentCart, read through the SureCart plugin: products and prices, customers, paid orders and active subscriptions. A subscription whose card SureCart saved in Stripe keeps charging that card when FluentCart\'s Stripe uses the same Stripe account.', 'otaku-migration-for-fluent'), 'store', 'site', __('Reads SureCart (connected to its store).', 'otaku-migration-for-fluent')],
             'studiocart' => [__('StudioCart', 'otaku-migration-for-fluent'), 'FluentCart', __('A StudioCart shop into FluentCart: products and payment plans, customers, paid orders and active Stripe subscriptions, which Stripe goes on charging. Works with StudioCart switched off.', 'otaku-migration-for-fluent'), 'products', 'site', __('Reads StudioCart\'s products, orders and subscriptions.', 'otaku-migration-for-fluent')],
+            'armember' => [__('ARMember', 'otaku-migration-for-fluent'), 'FluentCart', __('ARMember members into FluentCart without resetting their dates: paid plans, members, past payments, and running subscriptions with their start and next due dates. Stripe ones keep charging in Stripe; ones members pay each period are billed by FluentCart. Works with ARMember switched off.', 'otaku-migration-for-fluent'), 'id', 'site', __('Reads ARMember\'s plans, payments and members.', 'otaku-migration-for-fluent')],
             'form-subscriptions' => [__('Form subscriptions', 'otaku-migration-for-fluent'), 'FluentCart', __('Fluent Forms\' Stripe subscriptions into FluentCart: a draft product per form, subscribers, and each subscription with its payments, which Stripe goes on charging. The forms keep working in Fluent Forms.', 'otaku-migration-for-fluent'), 'update', 'site', __('Reads Fluent Forms\' payments.', 'otaku-migration-for-fluent')],
             'crm' => [__('Contacts', 'otaku-migration-for-fluent'), 'FluentCRM', __('WooCommerce buyers (guests too), MailPoet and Newsletter subscribers into FluentCRM, with their lists and tags.', 'otaku-migration-for-fluent'), 'email-alt', 'site', __('Reads WooCommerce buyers, MailPoet or Newsletter.', 'otaku-migration-for-fluent')],
             'support' => [__('Help desk', 'otaku-migration-for-fluent'), 'Fluent Support', __('Awesome Support, SupportCandy or JS Help Desk tickets into Fluent Support, with replies, attachments, customers and agents.', 'otaku-migration-for-fluent'), 'sos', 'site', __('Reads Awesome Support, SupportCandy or JS Help Desk.', 'otaku-migration-for-fluent')],
@@ -122,7 +124,7 @@ class MovePage
      */
     private function found(string $key): array
     {
-        if (isset($this->imports[$key]) && !in_array($key, ['community', 'memberpress', 'circle', 'skool', 'calendly', 'surecart', 'studiocart', 'form-subscriptions'], true)) {
+        if (isset($this->imports[$key]) && !in_array($key, ['community', 'memberpress', 'circle', 'skool', 'calendly', 'surecart', 'studiocart', 'armember', 'form-subscriptions'], true)) {
             return array_values($this->imports[$key]->source_choices());
         }
         $checks = [
@@ -136,6 +138,8 @@ class MovePage
             // StudioCart's posts stay when it is switched off (it left wordpress.org), so look for them too.
             'form-subscriptions' => ['Fluent Forms' => defined('FLUENTFORM_VERSION') && get_option('__fluentform_payment_module_settings')],
             'studiocart' => ['StudioCart' => StudioCartImport::present()],
+            // ARMember's tables stay when it is switched off (ARMember Lite left wordpress.org), so look for them.
+            'armember' => ['ARMember' => ARMemberImport::present()],
         ];
 
         return array_keys(array_filter($checks[$key] ?? []));
