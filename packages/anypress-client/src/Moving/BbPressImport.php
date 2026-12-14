@@ -409,15 +409,10 @@ class BbPressImport extends NativeImport
     /** The nearest category above a forum, or 0. */
     private static function category_of(\WP_Post $forum, array $forums): int
     {
-        $parent = (int) $forum->post_parent;
-        for ($guard = 0; $parent && $guard < 50; $guard++) {
-            if (!isset($forums[$parent])) {
-                return 0;
+        foreach (array_slice(self::with_ancestors($forum, $forums), 1) as $above) {
+            if (self::is_category($above)) {
+                return (int) $above->ID;
             }
-            if (self::is_category($forums[$parent])) {
-                return $parent;
-            }
-            $parent = (int) $forums[$parent]->post_parent;
         }
 
         return 0;
@@ -561,8 +556,11 @@ class BbPressImport extends NativeImport
     private static function with_ancestors(\WP_Post $forum, array $forums): array
     {
         $chain = [$forum];
+        $seen = [(int) $forum->ID => true];
         $parent = (int) $forum->post_parent;
-        for ($guard = 0; $parent && isset($forums[$parent]) && $guard < 50; $guard++) {
+        // The whole chain, however deep; a loop in post_parent ends it.
+        while ($parent && isset($forums[$parent]) && !isset($seen[$parent])) {
+            $seen[$parent] = true;
             $chain[] = $forums[$parent];
             $parent = (int) $forums[$parent]->post_parent;
         }
