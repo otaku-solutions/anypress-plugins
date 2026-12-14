@@ -115,7 +115,9 @@ class BbPressImport extends NativeImport
         // Undo works from what this run made (its space groups, spaces, topics and profiles) and what sits in those
         // spaces, never from id ranges, so nothing written elsewhere in FluentCommunity meanwhile is touched. Each is
         // saved as soon as it exists, so a run that stops half way can still be undone.
-        $added = ['groups' => [], 'spaces' => [], 'topics' => [], 'profiles' => [], 'skipped' => 0, 'fixed' => []];
+        // 'since' is when the run began: moved topics and replies keep their bbPress dates, so anything in the moved
+        // spaces dated from then on was written in FluentCommunity afterwards, and undo leaves it alone (see remove()).
+        $added = ['groups' => [], 'spaces' => [], 'topics' => [], 'profiles' => [], 'skipped' => 0, 'fixed' => [], 'since' => current_time('mysql')];
         $save = function () use (&$added, $state) {
             update_option($this->option(), array_merge($state, $added), false);
         };
@@ -605,6 +607,7 @@ class BbPressImport extends NativeImport
                 $comments = array_merge($comments, array_map('intval', self::rows('fcom_post_comments')->whereIn('post_id', $chunk)->pluck('id')->all()));
             }
         }
+        $this->refuse_if_written_since($state, $posts);
         $removed = [];
         $removed['members'] = self::delete_in('fcom_space_user', 'space_id', $spaces, $dry_run);
         $removed['reactions'] = self::delete_in('fcom_post_reactions', 'object_id', $posts, $dry_run, "object_type = 'feed'")
@@ -629,6 +632,39 @@ class BbPressImport extends NativeImport
         }
 
         return $removed;
+    }
+
+    /**
+     * Stops undo before anything is deleted when members wrote posts or comments in the moved spaces after the switch:
+     * taking the spaces out would take those with them. Moved topics and replies keep their bbPress dates, so what is
+     * dated from the run's start on is new.
+     *
+     * @param array<string,mixed> $state The undo record.
+     * @param int[]               $posts The posts in the moved spaces.
+     */
+    private function refuse_if_written_since(array $state, array $posts): void
+    {
+        $since = (string) ($state['since'] ?? '');
+        if ('' === $since || !$posts) {
+            return;
+        }
+        $new = 0;
+        foreach (array_chunk($posts, 500) as $chunk) {
+            $new += self::rows('fcom_posts')->whereIn('id', $chunk)->where('created_at', '>=', $since)->count();
+            $new += self::rows('fcom_post_comments')->whereIn('post_id', $chunk)->where('created_at', '>=', $since)->count();
+        }
+        if ($new > 0) {
+            throw new \RuntimeException(esc_html(sprintf(
+                /* translators: %d: number of posts and comments */
+                _n(
+                    'Undo was stopped: %d post or comment was written in the moved spaces after the switch, and undo would delete it with the spaces. Move it to another space or delete it in FluentCommunity first, then undo again.',
+                    'Undo was stopped: %d posts and comments were written in the moved spaces after the switch, and undo would delete them with the spaces. Move them to another space or delete them in FluentCommunity first, then undo again.',
+                    $new,
+                    'anypress-client'
+                ),
+                $new
+            )));
+        }
     }
 
     protected function lost(string $source): array

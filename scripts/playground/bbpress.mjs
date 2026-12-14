@@ -304,6 +304,18 @@ await check('it runs once', async () => {
     expect(res.status === 409, short(res));
 });
 
+await check('undo stops, changing nothing, while the moved spaces hold a post written after the switch', async () => {
+    const made = await php(`global $wpdb; $p = $wpdb->prefix;
+        $space = (int) $wpdb->get_var("SELECT id FROM {$p}fcom_spaces WHERE title = 'Members Lounge'");
+        $now = current_time('mysql');
+        $wpdb->insert("{$p}fcom_posts", ['user_id' => 1, 'space_id' => $space, 'title' => 'Written later', 'message' => 'New', 'message_rendered' => '<p>New</p>', 'type' => 'text', 'status' => 'published', 'privacy' => 'public', 'slug' => 'written-later', 'created_at' => $now, 'updated_at' => $now]);
+        echo wp_json_encode(['id' => (int) $wpdb->insert_id]);`);
+    const res = await ability('switch-bbpress', { undo: true });
+    const now = await state();
+    expect(res.status === 409 && /written in the moved spaces/.test(JSON.stringify(res.data)) && now.spaces.length === 4 && now.posts.length === 5, short({ res, spaces: now.spaces.length, posts: now.posts.length }));
+    await php(`global $wpdb; $wpdb->delete($wpdb->prefix . 'fcom_posts', ['id' => ${made.id}]); echo '{}';`);
+});
+
 await check('undo takes out only what the switch added', async () => {
     const dry = await wp('wp anypress bbpress switch --user=admin --undo --dry-run --format=json');
     expect(dry.removed.spaces === 4 && dry.removed.groups === 2 && dry.removed.posts === 4 && dry.removed.comments === 5 && dry.removed.topics === 3 && dry.removed.reactions === 1, short(dry));
