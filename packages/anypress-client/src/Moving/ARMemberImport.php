@@ -122,8 +122,11 @@ class ARMemberImport extends NativeImport
     {
         $warnings = [];
         $how = array_count_values(array_column($this->subscriptions(), 'how'));
+        $stripe_stays = $this->stripe_stays();
         if (!empty($how['stripe'])) {
-            $warnings[] = __('Stripe keeps charging the Stripe subscriptions. For FluentCart to record those renewals, connect FluentCart\'s Stripe to the same Stripe account ARMember uses and add FluentCart\'s webhook in Stripe, then switch ARMember\'s Stripe off so a renewal isn\'t recorded twice.', 'anypress-client');
+            $warnings[] = $stripe_stays
+                ? __('Stripe keeps charging the Stripe subscriptions. For FluentCart to record those renewals, connect FluentCart\'s Stripe to the same Stripe account ARMember uses and add FluentCart\'s webhook in Stripe. Keep ARMember\'s Stripe on as well: some Stripe subscriptions bill on a period FluentCart doesn\'t have and stay in ARMember, which records their payments only through its Stripe. ARMember then also logs the renewals of the subscriptions that moved, in its own payment log; FluentCart records each of them once.', 'anypress-client')
+                : __('Stripe keeps charging the Stripe subscriptions. For FluentCart to record those renewals, connect FluentCart\'s Stripe to the same Stripe account ARMember uses and add FluentCart\'s webhook in Stripe, then switch ARMember\'s Stripe off so a renewal isn\'t recorded twice.', 'anypress-client');
         }
         if (!empty($how['manual'])) {
             $warnings[] = empty($how[''])
@@ -134,7 +137,7 @@ class ARMemberImport extends NativeImport
             }
         }
         if (!empty($how[''])) {
-            $warnings[] = __('Some subscriptions stay in ARMember (listed after the switch): ones charged automatically by PayPal or another gateway that only reports to ARMember, and ones billed on a period FluentCart doesn\'t have. While any are left, keep ARMember on so it goes on recording them; only its Stripe (and the reminders for plans that moved) should go off. Those members subscribe again through FluentCart when their ARMember subscription ends.', 'anypress-client');
+            $warnings[] = __('Some subscriptions stay in ARMember (listed after the switch): ones charged automatically by PayPal or another gateway that only reports to ARMember, and ones billed on a period FluentCart doesn\'t have. While any are left, keep ARMember on so it goes on recording them; only the reminders for plans that moved (and its Stripe, unless Stripe subscriptions stay) should go off. Those members subscribe again through FluentCart when their ARMember subscription ends.', 'anypress-client');
         }
 
         return $warnings;
@@ -254,7 +257,9 @@ class ARMemberImport extends NativeImport
             $fixed[] = sprintf(__('Billed on a period FluentCart doesn\'t have (every two months, say), so they stay in ARMember: %s.', 'anypress-client'), self::listed($stayed['period']));
         }
         if ($stayed['gateway'] || $stayed['period']) {
-            $fixed[] = __('Keep ARMember on while those subscriptions run, so it goes on recording their payments: switch off only its Stripe and its renewal reminders for the plans that moved.', 'anypress-client');
+            $fixed[] = $this->stripe_stays()
+                ? __('Keep ARMember and its Stripe on while those subscriptions run, so it goes on recording their payments: switch off only its renewal reminders for the plans that moved.', 'anypress-client')
+                : __('Keep ARMember on while those subscriptions run, so it goes on recording their payments: switch off only its Stripe and its renewal reminders for the plans that moved.', 'anypress-client');
         }
         $cancelled = array_column(array_filter($this->members(), fn ($item) => $item['cancelled']), 'label');
         if ($cancelled) {
@@ -616,6 +621,18 @@ class ARMemberImport extends NativeImport
         }
 
         return $out;
+    }
+
+    /** Whether a Stripe subscription stays in ARMember (a period FluentCart doesn't have), so ARMember's Stripe must stay on. */
+    private function stripe_stays(): bool
+    {
+        foreach ($this->subscriptions() as $item) {
+            if ($item['how'] === '' && $item['gateway'] === 'stripe' && strpos((string) ($item['meta']['arm_subscr_id'] ?? ''), 'sub_') === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** The members a switch would bring across: payers and subscribers, by user id. */

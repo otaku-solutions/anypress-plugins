@@ -307,7 +307,7 @@ await check('the switch brings ARMember\'s members across', async () => {
     expect(row(report, 'products').added === 2 && row(report, 'customers').added === 5 && row(report, 'orders').added === 6 && row(report, 'subscriptions').added === 3, short(report.compare));
     expect(report.fixed.some((f) => f.startsWith('2 Stripe subscriptions came across')) && report.fixed.some((f) => f.startsWith('1 subscriptions members paid each period')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Charged automatically by PayPal') && f.includes('carol@anypress.example (Gold)') && !f.includes('frank')), short(report.fixed));
-    expect(report.fixed.some((f) => f.startsWith('Billed on a period FluentCart doesn\'t have') && f.includes('frank@anypress.example (Gold)')) && report.fixed.some((f) => f.startsWith('Keep ARMember on')), short(report.fixed));
+    expect(report.fixed.some((f) => f.startsWith('Billed on a period FluentCart doesn\'t have') && f.includes('frank@anypress.example (Gold)')) && report.fixed.some((f) => f.startsWith('Keep ARMember on while') && f.includes('only its Stripe')), short(report.fixed));
     expect(report.notes.some((n) => n.includes('Keep it on while')) && !report.notes.some((n) => n.includes('Turn it off')), short(report.notes));
     expect(report.fixed.some((f) => f.startsWith('Cancelled in ARMember') && f.includes('dave@anypress.example')), short(report.fixed));
     expect(report.skipped === 2, short(report));
