@@ -635,9 +635,9 @@ class BbPressImport extends NativeImport
     }
 
     /**
-     * Stops undo before anything is deleted when members wrote posts or comments in the moved spaces after the switch:
-     * taking the spaces out would take those with them. Moved topics and replies keep their bbPress dates, so what is
-     * dated from the run's start on is new.
+     * Stops undo before anything is deleted when the moved spaces hold posts or comments the switch didn't make: taking
+     * the spaces out would take those with them. Moved topics carry their bbPress topic id, and moved topics and
+     * replies keep their bbPress dates, so a post without the id, or anything dated from the run's start on, is new.
      *
      * @param array<string,mixed> $state The undo record.
      * @param int[]               $posts The posts in the moved spaces.
@@ -645,12 +645,15 @@ class BbPressImport extends NativeImport
     private function refuse_if_written_since(array $state, array $posts): void
     {
         $since = (string) ($state['since'] ?? '');
-        if ('' === $since || !$posts) {
+        if (!$posts) {
             return;
         }
         $new = 0;
         foreach (array_chunk($posts, 500) as $chunk) {
-            $new += self::rows('fcom_posts')->whereIn('id', $chunk)->where('created_at', '>=', $since)->count();
+            // A post the switch made carries its bbPress topic id; one without it was written here or moved in later.
+            $new += self::rows('fcom_posts')->whereIn('id', $chunk)->where(function ($query) use ($since) {
+                $query->where('created_at', '>=', $since)->orWhereNull('meta')->orWhere('meta', 'not like', '%bbpress_topic_id%');
+            })->count();
             $new += self::rows('fcom_post_comments')->whereIn('post_id', $chunk)->where('created_at', '>=', $since)->count();
         }
         if ($new > 0) {

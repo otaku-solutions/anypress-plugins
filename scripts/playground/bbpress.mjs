@@ -304,7 +304,7 @@ await check('it runs once', async () => {
     expect(res.status === 409, short(res));
 });
 
-await check('undo stops, changing nothing, while the moved spaces hold a post written after the switch', async () => {
+await check('undo stops, changing nothing, while the moved spaces hold a post the switch didn\'t make (new, or older and moved in)', async () => {
     const made = await php(`global $wpdb; $p = $wpdb->prefix;
         $space = (int) $wpdb->get_var("SELECT id FROM {$p}fcom_spaces WHERE title = 'Members Lounge'");
         $now = current_time('mysql');
@@ -313,6 +313,10 @@ await check('undo stops, changing nothing, while the moved spaces hold a post wr
     const res = await ability('switch-bbpress', { undo: true });
     const now = await state();
     expect(res.status === 409 && /written in the moved spaces/.test(JSON.stringify(res.data)) && now.spaces.length === 4 && now.posts.length === 5, short({ res, spaces: now.spaces.length, posts: now.posts.length }));
+    // An older post moved into a moved space keeps its old date, and stops undo too.
+    await php(`global $wpdb; $wpdb->update($wpdb->prefix . 'fcom_posts', ['created_at' => '2020-01-01 00:00:00'], ['id' => ${made.id}]); echo '{}';`);
+    const old = await ability('switch-bbpress', { undo: true });
+    expect(old.status === 409 && (await state()).spaces.length === 4, short(old));
     await php(`global $wpdb; $wpdb->delete($wpdb->prefix . 'fcom_posts', ['id' => ${made.id}]); echo '{}';`);
 });
 
