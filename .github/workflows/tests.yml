@@ -48,7 +48,7 @@ jobs:
           - { package: anypress-client, php: "8.3" }
           - { package: anypress-payments, php: "8.3" }
           - { package: anypress-updater, php: "8.3" }
-          - { package: anypress-move, php: "8.1" }
+          - { package: otaku-migration-for-fluent, php: "8.1" }
           - { package: anypress-export, php: "7.4" }
     defaults:
       run:
@@ -75,6 +75,25 @@ jobs:
         run: |
           composer install --no-dev --no-interaction --no-progress --ignore-platform-req=php
           composer check-platform-reqs --no-dev
+
+  dolt-history:
+    # AnyPress Client's History and Undo on a real Dolt database (scripts/dolt/history-check.sh).
+    name: anypress-client History on Dolt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: History check
+        run: scripts/dolt/history-check.sh
 
   release-scripts:
     # Builds, stamps, signs and verifies all three plugins with a throwaway key, and runs publish and
@@ -481,7 +500,8 @@ jobs:
     # online-store site type: a real browser adds to cart and places an order while a cookie-less visitor keeps getting
     # cached pages, and no saved page holds a shopper's details.
     name: Store page cache around FluentCart cart and checkout on WordPress Playground
-    runs-on: ubuntu-latest
+    # Playwright 1.63's --with-deps installs font packages ubuntu-26.04 (now ubuntu-latest on some runners) no longer has.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -534,7 +554,8 @@ jobs:
     # from the Offers screen, a real browser order sent to it, "No Thanks" keeping the receipt, and FluentCart's own
     # receipt page for products without a rule.
     name: anypress-client FluentCart Offers on WordPress Playground (online-store)
-    runs-on: ubuntu-latest
+    # Playwright 1.63's --with-deps installs font packages ubuntu-26.04 (now ubuntu-latest on some runners) no longer has.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -589,7 +610,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        fluent-community: ["2.12.0", "2.13.0"]
+        fluent-community: ["2.12.0", "2.17.0"]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -633,7 +654,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        fluent-community: ["2.12.0", "2.13.0"]
+        fluent-community: ["2.12.0", "2.17.0"]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -670,10 +691,10 @@ jobs:
         run: npm run lms
 
   playground-move:
-    # AnyPress Move, the switches as their own plugin for any WordPress site: built from AnyPress Client's switches,
-    # on a plain WordPress with FluentCommunity and Tutor LMS. The Tools page's Check, Switch and Undo, the abilities
-    # and WP-CLI commands, and that it does nothing when AnyPress Client is active.
-    name: anypress-move on WordPress Playground
+    # Otaku Migration for Fluent, the switches as their own plugin for any WordPress site: built from AnyPress Client's switches,
+    # on a plain WordPress with FluentCommunity and Tutor LMS. The Tools page's Check, Switch and Undo, the WP-CLI
+    # commands, no abilities, and that it does nothing when AnyPress Client is active.
+    name: otaku-migration-for-fluent on WordPress Playground
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -684,10 +705,10 @@ jobs:
           php-version: "8.3"
           coverage: none
           tools: composer:v2
-      - name: Build AnyPress Move
+      - name: Build Otaku Migration for Fluent
         run: |
           scripts/build-move.sh
-          (cd packages/anypress-move && composer install --no-dev --no-interaction --no-progress)
+          (cd packages/otaku-migration-for-fluent && composer install --no-dev --no-interaction --no-progress)
           (cd packages/anypress-client && composer install --no-dev --no-interaction --no-progress)
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -698,7 +719,7 @@ jobs:
       - name: Install Playground
         working-directory: scripts/playground
         run: npm ci
-      - name: AnyPress Move test
+      - name: Otaku Migration for Fluent test
         working-directory: scripts/playground
         run: npm run move
 
@@ -710,7 +731,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        fluent-community: ["2.12.0", "2.13.0"]
+        fluent-community: ["2.12.0", "2.17.0"]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -755,7 +776,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        fluent-community: ["2.12.0", "2.13.0"]
+        fluent-community: ["2.12.0", "2.17.0"]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -800,7 +821,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        fluent-community: ["2.12.0", "2.13.0"]
+        fluent-community: ["2.12.0", "2.17.0"]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -876,6 +897,187 @@ jobs:
         env:
           ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
         run: npm run calendly
+
+  playground-surecart:
+    # The SureCart switch (wp anypress surecart switch and its abilities) on a website before it moves in, as the EDD
+    # test does: a SureCart store (a fake SureCart API with a real test store's data) into the store template's
+    # FluentCart: draft products with a variation per price, customers, paid orders, a subscription on a card saved in
+    # Stripe made store-billed through a fake Stripe API and one paid by invoice, a renewal FluentCart schedules itself,
+    # nothing written to SureCart or Stripe and no email, runs once, undoes, runs again from WP-CLI.
+    name: anypress-client SureCart switch on WordPress Playground
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template's FluentCart pin
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: templates/anypress-store/build.sh
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: SureCart switch test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run surecart
+
+  playground-studiocart:
+    # The StudioCart switch (wp anypress studiocart switch and its abilities) on an online-store store: StudioCart's
+    # products, orders and subscriptions, seeded as the posts StudioCart keeps with StudioCart off, into the store
+    # template's FluentCart: draft products with a variation per plan, customers, paid orders with refunds, Stripe
+    # subscriptions with their Stripe ids, a renewal webhook through a fake Stripe API recorded once, the PayPal one left
+    # behind, no email, runs once, undo keeping the renewed subscription, runs again from WP-CLI.
+    name: anypress-client StudioCart switch on WordPress Playground
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template's FluentCart pin and site types
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: |
+            templates/anypress-store/build.sh
+            templates/anypress-store/roles.json
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: StudioCart switch test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run studiocart
+
+  playground-armember:
+    # The ARMember switch (wp anypress armember switch and its abilities) on an online-store store: ARMember's plans,
+    # payment log and members' plans, seeded as ARMember 4 keeps them with ARMember off, into the store template's
+    # FluentCart: draft products with a variation per payment cycle, customers, paid payments as orders on their dates,
+    # subscriptions keeping their start and next due dates (Stripe ones with their Stripe ids, a manual one FluentCart
+    # asks to pay), PayPal auto-debit and cancelled ones left behind, a renewal webhook through a fake Stripe API recorded
+    # once, no email, runs once, undo keeping the renewed subscription, runs again from WP-CLI.
+    name: anypress-client ARMember switch on WordPress Playground
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template's FluentCart pin and site types
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: |
+            templates/anypress-store/build.sh
+            templates/anypress-store/roles.json
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: ARMember switch test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run armember
+
+  playground-form-subscriptions:
+    # The Fluent Forms subscriptions switch (wp anypress form-subscriptions switch and its abilities) on an online-store
+    # store: Stripe subscriptions and their payments, seeded through Fluent Forms' own models, into the store template's
+    # FluentCart: a draft product per form, customers, subscriptions with their Stripe ids, first payments and renewals
+    # with a refund, a renewal webhook through a fake Stripe API recorded once, PayPal and cancelled ones left behind,
+    # no email, runs once, undo keeping the renewed subscription, runs again from WP-CLI.
+    name: anypress-client Fluent Forms subscriptions switch on WordPress Playground
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template's pins and site types
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: |
+            templates/anypress-store/build.sh
+            templates/anypress-store/roles.json
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: Fluent Forms subscriptions switch test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run form-subscriptions
 
   playground-languages:
     # The Languages switch on a Playground store of the online-store and community site types: Polylang set up once

@@ -36,6 +36,12 @@ class MemberPressBilling
         'years:1' => 'yearly',
     ];
 
+    /** FluentCart's interval for a MemberPress billing period ('months', 1 => 'monthly'), or '' when it has none. */
+    public static function interval(string $type, int $length): string
+    {
+        return self::INTERVALS[$type . ':' . $length] ?? '';
+    }
+
     public static function fluentcart_active(): bool
     {
         return defined('FLUENTCART_VERSION') && class_exists(Subscription::class);
@@ -43,7 +49,8 @@ class MemberPressBilling
 
     /**
      * Active MemberPress subscriptions on a Stripe gateway, by membership: membership id => list of
-     * ['id', 'user_id', 'stripe_id', 'customer', 'price', 'tax', 'total', 'interval', 'times', 'next', 'created', 'mode'].
+     * ['id', 'user_id', 'stripe_id', 'customer', 'price', 'tax', 'total', 'interval', 'times', 'next', 'created', 'mode',
+     * 'first']: 'first' is its first completed payment (['id', 'subtotal', 'tax', 'total', 'date', 'transaction']), or null.
      * One whose billing period FluentCart has no interval for is listed under "unsupported" instead.
      *
      * @return array{by_membership: array<int, array<int, array>>, unsupported: array<int, array>, currency: string}
@@ -68,7 +75,7 @@ class MemberPressBilling
             if (strpos($stripe_id, 'sub_') !== 0) {
                 continue;
             }
-            $interval = self::INTERVALS[$row->period_type . ':' . (int) $row->period] ?? '';
+            $interval = self::interval((string) $row->period_type, (int) $row->period);
             $item = [
                 'id' => (int) $row->id,
                 'user_id' => (int) $row->user_id,
@@ -83,6 +90,7 @@ class MemberPressBilling
                 'next' => (string) ($row->next_billing ?? ''),
                 'created' => (string) $row->created_at,
                 'mode' => $gateways[(string) $row->gateway],
+                'first' => self::first_payment((int) $row->id),
             ];
             if ($interval === '') {
                 $out['unsupported'][] = $item + ['period' => (int) $row->period . ' ' . $row->period_type];
@@ -145,6 +153,9 @@ class MemberPressBilling
                 if (!$customer) {
                     continue;
                 }
+                // The parent order is the subscription's first payment as it was paid; the subscription below keeps
+                // the amounts it renews at.
+                $paid = $item['first'] ?? ['subtotal' => $item['price'], 'tax' => $item['tax'], 'total' => $item['total'], 'date' => $item['created'], 'transaction' => ''];
                 $order = Order::create([
                     'status' => 'completed',
                     'type' => 'subscription',
@@ -154,15 +165,15 @@ class MemberPressBilling
                     'payment_method_title' => 'Stripe',
                     'payment_status' => 'paid',
                     'currency' => $found['currency'],
-                    'subtotal' => $item['price'],
-                    'tax_total' => $item['tax'],
-                    'total_amount' => $item['total'],
-                    'total_paid' => $item['total'],
+                    'subtotal' => $paid['subtotal'],
+                    'tax_total' => $paid['tax'],
+                    'total_amount' => $paid['total'],
+                    'total_paid' => $paid['total'],
                     'mode' => $item['mode'],
-                    'completed_at' => $item['created'],
-                    'created_at' => $item['created'],
+                    'completed_at' => $paid['date'],
+                    'created_at' => $paid['date'],
                     'note' => sprintf('MemberPress subscription %d (%s)', $item['id'], $item['stripe_id']),
-                    'config' => ['memberpress_subscription_id' => $item['id']],
+                    'config' => ['memberpress_subscription_id' => $item['id'], 'memberpress_transaction' => $paid['transaction']],
                 ]);
                 $state['billing']['orders'][] = (int) $order->id;
                 $save();
@@ -175,10 +186,10 @@ class MemberPressBilling
                     'fulfillment_type' => 'digital',
                     'payment_type' => 'subscription',
                     'quantity' => 1,
-                    'unit_price' => $item['price'],
-                    'subtotal' => $item['price'],
-                    'tax_amount' => $item['tax'],
-                    'line_total' => $item['total'],
+                    'unit_price' => $paid['subtotal'],
+                    'subtotal' => $paid['subtotal'],
+                    'tax_amount' => $paid['tax'],
+                    'line_total' => $paid['total'],
                     'other_info' => ['payment_type' => 'subscription', 'repeat_interval' => $item['interval']],
                 ]);
                 $subscription = Subscription::create([
@@ -252,6 +263,8 @@ class MemberPressBilling
             Subscription::whereIn('id', $subscriptions)->delete();
         }
         if ($orders) {
+            // The operations row FluentCart adds to each new order goes with it.
+            \FluentCart\App\Models\OrderOperation::whereIn('order_id', $orders)->delete();
             OrderItem::whereIn('order_id', $orders)->delete();
             Order::whereIn('id', $orders)->delete();
         }
@@ -265,9 +278,15 @@ class MemberPressBilling
         return $removed;
     }
 
-    /** A draft FluentCart subscription product for a membership, made by FluentCart's own bulk insert. */
-    private static function product(string $title, int $price, string $interval): array
+    /**
+     * A draft FluentCart product for a membership, made by FluentCart's own bulk insert: a subscription billed every
+     * $interval, or a one-time product when $interval is ''.
+     */
+    public static function product(string $title, int $price, string $interval): array
     {
+        $payment = $interval !== ''
+            ? ['payment_type' => 'subscription', 'repeat_interval' => $interval, 'manage_setup_fee' => 'no']
+            : ['payment_type' => 'onetime'];
         $result = (new \FluentCart\App\Services\BulkProductInsertService())->insertChunk([[
             '_cid' => 'memberpress',
             'post_title' => $title,
@@ -275,7 +294,7 @@ class MemberPressBilling
             'detail' => ['fulfillment_type' => 'digital', 'variation_type' => 'simple'],
             'variants' => [[
                 'item_price' => $price,
-                'other_info' => ['payment_type' => 'subscription', 'repeat_interval' => $interval, 'manage_setup_fee' => 'no'],
+                'other_info' => $payment,
             ]],
         ]]);
         $id = (int) ($result['created'][0]['id'] ?? 0);
@@ -331,6 +350,27 @@ class MemberPressBilling
      * Read straight from MemberPress's tables, like the rest of the MemberPress switch (see MemberPressImport): its
      * classes only load while MemberPress is on. Read-only, prepared, once per admin run.
      */
+    /** A MemberPress subscription's first completed payment, as the parent order records it, or null. */
+    private static function first_payment(int $subscription): ?array
+    {
+        global $wpdb;
+        $row = $wpdb->get_row($wpdb->prepare('SELECT * FROM %i WHERE subscription_id = %d AND txn_type = %s AND status = %s ORDER BY created_at, id LIMIT 1', $wpdb->prefix . 'mepr_transactions', $subscription, 'payment', 'complete')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- see active_rows().
+        if (!$row) {
+            return null;
+        }
+        $subtotal = self::cents($row->amount);
+        $total = isset($row->total) && (float) $row->total > 0 ? self::cents($row->total) : $subtotal;
+
+        return [
+            'id' => (int) $row->id,
+            'subtotal' => $subtotal,
+            'tax' => isset($row->tax_amount) && (float) $row->tax_amount > 0 ? self::cents($row->tax_amount) : max(0, $total - $subtotal),
+            'total' => $total,
+            'date' => (string) $row->created_at,
+            'transaction' => (string) $row->trans_num,
+        ];
+    }
+
     private static function active_rows(array $gateways): array
     {
         global $wpdb;

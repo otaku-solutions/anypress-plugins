@@ -58,6 +58,12 @@ abstract class NativeImport
     /** Removes what import() added, as recorded; returns item => count removed. */
     abstract protected function remove(array $state, bool $dry_run): array;
 
+    /** Whether the source plugin still handles something the switch left in it, so it should stay on. */
+    protected function source_stays_needed(): bool
+    {
+        return false;
+    }
+
     /** What the run will do to the Fluent plugin besides the import, to say before it runs. */
     protected function target_warnings(): array
     {
@@ -222,6 +228,13 @@ abstract class NativeImport
             return new WP_Error('anypress_import_busy', __('This switch is already running on this website. Try again in a few minutes.', 'anypress-client'), ['status' => 409]);
         }
         try {
+            // A second request that passed the check while the first was running finds its record here.
+            wp_cache_delete($this->option(), 'options');
+            $ran = $this->state();
+            if (!empty($ran['source'])) {
+                /* translators: %s: a date. */
+                return new WP_Error('anypress_import_not_ready', sprintf(__('This switch already ran here (%s). Undo it first to run it again.', 'anypress-client'), (string) ($ran['at'] ?? '')), ['status' => 409]);
+            }
             if (function_exists('set_time_limit')) {
                 // A switch copies a whole plugin's data in one admin request.
                 @set_time_limit(0); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged, WordPress.PHP.NoSilencedErrors.Discouraged
@@ -256,7 +269,9 @@ abstract class NativeImport
                 /* translators: %s: a list of items, such as tickets. */
                 ? sprintf(__('Fewer came across than the source holds for: %s. See "missing".', 'anypress-client'), implode(', ', array_column($short, 'item')))
                 : __('Everything the source holds for these items came across.', 'anypress-client');
-            $report['notes'][] = __('The source plugin and its data were not changed. Turn it off once you have checked the result.', 'anypress-client');
+            $report['notes'][] = $this->source_stays_needed()
+                ? __('The source plugin and its data were not changed. Keep it on while the items it still handles (listed above) run.', 'anypress-client')
+                : __('The source plugin and its data were not changed. Turn it off once you have checked the result.', 'anypress-client');
 
             return $report;
         } finally {
@@ -285,8 +300,18 @@ abstract class NativeImport
         if (!$dry_run && !$this->lock()) {
             return new WP_Error('anypress_import_busy', __('This switch is already running on this website. Try again in a few minutes.', 'anypress-client'), ['status' => 409]);
         }
+        // Read again once locked: a background job of the switch may have written to it meanwhile.
+        if (!$dry_run) {
+            wp_cache_delete($this->option(), 'options');
+            $state = $this->state();
+        }
         try {
-            $removed = $this->remove($state, $dry_run);
+            try {
+                $removed = $this->remove($state, $dry_run);
+            } catch (\RuntimeException $error) {
+                // Refused (before anything changed, or with what couldn't be taken out): the undo record stays, so Undo can run again.
+                return new WP_Error('anypress_import_undo_blocked', $error->getMessage(), ['status' => 409]);
+            }
             if (!$dry_run) {
                 delete_option($this->option());
             }
@@ -453,7 +478,7 @@ abstract class NativeImport
     }
 
     /** One run at a time (the command and the ability together must not import twice). */
-    private function lock(): bool
+    protected function lock(): bool
     {
         if (add_option($this->lock_option(), time(), '', false)) {
             return true;
@@ -467,7 +492,7 @@ abstract class NativeImport
         return false;
     }
 
-    private function unlock(): void
+    protected function unlock(): void
     {
         delete_option($this->lock_option());
     }

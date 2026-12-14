@@ -46,7 +46,7 @@ jobs:
           NOTES: ${{ inputs.notes }}
           COMMIT: ${{ inputs.commit }}
         run: |
-          if [[ ! $TAG =~ ^(anypress-host|anypress-client|anypress-payments|anypress-export|anypress-move)-v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+          if [[ ! $TAG =~ ^(anypress-host|anypress-client|anypress-payments|anypress-export|otaku-migration-for-fluent)-v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
             echo "::error::$TAG is not <package>-v<x.y.z> or <package>-v<x.y.z>-beta.<n>"
             exit 1
           fi
@@ -68,4 +68,14 @@ jobs:
     with:
       tag: ${{ inputs.tag }}
       publish: true
+    secrets: inherit
+
+  wordpress-org:
+    # Stable Otaku Migration for Fluent releases also go to wordpress.org.
+    needs: release
+    if: startsWith(inputs.tag, 'otaku-migration-for-fluent-v') && !contains(inputs.tag, '-beta')
+    uses: ./.github/workflows/wporg-deploy.yml
+    with:
+      tag: ${{ inputs.tag }}
+      dry-run: false
     secrets: inherit

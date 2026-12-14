@@ -12,7 +12,7 @@ TITLE=${SITE_TITLE:-AnyPress Storefront (test)}
 case "${1:-}" in
   bootstrap)
     mkdir -p /opt/wpcli
-    curl -fsSL -o /opt/wpcli/wp-cli.phar https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
+    curl -fsSL -o /opt/wpcli/wp-cli.phar https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar
     $WP --version ;;
   install)
     $WP core is-installed && { echo already installed; exit 0; }
@@ -87,8 +87,8 @@ case "${1:-}" in
     # The shop's look (shop only): the AnyPress theme at the release the store template pins, then remote/design from
     # GitHub at DESIGN_REF (a branch, tag or commit; default main): its mu-plugin, then design.php writes the styles,
     # templates and pages. Run it again after a price change, so the home and plans pages show the new prices.
-    THEME_VERSION=0.23.2
-    THEME_SHA256=ceaf0473e3811f6ea54b885f829b30836717cf03c53a6d4d892f8a98310156df
+    THEME_VERSION=0.25.1
+    THEME_SHA256=0f364d457bcb67e195d88753baf265d956b4440826f4702d7dfe8a5476b1093f
     if [ "$($WP theme get anypress --field=version 2>/dev/null)" != "$THEME_VERSION" ]; then
       curl -fsSL -o /tmp/anypress.zip "https://github.com/otaku-solutions/anypress-theme/releases/download/v$THEME_VERSION/anypress.zip"
       echo "$THEME_SHA256  /tmp/anypress.zip" | sha256sum -c --quiet || { echo "AnyPress theme checksum mismatch"; exit 1; }

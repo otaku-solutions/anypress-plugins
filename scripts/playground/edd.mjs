@@ -1,7 +1,7 @@
 // End-to-end test of the shop switch's Easy Digital Downloads source (`wp anypress shop switch --from=edd` and the
 // check-shop / switch-shop abilities) on WordPress Playground: a website about to move in, with the AnyPress theme,
 // Easy Digital Downloads 3 and FluentCart from wordpress.org, the FluentCart Migrator add-on from FluentCart's add-ons
-// page and AnyPress Client from this checkout (or AnyPress Move, which carries the same code). It is not set up as a
+// page and AnyPress Client from this checkout (or Otaku Migration for Fluent, which carries the same code). It is not set up as a
 // store: on a store, AnyPress Client keeps only the site type's plugins on, so EDD (needed while its shop is read) is
 // switched off. The shop switch runs on the website before it moves in.
 // edd/seed.php writes an EDD shop through EDD's own functions: 3 downloads (one with two price options), a discount
@@ -52,7 +52,10 @@ const blueprint = {
     features: { networking: true },
     steps: [
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true } },
-        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar' } },
+        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar' } },
+        { step: 'writeFile', path: '/wordpress/wp-cli.yml', data: 'require:\n  - /tmp/wp-cli-no-pager.php\n' },
+        // WP-CLI 3 looks for a pager with `command -v less`, which crashes Playground's PHP: help prints as it is.
+        { step: 'writeFile', path: '/tmp/wp-cli-no-pager.php', data: "<?php putenv('PAGER=');\n" },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         plugin(`https://downloads.wordpress.org/plugin/easy-digital-downloads.${EDD}.zip`),
         plugin(`https://downloads.wordpress.org/plugin/fluent-cart.${FLUENT_CART}.zip`),

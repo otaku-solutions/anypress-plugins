@@ -11,6 +11,8 @@
     "serve": "node smoke.mjs --serve",
     "export": "node export.mjs",
     "shop": "node shop-preview.mjs",
+    "community": "node community-preview.mjs",
+    "shop-sign-in": "node shop-sign-in.mjs",
     "forms": "node forms.mjs",
     "shop-switch": "node shop-switch.mjs",
     "crm-switch": "node crm-switch.mjs",
@@ -28,6 +30,10 @@
     "products": "node products.mjs",
     "courses": "node courses.mjs",
     "calendly": "node calendly.mjs",
+    "surecart": "node surecart.mjs",
+    "studiocart": "node studiocart.mjs",
+    "armember": "node armember.mjs",
+    "form-subscriptions": "node form-subscriptions.mjs",
     "circle": "node circle.mjs",
     "lms": "node lms.mjs",
     "memberpress": "node memberpress.mjs",
@@ -42,7 +48,9 @@
     "edd": "node edd.mjs",
     "crm-import": "node crm-import.mjs",
     "skool": "node skool.mjs",
-    "prospects": "node prospects.mjs"
+    "prospects": "node prospects.mjs",
+    "back-office": "node back-office.mjs",
+    "staging-api": "node staging-api.mjs"
   },
   "dependencies": {
     "@wp-playground/cli": "3.1.64"

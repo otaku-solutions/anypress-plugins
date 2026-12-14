@@ -12,7 +12,7 @@ Plugin Name: AnyPress Client
 Plugin URI: https://anypress.io
 Description: Runs on each AnyPress website: one-click login from the storefront, turns plugins on or off to match the store's plan (roles), and lets the AnyPress connector edit the site's design and content.
 Author: Otaku Solutions
-Version: 2.42.0
+Version: 2.55.0
 Author URI: https://otakusolutions.io
 Update URI: anypress-client
 Requires at least: 6.9
@@ -25,7 +25,7 @@ Text Domain: anypress-client
 define( 'ANYPRESS_CLIENT_SLUG', 'anypress-client' );
 define( 'ANYPRESS_CLIENT_BASENAME', plugin_basename( __FILE__ ) );
 define( 'ANYPRESS_CLIENT_UPDATE_URI', 'anypress-client' );
-define( 'ANYPRESS_CLIENT_VERSION', '2.42.0' );
+define( 'ANYPRESS_CLIENT_VERSION', '2.55.0' );
 define( 'ANYPRESS_CLIENT_TEXTDOMAIN', 'anypress-client' );
 
 use AnyPressClient\Api\AdminLogin;
@@ -58,10 +58,14 @@ use AnyPressClient\Moving\CalendlyImport;
 use AnyPressClient\Moving\CircleImport;
 use AnyPressClient\Moving\CommunityImport;
 use AnyPressClient\Moving\CourseImport;
+use AnyPressClient\Moving\FormSubscriptionsImport;
 use AnyPressClient\Moving\ImportAbilities;
 use AnyPressClient\Moving\ImportCommand;
 use AnyPressClient\Moving\MemberPressImport;
 use AnyPressClient\Moving\SkoolImport;
+use AnyPressClient\Moving\StudioCartImport;
+use AnyPressClient\Moving\ARMemberImport;
+use AnyPressClient\Moving\SureCartImport;
 use AnyPressClient\Moving\SupportImport;
 use AnyPressClient\Shop\ShopAbilities;
 use AnyPressClient\Shop\ShopCommand;
@@ -80,6 +84,17 @@ new HighLevelLink();
 // FluentCommunity: the community as the home page (Settings > Reading) and FluentAuth's sign-in redirects on the
 // community's own sign-in. On every request, since FluentCommunity builds its links on admin-ajax and REST too.
 new \AnyPressClient\Features\CommunityPortal();
+
+// Members sign in with their account on an AnyPress shop (e.g. a community beside the shop that sells to its members).
+// On every request, since FluentCommunity builds its sign-in links on admin-ajax and REST too; off until connected.
+new \AnyPressClient\Features\ShopSignIn();
+if (defined('WP_CLI') && WP_CLI) {
+    \WP_CLI::add_command('anypress shop-sign-in', \AnyPressClient\Features\ShopSignInCommand::class);
+}
+
+// History and Undo on stores whose database is Dolt: a save point for each edit, Tools > History to undo one.
+// On every request, since the Customizer and menus save through admin-ajax and the editor through REST.
+new \AnyPressClient\Features\History();
 
 // FluentCart > Offers: the page each product's buyers go to after paying (an offer, a cheaper offer, a thank-you page).
 // On every request, since FluentCart makes the after-payment link on REST and admin-ajax too.
@@ -155,14 +170,15 @@ if (!wp_doing_ajax()) {
     // Help desk, affiliate and community data into Fluent Support, FluentAffiliate and FluentCommunity with their own
     // importers, LearnDash courses into FluentCommunity courses, and a Circle community into FluentCommunity through
     // Circle's Admin API, a Skool group's members from its Members CSV, and a Calendly account into FluentBooking
-    // through Calendly's API: `wp anypress support|affiliate|community|course|circle|skool|calendly|memberpress switch` and the check-* and switch-*
+    // through Calendly's API: `wp anypress support|affiliate|community|course|circle|skool|calendly|surecart|studiocart|armember|form-subscriptions|memberpress switch` and the check-* and switch-*
     // abilities.
-    $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new MemberPressImport()];
+    $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new StudioCartImport(), new ARMemberImport(), new FormSubscriptionsImport(), new MemberPressImport()];
     new ImportAbilities(...$imports);
     if (defined('WP_CLI') && WP_CLI) {
         foreach ($imports as $import) {
             \WP_CLI::add_command('anypress ' . $import->key(), new ImportCommand($import));
         }
+        \WP_CLI::add_command('anypress course grades', new \AnyPressClient\Moving\CourseGradesCommand($imports[3]));
     }
 
     // No self-update: a store's anypress-client comes with its template version, and the store gets a

@@ -34,12 +34,26 @@ class ImportCommand
      * members CSV its admin exports from Skool's Members tab, as WordPress users in one FluentCommunity space or course,
      * tagged in FluentCRM with their answers to the membership questions (rows without an email are skipped). calendly: a Calendly account through
      * Calendly's API: availability schedules, event types as FluentBooking booking types and upcoming bookings.
+     * surecart: a SureCart store through SureCart's own plugin: products and prices as draft FluentCart products,
+     * customers, paid orders with their payments and refunds, and active subscriptions due on their SureCart renewal
+     * date (charging the saved Stripe card when FluentCart's Stripe uses the same Stripe account).
+     * studiocart: a StudioCart shop from its own posts (StudioCart may be switched off): products and payment plans as
+     * draft FluentCart products, customers, paid orders with their payments and refunds, and active Stripe subscriptions
+     * with the same Stripe subscription id, which Stripe keeps charging.
+     * armember: ARMember's members from its own tables (ARMember may be switched off): paid plans as draft FluentCart
+     * products, members as customers, paid payments as orders, and running recurring plans as subscriptions with their
+     * start and next due dates (Stripe ones keep their Stripe subscription id; ones members pay each period are billed
+     * by FluentCart from the next due date; PayPal auto-debit ones stay in ARMember).
+     * form-subscriptions: Fluent Forms' active Stripe subscriptions and their payments into FluentCart, on a draft
+     * product per form, with the same Stripe subscription id, which Stripe keeps charging.
      * memberpress: everyone with an active
      * MemberPress membership into the FluentCommunity space or course for it, tagged in FluentCRM; with --billing, active Stripe
-     * subscriptions move to FluentCart and keep renewing in Stripe; other payments stay.
+     * subscriptions move to FluentCart and keep renewing in Stripe; with --sales, past payments come into FluentCart's
+     * reports as orders.
      *
      * It checks first, holds back email while it runs, then shows what the source holds next to what came across.
-     * The source plugin and its data are never changed. Run it as an administrator (--user=<admin login>).
+     * The source plugin and its data are never changed, except that surecart sets each subscription it moves to end
+     * with its current period in SureCart (see --no-stop-renewals). Run it as an administrator (--user=<admin login>).
      *
      * ## OPTIONS
      *
@@ -58,12 +72,24 @@ class ImportCommand
      * : skool only: the FluentCommunity space or course the members join. Left out, a new private space called
      * "Skool members" is made.
      *
+     * [--mode=<mode>]
+     * : surecart, studiocart and form-subscriptions only: live (the default) or test, which orders to bring across.
+     *
+     * [--[no-]stop-renewals]
+     * : surecart only: set each subscription that moves to end with its current period in SureCart (no refund), so
+     * only FluentCart charges the next renewal; undo sets them to renew again. On by default; --no-stop-renewals
+     * leaves SureCart as it is, for you to cancel them there yourself.
+     *
      * [--map=<pairs>]
      * : memberpress only: which FluentCommunity space or course each membership opens, as
      * <membership id>:<space or course id> pairs separated by commas. A membership left out gets a new private space.
      *
      * [--billing]
      * : memberpress only: also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe.
+     *
+     * [--sales]
+     * : memberpress only: also bring past payments into FluentCart as orders, with their dates, amounts and refunds,
+     * so FluentCart's reports show each membership's sales.
      *
      * [--dry-run]
      * : Only check and report what the switch would do. Changes nothing.
@@ -91,8 +117,14 @@ class ImportCommand
      *     CALENDLY_API_TOKEN=... wp anypress calendly switch --user=admin
      *     wp anypress skool switch --user=admin --file=members.csv --dry-run
      *     wp anypress skool switch --user=admin --file=members.csv --space=12
+     *     wp anypress surecart switch --user=admin --mode=test --dry-run
+     *     wp anypress surecart switch --user=admin --no-stop-renewals
+     *     wp anypress studiocart switch --user=admin --dry-run
+     *     wp anypress armember switch --user=admin --dry-run
+     *     wp anypress form-subscriptions switch --user=admin --mode=test
      *     wp anypress memberpress switch --user=admin --map=12:5,14:9
      *     wp anypress memberpress switch --user=admin --billing --dry-run
+     *     wp anypress memberpress switch --user=admin --sales --billing
      *
      * @subcommand switch
      */
@@ -118,9 +150,16 @@ class ImportCommand
             $map[(int) $membership] = (int) $space;
         }
         $billing = (bool) WP_CLI\Utils\get_flag_value($assoc_args, 'billing', false);
+        $sales = (bool) WP_CLI\Utils\get_flag_value($assoc_args, 'sales', false);
         $csv = self::csv((string) WP_CLI\Utils\get_flag_value($assoc_args, 'file', ''));
         $space = (int) WP_CLI\Utils\get_flag_value($assoc_args, 'space', 0);
-        $this->import->configure(array_intersect_key(['token' => $token, 'map' => $map, 'billing' => $billing, 'csv' => $csv, 'space' => $space], $this->import->inputs()));
+        $mode = (string) WP_CLI\Utils\get_flag_value($assoc_args, 'mode', 'live');
+        $stop_renewals = (bool) WP_CLI\Utils\get_flag_value($assoc_args, 'stop-renewals', true);
+        $modes = (array) ($this->import->inputs()['mode']['enum'] ?? []);
+        if ($modes && !in_array($mode, $modes, true)) {
+            WP_CLI::error(sprintf('--mode must be one of: %s.', implode(', ', $modes)));
+        }
+        $this->import->configure(array_intersect_key(['token' => $token, 'map' => $map, 'billing' => $billing, 'sales' => $sales, 'csv' => $csv, 'space' => $space, 'mode' => $mode, 'stop_renewals' => $stop_renewals], $this->import->inputs()));
         $report = $undo ? $this->import->undo($dry_run) : $this->import->run($dry_run, $from);
         if (is_wp_error($report)) {
             $data = $report->get_error_data();

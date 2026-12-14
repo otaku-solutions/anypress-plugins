@@ -34,7 +34,7 @@ const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9406);
 const SERVE = process.argv.includes('--serve');
 const SITE_TYPE = 'community';
-const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.13.0';
+const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 const FLUENT_CRM = process.env.FLUENT_CRM || '3.3.1';
 const CSV = readFileSync(resolve(HERE, 'skool/members.csv'), 'utf8');
 const USER_TOKEN = randomBytes(24).toString('hex');
@@ -52,7 +52,10 @@ const blueprint = {
     features: { networking: true },
     steps: [
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true } },
-        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar' } },
+        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar' } },
+        { step: 'writeFile', path: '/wordpress/wp-cli.yml', data: 'require:\n  - /tmp/wp-cli-no-pager.php\n' },
+        // WP-CLI 3 looks for a pager with `command -v less`, which crashes Playground's PHP: help prints as it is.
+        { step: 'writeFile', path: '/tmp/wp-cli-no-pager.php', data: "<?php putenv('PAGER=');\n" },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-community.${FLUENT_COMMUNITY}.zip` }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-crm.${FLUENT_CRM}.zip` }, options: { activate: true } },
@@ -207,7 +210,7 @@ await check('with the file the check counts members, rows without an email, repe
     expect(p.warnings.some((w) => w.includes('2 members have no email') && w.includes('rows 5, 7')), short(p.warnings));
     expect(p.warnings.some((w) => w.includes('1 email is in the file more than once')), short(p.warnings));
     expect(p.warnings.some((w) => w.includes('Invited By, JoinedDate, Tier, LTV')), short(p.warnings));
-    expect(res.data.lost.some((l) => l.includes('classroom') && l.includes('rebuilt') && l.includes('anypress.io/care')), short(res.data.lost));
+    expect(res.data.lost.some((l) => l.includes('classroom') && l.includes('rebuilt')) && !res.data.lost.some((l) => l.includes('anypress.io/care')), short(res.data.lost));
     const now = await state();
     expect(now.spaces.length === 0 && now.users['grace@anypress.example'] === null, short(now));
 });

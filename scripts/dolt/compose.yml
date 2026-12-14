@@ -1,0 +1,43 @@
+# AnyPress Client's History on a Dolt database: WordPress 7.1 (PHP 8.3) with the client from this checkout, Dolt in
+# place of MariaDB, and WP-CLI to drive it. Used by history-check.sh.
+services:
+  db:
+    image: dolthub/dolt-sql-server:${DOLT_VERSION:-2.7.9}
+    environment:
+      DOLT_ROOT_PASSWORD: check-root
+      DOLT_ROOT_HOST: '%'
+      DOLT_DATABASE: wordpress
+    healthcheck:
+      test: ["CMD", "dolt", "--host", "127.0.0.1", "--port", "3306", "--no-tls", "-u", "root", "-p", "check-root", "sql", "-q", "select 1"]
+      interval: 3s
+      retries: 40
+  wp:
+    image: wordpress:7.1-php8.3-fpm
+    depends_on:
+      db: { condition: service_healthy }
+    environment: &env
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: root
+      WORDPRESS_DB_PASSWORD: check-root
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_CONFIG_EXTRA: define('ANYPRESS_HISTORY', true);
+    volumes:
+      - html:/var/www/html
+      - ../../packages/anypress-client:/var/www/html/wp-content/plugins/anypress-client:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/var/www/html/wp-config.php"]
+      interval: 2s
+      retries: 60
+  cli:
+    image: wordpress:cli-php8.3
+    user: "33:33"
+    depends_on:
+      wp: { condition: service_healthy }
+    environment: *env
+    volumes:
+      - html:/var/www/html
+      - ../../packages/anypress-client:/var/www/html/wp-content/plugins/anypress-client:ro
+      - ./check.php:/check.php:ro
+    entrypoint: ["sleep", "infinity"]
+volumes:
+  html:

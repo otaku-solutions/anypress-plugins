@@ -1,6 +1,6 @@
 // End-to-end test of the forms switch's Gravity Forms source (`wp anypress forms switch` and the check-forms /
 // switch-forms abilities) on WordPress Playground: a website about to move in, with the AnyPress theme, Fluent Forms at
-// the store template's version and AnyPress Client from this checkout (or AnyPress Move, which carries the same code).
+// the store template's version and AnyPress Client from this checkout (or Otaku Migration for Fluent, which carries the same code).
 // It is not set up as a store: on a store, AnyPress Client keeps only the site type's plugins on, so Gravity Forms
 // (needed while its forms are read) is switched off. The forms switch runs on the website before it moves in, as in
 // forms.mjs.
@@ -53,7 +53,10 @@ const blueprint = {
     features: { networking: true },
     steps: [
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true } },
-        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar' } },
+        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar' } },
+        { step: 'writeFile', path: '/wordpress/wp-cli.yml', data: 'require:\n  - /tmp/wp-cli-no-pager.php\n' },
+        // WP-CLI 3 looks for a pager with `command -v less`, which crashes Playground's PHP: help prints as it is.
+        { step: 'writeFile', path: '/tmp/wp-cli-no-pager.php', data: "<?php putenv('PAGER=');\n" },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluentform.${FLUENT_FORMS}.zip` }, options: { activate: true } },
         { step: 'mkdir', path: '/wordpress/wp-content/plugins/gravityforms' },
