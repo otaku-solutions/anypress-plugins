@@ -116,7 +116,6 @@ class BbPressImport extends NativeImport
         // spaces, never from id ranges, so nothing written elsewhere in FluentCommunity meanwhile is touched. Each is
         // saved as soon as it exists, so a run that stops half way can still be undone.
         $added = ['groups' => [], 'spaces' => [], 'topics' => [], 'profiles' => [], 'skipped' => 0, 'fixed' => []];
-        $profiles_before = array_flip(self::profile_ids());
         $save = function () use (&$added, $state) {
             update_option($this->option(), array_merge($state, $added), false);
         };
@@ -213,9 +212,12 @@ class BbPressImport extends NativeImport
         foreach (array_keys($members) as $user_id) {
             $user = User::find($user_id);
             if ($user) {
+                // Checked right before the sync, so a profile the member made meanwhile stays theirs.
+                $had = self::rows('fcom_xprofile')->where('user_id', $user_id)->exists();
                 $user->syncXProfile();
-                if (!isset($profiles_before[$user_id])) {
+                if (!$had) {
                     $added['profiles'][] = (int) $user_id;
+                    $save();
                 }
             }
         }
