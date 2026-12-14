@@ -170,6 +170,9 @@ $cat = $forum('Community', 0, ['forum_type' => 'category']);
 $general = $forum('General', $cat);
 $lounge = $forum('Members Lounge', $cat, [], bbp_get_private_status_id());
 $staff = $forum('Staff Room', 0, ['status' => 'closed'], bbp_get_hidden_status_id());
+// An open, published forum in a hidden, closed category: it takes the category's privacy and closed rule.
+$archive = $forum('Archive', 0, ['forum_type' => 'category', 'status' => 'closed'], bbp_get_hidden_status_id());
+$forum('Old News', $archive);
 $topic = fn ($forum, $by, $title, $text, $date, $status = 'publish') => bbp_insert_topic(['post_parent' => $forum, 'post_author' => $by, 'post_title' => $title, 'post_content' => $text, 'post_date' => $date, 'post_status' => $status], ['forum_id' => $forum]);
 $reply = fn ($forum, $topic, $by, $text, $date, $to = 0) => bbp_insert_reply(['post_parent' => $topic, 'post_author' => $by, 'post_content' => $text, 'post_date' => $date], ['forum_id' => $forum, 'topic_id' => $topic, 'reply_to' => $to]);
 $welcome = $topic($general, $u['grace'], 'Welcome to the forums', "Say <strong>hello</strong> here.\n\nSecond paragraph.<script>alert(1)</script>", '2024-02-01 09:00:00');
@@ -223,14 +226,14 @@ await check('the check finds bbPress with it on, and counts its live forums, top
     const res = await ability('check-bbpress', {}, { method: 'GET' });
     const p = res.data.preflight;
     expect(res.status === 200 && p.ready, short(res));
-    expect(JSON.stringify(p.sources.bbpress.counts) === JSON.stringify({ forums: 3, topics: 4, replies: 5 }), short(p.sources));
+    expect(JSON.stringify(p.sources.bbpress.counts) === JSON.stringify({ forums: 4, topics: 4, replies: 5 }), short(p.sources));
 });
 
 await check('bbPress switched off, the check still finds its forums, warns about pending and spam posts, and changes nothing', async () => {
     await php(`deactivate_plugins('bbpress/bbpress.php'); echo '[]';`);
     const res = await ability('check-bbpress', {}, { method: 'GET' });
     const p = res.data.preflight;
-    expect(res.status === 200 && p.ready && JSON.stringify(p.sources.bbpress.counts) === JSON.stringify({ forums: 3, topics: 4, replies: 5 }), short(res));
+    expect(res.status === 200 && p.ready && JSON.stringify(p.sources.bbpress.counts) === JSON.stringify({ forums: 4, topics: 4, replies: 5 }), short(res));
     expect(p.warnings.some((w) => w.startsWith('1 topics and 1 replies are pending, spam or in the trash')), short(p.warnings));
     expect(res.data.lost.some((l) => l.startsWith('Topic subscriptions')), short(res.data.lost));
     const now = await state();
@@ -247,7 +250,7 @@ await check('the switch brings the forums across', async () => {
     const res = await ability('switch-bbpress', {});
     report = res.data;
     expect(res.status === 200 && report.dry_run === false, short(res));
-    expect(row(report, 'forums').added === 3 && row(report, 'topics').added === 4 && row(report, 'replies').added === 5 && row(report, 'replies').missing === 0, short(report.compare));
+    expect(row(report, 'forums').added === 4 && row(report, 'topics').added === 4 && row(report, 'replies').added === 5 && row(report, 'replies').missing === 0, short(report.compare));
     expect(report.fixed.some((f) => f.includes('guest')) && report.fixed.some((f) => f.includes('blocked in bbPress')), short(report.fixed));
 });
 
@@ -255,11 +258,12 @@ let after;
 const id = (login) => seed.users[login];
 await check('categories are space groups; forums are spaces with their privacy, closed rule, moderators and members', async () => {
     after = await state();
-    const [general, lounge, staff] = after.spaces;
-    expect(after.groups.join() === 'Community' && after.spaces.length === 3, short([after.groups, after.spaces]));
+    const [general, lounge, staff, old] = after.spaces;
+    expect(after.groups.join() === 'Community,Archive' && after.spaces.length === 4, short([after.groups, after.spaces]));
     expect(general.title === 'General' && general.privacy === 'public' && general.grp === 'Community' && general.settings.restricted_post_only === 'no' && general.description === 'About General', short(general));
     expect(lounge.title === 'Members Lounge' && lounge.privacy === 'private' && lounge.grp === 'Community', short(lounge));
     expect(staff.title === 'Staff Room' && staff.privacy === 'secret' && staff.grp === null && staff.settings.restricted_post_only === 'yes', short(staff));
+    expect(old.title === 'Old News' && old.privacy === 'secret' && old.grp === 'Archive' && old.settings.restricted_post_only === 'yes', short(old));
     expect(JSON.stringify(general.members) === JSON.stringify([{ who: 'ada', role: 'member' }, { who: 'alan', role: 'member' }, { who: 'grace', role: 'moderator' }]), short(general.members));
     expect(JSON.stringify(lounge.members) === JSON.stringify([{ who: 'alan', role: 'member' }, { who: 'bob', role: 'member' }]), short(lounge.members));
     expect(JSON.stringify(staff.members) === JSON.stringify([{ who: 'grace', role: 'member' }]), short(staff.members));
@@ -302,7 +306,7 @@ await check('it runs once', async () => {
 
 await check('undo takes out only what the switch added', async () => {
     const dry = await wp('wp anypress bbpress switch --user=admin --undo --dry-run --format=json');
-    expect(dry.removed.spaces === 3 && dry.removed.groups === 1 && dry.removed.posts === 4 && dry.removed.comments === 5 && dry.removed.topics === 3 && dry.removed.reactions === 1, short(dry));
+    expect(dry.removed.spaces === 4 && dry.removed.groups === 2 && dry.removed.posts === 4 && dry.removed.comments === 5 && dry.removed.topics === 3 && dry.removed.reactions === 1, short(dry));
     const res = await ability('switch-bbpress', { undo: true });
     expect(res.status === 200 && res.data.undo, short(res));
     const now = await state();
@@ -312,7 +316,7 @@ await check('undo takes out only what the switch added', async () => {
 
 await check('the command runs it again', async () => {
     const res = await wp('wp anypress bbpress switch --user=admin --format=json');
-    expect(row(res, 'topics').added === 4 && row(res, 'forums').added === 3 && row(res, 'replies').added === 5, short(res.compare));
+    expect(row(res, 'topics').added === 4 && row(res, 'forums').added === 4 && row(res, 'replies').added === 5, short(res.compare));
     const now = await state();
     expect(now.mail === 0 && now.bbpress_rows === seed.bbpress_rows, short(now));
 });

@@ -302,7 +302,7 @@ FluentCommunity's importer makes every BuddyPress group membership an active mem
 
 The source plugin and its data are never changed: none of the importers' "delete the source" steps is called. Running a switch again is refused until it is undone. Undo deletes what the switch added (tickets, replies, attachments, the inbox it made and the people only those tickets name; the FluentAffiliate rows; the FluentCommunity spaces, members, posts, comments, reactions, media and new profiles) and the marks the importers leave so they can skip what they already brought across.
 
-What doesn't come across: ticket tags, products and custom fields, and the help desk's settings, templates and canned replies; affiliate program settings, and creatives (FluentAffiliate Pro); private messages, friendships, forums and extended profile fields. Help Scout, Zendesk and Freshdesk need an API key and come in through Fluent Support's own import screen. bbPress, PeepSo, wpForo and Ultimate Member, and WP Support Plus, KB Support, YITH WooCommerce Affiliates, Affiliate for WooCommerce and Easy Affiliate, are named in the check when active: the Fluent plugins have no importer for them.
+What doesn't come across: ticket tags, products and custom fields, and the help desk's settings, templates and canned replies; affiliate program settings, and creatives (FluentAffiliate Pro); private messages, friendships, forums and extended profile fields. Help Scout, Zendesk and Freshdesk need an API key and come in through Fluent Support's own import screen. PeepSo, wpForo and Ultimate Member, and WP Support Plus, KB Support, YITH WooCommerce Affiliates, Affiliate for WooCommerce and Easy Affiliate, are named in the check when active: the Fluent plugins have no importer for them.
 
 What each switch added is kept in the `anypress_client_<switch>_import` option (not autoloaded). Sources: `src/Moving/NativeImport.php`, `src/Moving/SupportImport.php`, `src/Moving/AffiliateImport.php`, `src/Moving/CommunityImport.php`, `src/Moving/ImportCommand.php`, `src/Moving/ImportAbilities.php`. Tested end to end with Awesome Support, SliceWP and BuddyPress by `scripts/playground/moving.mjs` (`npm run moving`).
 
@@ -378,16 +378,16 @@ The abilities are `anypress/check-bbpress` and `anypress/switch-bbpress` (`{"und
 | bbPress | FluentCommunity |
 |---|---|
 | A category | A space group with the same name. |
-| A forum | A space in the group of the category it sits in, with its description. A public forum is public, a private one private, a hidden one secret. In a closed forum only admins and moderators can post. |
+| A forum | A space in the group of the category it sits in, with its description. A public forum is public, a private one private, a hidden one secret; a forum inside a private or hidden forum or category is at least as closed. In a closed forum, or one inside a closed category, only admins and moderators can post. |
 | A forum's moderators | Moderators of the space. |
 | Topic and reply authors, forum subscribers | Members of the space, with a community profile. Members bbPress blocked stay out; their posts still come across. |
 | A published or closed topic | A post with the same title, text (made safe), author, date and tags (as topics). A sticky or super sticky topic stays pinned; a closed one takes no new comments. |
-| A published reply | A comment, by the same person on the same date. FluentCommunity shows one level of replies, so a reply to a reply goes under the reply it belongs to. A guest's reply is shown as the admin's, with "Posted by" and the guest's name at the top. |
+| A published reply | A comment, by the same person on the same date. FluentCommunity shows one level of replies, so every reply in a thread of replies goes under the reply that started it (for A, B answering A and C answering B, both B and C sit under A). A guest's reply is shown as the admin's, with "Posted by" and the guest's name at the top. |
 | A favourite | A bookmark. |
 
 What doesn't come across: topic subscriptions and bbPress's reply emails (FluentCommunity has its own, and members choose their email settings there); pending, spam and trashed topics and replies (the check counts them), edit history and revision logs; site-wide forum roles; files from attachment add-ons (the links stay in the text), signatures and other add-on data; bbPress's shortcodes, widgets and forum pages.
 
-Undo deletes what the switch made: spaces, space groups, topics, posts, comments, members, bookmarks and the community profiles made for the members. Sources: `src/Moving/BbPressImport.php` (on `NativeImport`). Tested end to end on a store of the community site type, with the FluentCommunity the store template installs and bbPress from wordpress.org, by `scripts/playground/bbpress.mjs` (`npm run bbpress`).
+Undo deletes what the switch made, by what it recorded and never by id range: its spaces with the posts, comments, members and bookmarks in them, its space groups and topics, and the community profiles it made for members. Subscriptions, favourites and moderators are read wherever bbPress's engagements setting keeps them (post meta, or each user's list on sites upgraded from bbPress 2.5). Sources: `src/Moving/BbPressImport.php` (on `NativeImport`). Tested end to end on a store of the community site type, with the FluentCommunity the store template installs and bbPress from wordpress.org, by `scripts/playground/bbpress.mjs` (`npm run bbpress`).
 
 ## Moving a Circle Community
 

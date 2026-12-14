@@ -22,16 +22,11 @@ use FluentCommunity\Modules\Migrations\Helpers\BPMigratorHelper;
  */
 class BbPressImport extends NativeImport
 {
-    /** FluentCommunity's tables (without the prefix) whose new rows undo removes by id range. */
-    private const RANGES = [
-        'members' => 'fcom_space_user',
-        'posts' => 'fcom_posts',
-        'comments' => 'fcom_post_comments',
-        'reactions' => 'fcom_post_reactions',
-    ];
     private const NOT_COURSE = "type NOT IN ('course_section', 'course_lesson')";
     /** bbPress's forum visibility (its post status) => FluentCommunity's space privacy. */
     private const PRIVACY = ['publish' => 'public', 'private' => 'private', 'hidden' => 'secret'];
+    /** FluentCommunity's privacy levels, least to most closed. */
+    private const CLOSED = ['public' => 0, 'private' => 1, 'secret' => 2];
     /** Topics that are live in bbPress: open or closed (bbPress's own "closed" status). */
     private const TOPIC_STATUSES = ['publish', 'closed'];
 
@@ -117,11 +112,11 @@ class BbPressImport extends NativeImport
     protected function import(string $source, array $before): array
     {
         $state = $this->state();
-        $added = ['from' => [], 'groups' => [], 'spaces' => [], 'topics' => [], 'skipped' => 0, 'fixed' => []];
-        foreach (self::RANGES as $key => $table) {
-            $added['from'][$key] = self::max_id($table);
-        }
-        $added['profiles_before'] = self::profile_ids();
+        // Undo works from what this run made (its space groups, spaces, topics and profiles) and what sits in those
+        // spaces, never from id ranges, so nothing written elsewhere in FluentCommunity meanwhile is touched. Each is
+        // saved as soon as it exists, so a run that stops half way can still be undone.
+        $added = ['groups' => [], 'spaces' => [], 'topics' => [], 'profiles' => [], 'skipped' => 0, 'fixed' => []];
+        $profiles_before = array_flip(self::profile_ids());
         $save = function () use (&$added, $state) {
             update_option($this->option(), array_merge($state, $added), false);
         };
@@ -143,8 +138,8 @@ class BbPressImport extends NativeImport
             ]);
             $groups[$id] = (int) $made->id;
             $added['groups'][] = (int) $made->id;
+            $save();
         }
-        $save();
 
         $spaces = [];
         $serials = [];
@@ -157,22 +152,22 @@ class BbPressImport extends NativeImport
             $made = Space::create([
                 'title' => sanitize_text_field($forum->post_title),
                 'slug' => self::space_slug('fcom_spaces', $forum->post_name ?: $forum->post_title, 'space'),
-                'privacy' => self::PRIVACY[$forum->post_status] ?? 'public',
+                'privacy' => self::privacy($forum, $forums),
                 'description' => sanitize_textarea_field(wp_strip_all_tags($forum->post_content)),
-                // A closed bbPress forum takes no new topics: only its moderators and admins post there.
-                'settings' => ['restricted_post_only' => get_post_meta($id, '_bbp_status', true) === 'closed' ? 'yes' : 'no'],
+                // A closed bbPress forum, or one in a closed category, takes no new topics: only its moderators and
+                // admins post there.
+                'settings' => ['restricted_post_only' => self::closed($forum, $forums) ? 'yes' : 'no'],
                 'parent_id' => $parent,
                 'serial' => $serials[$parent ?? 0],
             ]);
             $spaces[$id] = $made;
             $added['spaces'][] = (int) $made->id;
+            $save();
         }
-        $save();
 
         $topics = self::topics(array_keys($spaces));
         $replies = self::replies(array_keys($topics));
-        $terms = $this->import_tags($topics, $spaces, $added);
-        $save();
+        $terms = $this->import_tags($topics, $spaces, $added, $save);
 
         $members = [];
         $super = array_map('intval', (array) get_option('_bbp_super_sticky_topics', []));
@@ -219,6 +214,9 @@ class BbPressImport extends NativeImport
             $user = User::find($user_id);
             if ($user) {
                 $user->syncXProfile();
+                if (!isset($profiles_before[$user_id])) {
+                    $added['profiles'][] = (int) $user_id;
+                }
             }
         }
 
@@ -231,10 +229,6 @@ class BbPressImport extends NativeImport
             /* translators: %d: a number of members. */
             $added['fixed'][] = sprintf(_n('%d member blocked in bbPress keeps their posts but wasn\'t made a space member.', '%d members blocked in bbPress keep their posts but weren\'t made space members.', count($blocked), 'anypress-client'), count($blocked));
         }
-        $added['upto'] = [];
-        foreach (self::RANGES as $key => $table) {
-            $added['upto'][$key] = self::max_id($table);
-        }
 
         return $added;
     }
@@ -244,9 +238,10 @@ class BbPressImport extends NativeImport
      *
      * @param \WP_Post[] $topics bbPress topic id => topic.
      * @param Space[]    $spaces bbPress forum id => the new space.
+     * @param callable   $save   Saves $added, after each topic made.
      * @return array bbPress topic id => its FluentCommunity topic ids.
      */
-    private function import_tags(array $topics, array $spaces, array &$added): array
+    private function import_tags(array $topics, array $spaces, array &$added, callable $save): array
     {
         self::tag_taxonomy();
         $made = [];
@@ -266,6 +261,7 @@ class BbPressImport extends NativeImport
                     ]);
                     $made[$tag->term_id] = (int) $term->id;
                     $added['topics'][] = (int) $term->id;
+                    $save();
                 }
                 $by_topic[$topic_id][] = $made[$tag->term_id];
                 $by_space[(int) $topic->post_parent][$made[$tag->term_id]] = true;
@@ -327,6 +323,7 @@ class BbPressImport extends NativeImport
     private function import_replies(array $replies, array $feeds): int
     {
         $made = [];
+        $tops = [];
         $skipped = 0;
         foreach ($replies as $id => $reply) {
             $feed = $feeds[(int) $reply->post_parent] ?? null;
@@ -347,7 +344,6 @@ class BbPressImport extends NativeImport
             $row->fill(array_filter([
                 'user_id' => $this->author($reply),
                 'post_id' => $feed->id,
-                'parent_id' => $top !== $id ? ($made[$top] ?? null) : null,
                 'message' => BPMigratorHelper::toMarkdown($html),
                 'message_rendered' => $html,
                 'type' => 'comment',
@@ -356,7 +352,15 @@ class BbPressImport extends NativeImport
             $row->created_at = $reply->post_date;
             $row->updated_at = $reply->post_modified ?: $reply->post_date;
             $row->save();
-            $made[$id] = (int) $row->id;
+            $made[$id] = $row;
+            $tops[$id] = $top;
+        }
+        // Parents are set once every comment exists: a reply can point at a reply with a higher id (an edited one).
+        foreach ($tops as $id => $top) {
+            if ($top !== $id && isset($made[$top])) {
+                $made[$id]->parent_id = $made[$top]->id;
+                $made[$id]->save();
+            }
         }
 
         return $skipped;
@@ -468,10 +472,99 @@ class BbPressImport extends NativeImport
         ]);
     }
 
-    /** The users bbPress lists on a forum or topic under one of its keys (moderators, subscribers, favourites). */
+    /**
+     * The users bbPress lists on a forum or topic under one of its keys (moderators, subscribers, favourites), from
+     * wherever its engagements setting keeps them: post meta (bbPress 2.6's own), a comma list in each user's options
+     * (sites upgraded from 2.5 may keep that) or terms. Read without bbPress's functions, so with bbPress off too.
+     */
     private static function users_of(int $object_id, string $key): array
     {
-        return array_values(array_unique(array_filter(array_map('intval', (array) get_post_meta($object_id, $key)))));
+        $strategy = (string) get_option('_bbp_engagements_strategy', 'meta');
+        if ($strategy === 'user') {
+            $ids = [];
+            foreach (self::user_lists($key, $object_id) as $user_id => $objects) {
+                if (in_array($object_id, $objects, true)) {
+                    $ids[] = $user_id;
+                }
+            }
+        } elseif ($strategy === 'term') {
+            $taxonomy = $key . '_post';
+            if (!taxonomy_exists($taxonomy)) {
+                register_taxonomy($taxonomy, 'user', ['public' => false, 'rewrite' => false, 'query_var' => false]);
+            }
+            $names = wp_get_object_terms($object_id, $taxonomy, ['fields' => 'names']);
+            $ids = is_wp_error($names) ? [] : array_map(fn ($name) => preg_match('/_user_id_(\d+)$/', $name, $m) ? (int) $m[1] : 0, $names);
+        } else {
+            $ids = array_map('intval', (array) get_post_meta($object_id, $key));
+        }
+
+        return array_values(array_unique(array_filter($ids)));
+    }
+
+    /**
+     * bbPress 2.5's way: each user's option holds a comma list of ids (favourites, topic subscriptions, forum
+     * subscriptions, or "<key>s"). Read once per key.
+     *
+     * @return array<int, int[]> user id => the forum or topic ids in their list.
+     */
+    private static function user_lists(string $key, int $object_id): array
+    {
+        static $lists = [];
+        if ($key === '_bbp_favorite') {
+            $option = '_bbp_favorites';
+        } elseif ($key === '_bbp_subscription') {
+            $option = get_post_type($object_id) === 'forum' ? '_bbp_forum_subscriptions' : '_bbp_subscriptions';
+        } else {
+            $option = $key . 's';
+        }
+        if (!isset($lists[$option])) {
+            $lists[$option] = [];
+            $meta_key = $GLOBALS['wpdb']->get_blog_prefix() . $option;
+            foreach (get_users(['meta_key' => $meta_key, 'meta_compare' => 'EXISTS', 'fields' => 'ID']) as $user_id) {
+                $lists[$option][(int) $user_id] = array_map('intval', array_filter(explode(',', (string) get_user_option($option, (int) $user_id))));
+            }
+        }
+
+        return $lists[$option];
+    }
+
+    /** A forum's privacy: its own, or a private or hidden forum or category above it, whichever is most closed. */
+    private static function privacy(\WP_Post $forum, array $forums): string
+    {
+        $privacy = 'public';
+        foreach (self::with_ancestors($forum, $forums) as $item) {
+            $own = self::PRIVACY[$item->post_status] ?? 'public';
+            if (self::CLOSED[$own] > self::CLOSED[$privacy]) {
+                $privacy = $own;
+            }
+        }
+
+        return $privacy;
+    }
+
+    /** Whether a forum, or a forum or category above it, is closed to new topics. */
+    private static function closed(\WP_Post $forum, array $forums): bool
+    {
+        foreach (self::with_ancestors($forum, $forums) as $item) {
+            if (get_post_meta($item->ID, '_bbp_status', true) === 'closed') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return \WP_Post[] The forum, then each live forum and category above it. */
+    private static function with_ancestors(\WP_Post $forum, array $forums): array
+    {
+        $chain = [$forum];
+        $parent = (int) $forum->post_parent;
+        for ($guard = 0; $parent && isset($forums[$parent]) && $guard < 50; $guard++) {
+            $chain[] = $forums[$parent];
+            $parent = (int) $forums[$parent]->post_parent;
+        }
+
+        return $chain;
     }
 
     /** Whether bbPress blocked this member (its "Blocked" forum role). */
@@ -497,29 +590,37 @@ class BbPressImport extends NativeImport
 
     protected function remove(array $state, bool $dry_run): array
     {
-        $from = (array) ($state['from'] ?? []);
-        $upto = (array) ($state['upto'] ?? []);
-        $removed = [];
-        $first_post = (int) ($from['posts'] ?? 0);
-        $last_post = (int) ($upto['posts'] ?? self::max_id('fcom_posts'));
-        if (!$dry_run && $last_post > $first_post) {
-            // The posts' topics: FluentCommunity keeps them in a table with no model of its own, so through its query builder.
-            fluentCommunityApp('db')->table('fcom_term_feed')->where('post_id', '>', $first_post)->where('post_id', '<=', $last_post)->delete();
-        }
-        foreach (self::RANGES as $key => $table) {
-            $removed[$key] = self::delete_range($table, (int) ($from[$key] ?? 0), (int) ($upto[$key] ?? self::max_id($table)), $dry_run, 'id', $key === 'posts' ? self::NOT_COURSE : '');
-        }
+        // Only what this run made: its spaces with everything in them, its space groups, topics and profiles.
         $spaces = array_map('intval', (array) ($state['spaces'] ?? []));
+        $posts = [];
+        $comments = [];
+        if ($spaces && self::table_exists('fcom_posts')) {
+            $posts = array_map('intval', self::rows('fcom_posts', self::NOT_COURSE)->whereIn('space_id', $spaces)->pluck('id')->all());
+        }
+        if ($posts) {
+            foreach (array_chunk($posts, 500) as $chunk) {
+                $comments = array_merge($comments, array_map('intval', self::rows('fcom_post_comments')->whereIn('post_id', $chunk)->pluck('id')->all()));
+            }
+        }
+        $removed = [];
+        $removed['members'] = self::delete_in('fcom_space_user', 'space_id', $spaces, $dry_run);
+        $removed['reactions'] = self::delete_in('fcom_post_reactions', 'object_id', $posts, $dry_run, "object_type = 'feed'")
+            + self::delete_in('fcom_post_reactions', 'object_id', $comments, $dry_run, "object_type = 'comment'");
+        $removed['comments'] = self::delete_in('fcom_post_comments', 'id', $comments, $dry_run);
+        if (!$dry_run) {
+            // The posts' topics: FluentCommunity keeps them in a table with no model of its own, so through its query builder.
+            foreach (array_chunk($posts, 500) as $chunk) {
+                fluentCommunityApp('db')->table('fcom_term_feed')->whereIn('post_id', $chunk)->delete();
+            }
+        }
+        $removed['posts'] = self::delete_in('fcom_posts', 'id', $posts, $dry_run);
         $removed['spaces'] = self::delete_in('fcom_spaces', 'id', $spaces, $dry_run, "type = 'community'");
         $removed['groups'] = self::delete_in('fcom_spaces', 'id', (array) ($state['groups'] ?? []), $dry_run, "type = 'space_group'");
         if ($spaces && !$dry_run) {
             self::rows('fcom_meta', "object_type = 'term_space_relation'")->whereIn('meta_key', array_map('strval', $spaces))->delete();
         }
         $removed['topics'] = self::delete_in('fcom_terms', 'id', (array) ($state['topics'] ?? []), $dry_run, "taxonomy_name = 'post_topic'");
-        if (isset($state['profiles_before'])) {
-            $made = array_diff(self::profile_ids(), array_map('intval', (array) $state['profiles_before']));
-            $removed['profiles'] = self::delete_in('fcom_xprofile', 'user_id', $made, $dry_run);
-        }
+        $removed['profiles'] = self::delete_in('fcom_xprofile', 'user_id', (array) ($state['profiles'] ?? []), $dry_run);
         if (!$dry_run) {
             wp_cache_delete('fluent_community_post_topics', 'fluent_community');
         }
