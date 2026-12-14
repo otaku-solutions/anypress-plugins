@@ -519,9 +519,12 @@ class BbPressImport extends NativeImport
         }
         if (!isset($lists[$option])) {
             $lists[$option] = [];
-            $meta_key = $GLOBALS['wpdb']->get_blog_prefix() . $option;
-            foreach (get_users(['meta_key' => $meta_key, 'meta_compare' => 'EXISTS', 'fields' => 'ID']) as $user_id) {
-                $lists[$option][(int) $user_id] = array_map('intval', array_filter(explode(',', (string) get_user_option($option, (int) $user_id))));
+            // Each user's own option, read through WordPress's user cache (no query on the option's value).
+            foreach (get_users(['fields' => 'ID']) as $user_id) {
+                $list = (string) get_user_option($option, (int) $user_id);
+                if ($list !== '') {
+                    $lists[$option][(int) $user_id] = array_map('intval', array_filter(explode(',', $list)));
+                }
             }
         }
 
