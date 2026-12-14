@@ -332,6 +332,14 @@ await check('paid payments are orders on their own dates, with their gateway and
     expect(b1 && b1.total === 20000 && b1.method === 'offline_payment' && b1.title === 'ARMember (PayPal)' && b1.charges[0] === 'PAYPAL-BOB', short(b1));
     const t1 = note(seed.t1);
     expect(t1 && t1.total === 500 && t1.date === '2026-03-03 11:58:00', short(t1));
+    // On a UTC-8 site, an IPN that came 9 hours late (paid 03:00 UTC, logged 04:00 site time = 12:00 UTC) keeps PayPal's
+    // UTC time, an on-time one too, and only a date after the log was made (which the IPN never writes) is read as site time.
+    const late = await php(`add_filter('pre_option_timezone_string', fn () => 'America/Los_Angeles');
+        $at = new ReflectionMethod(\\AnyPressClient\\Moving\\ARMemberImport::class, 'paid_at');
+        $log = fn ($paid, $made) => (object) ['arm_payment_gateway' => 'paypal', 'arm_payment_date' => $paid, 'arm_created_date' => $made];
+        $out = [$at->invoke(null, $log('2026-03-03 03:00:00', '2026-03-03 04:00:00')), $at->invoke(null, $log('2026-03-03 04:00:00', '2026-03-03 04:00:00')), $at->invoke(null, $log('2026-03-03 13:00:00', '2026-03-03 04:00:00'))];
+        echo json_encode($out);`);
+    expect(JSON.stringify(late) === JSON.stringify(['2026-03-03 03:00:00', '2026-03-03 04:00:00', '2026-03-03 21:00:00']), short(late));
     const e1 = note(seed.e1);
     expect(e1 && e1.type === 'payment' && e1.total === 9900 && e1.title === 'ARMember (Bank Transfer)' && e1.items[0].type === 'onetime', short(e1));
     expect(note(seed.d1) && !after.orders.some((o) => o.customer === 'zed@anypress.example'), 'dave\'s payment missing, or the unpaid one came across');

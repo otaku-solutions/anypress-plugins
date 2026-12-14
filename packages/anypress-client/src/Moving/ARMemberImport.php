@@ -762,16 +762,18 @@ class ARMemberImport extends NativeImport
     {
         $date = (string) $log->arm_payment_date;
         $local = get_gmt_from_date($date) ?: gmdate('Y-m-d H:i:s');
-        $created = !empty($log->arm_created_date) && strpos((string) $log->arm_created_date, '1970-') !== 0 ? get_gmt_from_date((string) $log->arm_created_date) : '';
-        if ((string) $log->arm_payment_gateway !== 'paypal' || $created === '' || strtotime($date . ' UTC') === false) {
+        if ((string) $log->arm_payment_gateway !== 'paypal' || strtotime($date . ' UTC') === false) {
             return $local;
         }
-        // PayPal's IPN writes PayPal's time in UTC, other PayPal paths the site's clock. A payment comes before ARMember
-        // logs it, so take the reading that is not after the log was made and closest to it.
-        $readings = array_filter([$date, $local], fn ($at) => strtotime($at . ' UTC') <= strtotime($created . ' UTC'));
-        usort($readings, fn ($a, $b) => strtotime($b . ' UTC') <=> strtotime($a . ' UTC'));
+        // Every paid PayPal log ARMember 4 writes comes from its IPN (arm_store_paypal_log), which stores PayPal's own
+        // time in UTC; its site-clock PayPal writers only log free and cancelled ones, which don't come across. So a PayPal
+        // date is UTC however late the IPN came. Only a date after the log was made can't be UTC: read that as site time.
+        $created = !empty($log->arm_created_date) && strpos((string) $log->arm_created_date, '1970-') !== 0 ? get_gmt_from_date((string) $log->arm_created_date) : '';
+        if ($created !== '' && strtotime($date . ' UTC') > strtotime($created . ' UTC')) {
+            return $local;
+        }
 
-        return $readings ? (string) reset($readings) : $local;
+        return $date;
     }
 
     /** ARMember's shop currency (its general settings' "paymentcurrency", or a custom one), USD when unset. */
