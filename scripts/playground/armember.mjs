@@ -238,7 +238,7 @@ $a2 = $pay($u['alice'], $gold, 'stripe', 'subscription', 20, 'ch_alice_2', '2026
 $member($u['bob'], $gold, ['arm_start_plan' => ${at(2026, 3, 10)}, 'arm_expire_plan' => ${BOB_NEXT}, 'arm_payment_mode' => 'manual_subscription', 'arm_payment_cycle' => 1, 'arm_user_gateway' => 'paypal', 'arm_next_due_payment' => ${BOB_NEXT}, 'arm_completed_recurring' => 1]);
 $b1 = $pay($u['bob'], $gold, 'paypal', 'subscription', 200, 'PAYPAL-BOB', '2026-03-10 12:00:00', 'completed', 1);
 // A paid trial, logged by PayPal's IPN: arm_payment_date is PayPal's time, arm_created_date the site's clock.
-$t1 = $pay($u['bob'], $gold, 'paypal', 'subscription', 5, 'PAYPAL-BOB-TRIAL', '2026-03-03 12:00:00', 'completed', 1, 1, '2026-03-03 20:00:00');
+$t1 = $pay($u['bob'], $gold, 'paypal', 'subscription', 5, 'PAYPAL-BOB-TRIAL', '2026-03-03 12:00:00', 'completed', 1, 1, '2026-03-03 11:58:00');
 // PayPal auto-debit: only ARMember hears about its renewals.
 $member($u['carol'], $gold, ['arm_start_plan' => ${at(2026, 9, 1)}, 'arm_payment_mode' => 'auto_debit_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'paypal', 'arm_subscr_id' => 'I-PAYPALCAROL', 'arm_next_due_payment' => ${ALICE_NEXT}]);
 // Cancelled: runs to its end date.
@@ -288,7 +288,7 @@ await check('the check counts plans, members, payments and subscriptions, warns 
     const p = res.data.preflight;
     expect(res.status === 200 && p.ready, short(res));
     expect(JSON.stringify(p.sources.armember.counts) === JSON.stringify({ products: 2, customers: 5, orders: 6, subscriptions: 3 }), short(p.sources));
-    expect(p.warnings.some((w) => w.startsWith('Stripe keeps charging')) && p.warnings.some((w) => w.startsWith('Members who pay each period')) && p.warnings.some((w) => w.includes('PayPal') && w.includes('keep ARMember on')) && p.warnings.some((w) => w.startsWith('FluentCart is in test mode')), short(p.warnings));
+    expect(p.warnings.some((w) => w.startsWith('Stripe keeps charging')) && p.warnings.some((w) => w.startsWith('Members who pay each period')) && p.warnings.some((w) => w.includes('PayPal') && w.includes('keep ARMember on')) && p.warnings.some((w) => w.startsWith('FluentCart is in test mode')) && !p.warnings.some((w) => w.includes('Switch ARMember off')), short(p.warnings));
     expect(res.data.lost.some((l) => l.startsWith('ARMember\'s content rules')) && res.data.lost.some((l) => l.startsWith('Free plans')), short(res.data.lost));
     const after = await state();
     expect(after.products.length === 0 && after.source === start.source && after.stripe.length === 0, short(after));
@@ -308,6 +308,7 @@ await check('the switch brings ARMember\'s members across', async () => {
     expect(report.fixed.some((f) => f.startsWith('2 Stripe subscriptions came across')) && report.fixed.some((f) => f.startsWith('1 subscriptions members paid each period')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Charged automatically by PayPal') && f.includes('carol@anypress.example (Gold)') && !f.includes('frank')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Billed on a period FluentCart doesn\'t have') && f.includes('frank@anypress.example (Gold)')) && report.fixed.some((f) => f.startsWith('Keep ARMember on')), short(report.fixed));
+    expect(report.notes.some((n) => n.includes('Keep it on while')) && !report.notes.some((n) => n.includes('Turn it off')), short(report.notes));
     expect(report.fixed.some((f) => f.startsWith('Cancelled in ARMember') && f.includes('dave@anypress.example')), short(report.fixed));
     expect(report.skipped === 2, short(report));
 });
@@ -330,7 +331,7 @@ await check('paid payments are orders on their own dates, with their gateway and
     const b1 = note(seed.b1);
     expect(b1 && b1.total === 20000 && b1.method === 'offline_payment' && b1.title === 'ARMember (PayPal)' && b1.charges[0] === 'PAYPAL-BOB', short(b1));
     const t1 = note(seed.t1);
-    expect(t1 && t1.total === 500 && t1.date === '2026-03-03 12:00:00', short(t1));
+    expect(t1 && t1.total === 500 && t1.date === '2026-03-03 11:58:00', short(t1));
     const e1 = note(seed.e1);
     expect(e1 && e1.type === 'payment' && e1.total === 9900 && e1.title === 'ARMember (Bank Transfer)' && e1.items[0].type === 'onetime', short(e1));
     expect(note(seed.d1) && !after.orders.some((o) => o.customer === 'zed@anypress.example'), 'dave\'s payment missing, or the unpaid one came across');

@@ -86,7 +86,16 @@ class ARMemberImport extends NativeImport
             'subscriptions' => count(array_filter($this->subscriptions(), fn ($item) => $item['how'] !== '')),
         ];
 
+        if (!array_filter($counts) && self::plans(true)) {
+            $name = __('ARMember (its paid plans all bill on a period FluentCart doesn\'t have, such as every two months, so nothing can move)', 'anypress-client');
+        }
+
         return ['armember' => ['name' => $name, 'found' => (bool) array_filter($counts), 'counts' => array_filter($counts) ? $counts : []]];
+    }
+
+    protected function source_stays_needed(): bool
+    {
+        return (bool) array_filter($this->subscriptions(), fn ($item) => $item['how'] === '');
     }
 
     protected function target_counts(): array
@@ -117,7 +126,9 @@ class ARMemberImport extends NativeImport
             $warnings[] = __('Stripe keeps charging the Stripe subscriptions. For FluentCart to record those renewals, connect FluentCart\'s Stripe to the same Stripe account ARMember uses and add FluentCart\'s webhook in Stripe, then switch ARMember\'s Stripe off so a renewal isn\'t recorded twice.', 'anypress-client');
         }
         if (!empty($how['manual'])) {
-            $warnings[] = __('Members who pay each period themselves pay their next renewal in FluentCart, on the date ARMember had it due. Switch ARMember off after the move so it doesn\'t also ask them to pay.', 'anypress-client');
+            $warnings[] = empty($how[''])
+                ? __('Members who pay each period themselves pay their next renewal in FluentCart, on the date ARMember had it due. Switch ARMember off after the move so it doesn\'t also ask them to pay.', 'anypress-client')
+                : __('Members who pay each period themselves pay their next renewal in FluentCart, on the date ARMember had it due. Turn off ARMember\'s renewal reminders for the plans that moved, so it doesn\'t also ask them to pay.', 'anypress-client');
             if (self::test_mode()) {
                 $warnings[] = __('FluentCart is in test mode. ARMember\'s payments were real, so they come across as live orders, and FluentCart only asks for the next payment of a live subscription while the store is in live mode: set FluentCart > Settings > Store to live before the first renewal date.', 'anypress-client');
             }
@@ -728,16 +739,22 @@ class ARMemberImport extends NativeImport
     /**
      * When an ARMember payment was made, in UTC. ARMember writes arm_payment_date with the site's clock
      * (current_time('mysql')), except for PayPal's IPN, which writes PayPal's own time through PHP's date(), so in UTC;
-     * arm_created_date is always the site's clock, so a PayPal payment's date is taken from it.
+     * arm_created_date (when ARMember logged it) is always the site's clock.
      */
     private static function paid_at(object $log): string
     {
-        $local = (string) $log->arm_payment_date;
-        if ((string) $log->arm_payment_gateway === 'paypal' && !empty($log->arm_created_date) && strpos((string) $log->arm_created_date, '1970-') !== 0) {
-            $local = (string) $log->arm_created_date;
+        $date = (string) $log->arm_payment_date;
+        $local = get_gmt_from_date($date) ?: gmdate('Y-m-d H:i:s');
+        $created = !empty($log->arm_created_date) && strpos((string) $log->arm_created_date, '1970-') !== 0 ? get_gmt_from_date((string) $log->arm_created_date) : '';
+        if ((string) $log->arm_payment_gateway !== 'paypal' || $created === '' || strtotime($date . ' UTC') === false) {
+            return $local;
         }
+        // PayPal's IPN writes PayPal's time in UTC, other PayPal paths the site's clock. A payment comes before ARMember
+        // logs it, so take the reading that is not after the log was made and closest to it.
+        $readings = array_filter([$date, $local], fn ($at) => strtotime($at . ' UTC') <= strtotime($created . ' UTC'));
+        usort($readings, fn ($a, $b) => strtotime($b . ' UTC') <=> strtotime($a . ' UTC'));
 
-        return get_gmt_from_date($local) ?: gmdate('Y-m-d H:i:s');
+        return $readings ? (string) reset($readings) : $local;
     }
 
     /** ARMember's shop currency (its general settings' "paymentcurrency", or a custom one), USD when unset. */

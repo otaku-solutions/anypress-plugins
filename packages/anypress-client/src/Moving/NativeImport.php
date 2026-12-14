@@ -58,6 +58,12 @@ abstract class NativeImport
     /** Removes what import() added, as recorded; returns item => count removed. */
     abstract protected function remove(array $state, bool $dry_run): array;
 
+    /** Whether the source plugin still handles something the switch left in it, so it should stay on. */
+    protected function source_stays_needed(): bool
+    {
+        return false;
+    }
+
     /** What the run will do to the Fluent plugin besides the import, to say before it runs. */
     protected function target_warnings(): array
     {
@@ -263,7 +269,9 @@ abstract class NativeImport
                 /* translators: %s: a list of items, such as tickets. */
                 ? sprintf(__('Fewer came across than the source holds for: %s. See "missing".', 'anypress-client'), implode(', ', array_column($short, 'item')))
                 : __('Everything the source holds for these items came across.', 'anypress-client');
-            $report['notes'][] = __('The source plugin and its data were not changed. Turn it off once you have checked the result.', 'anypress-client');
+            $report['notes'][] = $this->source_stays_needed()
+                ? __('The source plugin and its data were not changed. Keep it on while the items it still handles (listed above) run.', 'anypress-client')
+                : __('The source plugin and its data were not changed. Turn it off once you have checked the result.', 'anypress-client');
 
             return $report;
         } finally {
