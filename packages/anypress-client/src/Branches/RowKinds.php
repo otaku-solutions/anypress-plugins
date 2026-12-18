@@ -7,10 +7,10 @@ namespace AnyPressClient\Branches;
  *
  * - Structure: what a preview changes on purpose (settings, menus, templates, global styles, forms, booking types, email
  *   automations, coupons, shipping and tax). The preview's version wins.
- * - Content: what live gathers while a preview is open (orders, customers, contacts, bookings, entries, comments, users,
- *   posts). Live's version wins, whichever way the merge runs.
- * - Editorial: pages and products, edited by hand on both sides. Merged field by field; only the same field changed on
- *   both sides goes to a person.
+ * - Content: what live gathers while a preview is open (orders, customers, contacts, bookings, entries, comments,
+ *   users). Live's version wins, whichever way the merge runs, and what a preview gathers (a test order) stays there.
+ * - Editorial: pages, posts, media and products, edited by hand on both sides. Merged field by field; only the same
+ *   field changed on both sides goes to a person.
  * - Bookkeeping: caches, queues, logs, locks, transients, sessions. Never shown, never counted; each side keeps its own.
  *
  * A table no rule names is content, so live's data is never overwritten by a table we don't know.
@@ -208,7 +208,7 @@ final class RowKinds
     public const STRUCTURE_POST_TYPES = ['wp_template', 'wp_template_part', 'wp_global_styles', 'wp_navigation', 'wp_block', 'wp_font_face', 'wp_font_family', 'nav_menu_item', 'custom_css', 'fc_template'];
 
     /** Post types edited by hand on both sides: merged field by field. */
-    public const EDITORIAL_POST_TYPES = ['page', 'fluent-products'];
+    public const EDITORIAL_POST_TYPES = ['page', 'post', 'attachment', 'fluent-products'];
 
     /** Post types that are WordPress's or a plugin's own working data. */
     public const BOOKKEEPING_POST_TYPES = ['customize_changeset', 'oembed_cache', 'scheduled-action'];
@@ -246,6 +246,13 @@ final class RowKinds
 
         $kind = (string) apply_filters('anypress_branches_row_kind', $kind, $table, $row);
         return in_array($kind, self::KINDS, true) ? $kind : self::CONTENT;
+    }
+
+    /** The kind every row of a table has, or null when its rows each have their own (options, posts, terms...). */
+    public static function table_kind(string $table): ?string
+    {
+        $rule = self::table_rule($table);
+        return $rule === self::BY_ROW ? null : $rule;
     }
 
     /** Whether a table has a rule of its own, rather than falling to content because no rule names it. */

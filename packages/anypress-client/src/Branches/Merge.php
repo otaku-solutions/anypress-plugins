@@ -5,11 +5,12 @@ namespace AnyPressClient\Branches;
 /**
  * Merges one branch of a store's Dolt database into another with the store's own rules, and reviews a merge first.
  *
- * Dolt merges three ways (the two branches and the last point they share) and settles every row only one side
- * changed. What it can't settle it leaves as a conflict; this class settles those by what the row means (RowKinds):
- * structure follows the branch the work comes from, content follows live, bookkeeping stays as it is, and editorial
- * rows (pages, products) are merged field by field (FieldMerge). Only a field both sides changed differently on an
- * editorial row, or the same unique key made on both sides, is left for a person, as a decision with a stable key.
+ * Dolt merges three ways (the two branches and the last point they share). Every row is then held to what it means
+ * (RowKinds): structure follows the branch the work comes from, content follows live, bookkeeping stays as it is on
+ * each side, and editorial rows (pages, posts, products) are merged field by field (FieldMerge). That covers rows Dolt
+ * settled by itself too: a test order made in a preview never reaches live, and live's cache never reaches a preview.
+ * A field both sides changed differently on an editorial row is left for a person, as a decision with a stable key.
+ * The same unique key made on both sides blocks the merge until one branch changes it.
  *
  * review() runs the merge for real inside a transaction and rolls it back, so nothing moves. apply() runs it again
  * with the answers, refuses when either branch moved since the review, and saves the result as one point.
@@ -71,7 +72,7 @@ final class Merge
         }
         $this->save_unsaved($from);
         $db = ($this->connect)($into);
-        $this->call($db, 'DOLT_COMMIT', ['-Am', 'Saved before merging ' . $from, '--skip-empty']);
+        $this->must($db, $this->call($db, 'DOLT_COMMIT', ['-Am', 'Saved before merging ' . $from, '--skip-empty']));
 
         $plan = [
             'into' => $into,
@@ -90,7 +91,8 @@ final class Merge
             return $plan;
         }
         $plan['fast_forward'] = $base === $plan['pinned']['into'];
-        $plan['coming_in'] = $this->coming_in($db, $base, $plan['pinned']['from']);
+        $plan['held_back'] = [];
+        $plan['blocked'] = [];
 
         $applying = $message !== null;
         if ($applying && $pinned !== null && $pinned !== $plan['pinned']) {
@@ -102,7 +104,8 @@ final class Merge
         $db->query('SET @@dolt_allow_commit_conflicts = 1');
         try {
             // --no-commit: a merge with nothing to settle would otherwise save itself, even inside a review's transaction.
-            $args = ['--no-ff', '--no-commit', $from];
+            // The reviewed point, not the branch name: work saved on it since then waits for the next merge.
+            $args = ['--no-ff', '--no-commit', $plan['pinned']['from']];
             $merge = $db->get_results($db->prepare('CALL DOLT_MERGE(' . implode(', ', array_fill(0, count($args), '%s')) . ')', ...$args), ARRAY_A);
             if (!is_array($merge) || !isset($merge[0])) {
                 throw new \RuntimeException('Dolt could not start the merge: ' . (string) ($db->last_error ?? ''));
@@ -111,15 +114,25 @@ final class Merge
             foreach ($tables as $table) {
                 $this->settle($db, (string) $table['t'], $into, $from, $answers, $plan);
             }
+            $this->hold_back($db, $into, $plan);
             $violations = $db->get_results('SELECT `table` AS t, num_violations AS n FROM dolt_constraint_violations', ARRAY_A) ?: [];
             foreach ($violations as $violation) {
-                $this->violations($db, (string) $violation['t'], $answers, $plan);
+                $this->violations($db, (string) $violation['t'], $plan);
             }
+            $plan['coming_in'] = $this->coming_in($db);
             $open = array_filter($plan['decisions'], fn ($decision) => !isset($answers[$decision['key']]));
-            if (!$applying || $open) {
+            $refused = null;
+            if ($applying && $plan['blocked']) {
+                $refused = sprintf('Both branches made a row with the same %s in %s. Change it on one branch, then review again.', (string) $plan['blocked'][0]['key_name'], (string) $plan['blocked'][0]['table']);
+            } elseif ($applying && $open) {
+                $refused = sprintf('Needs a decision: %s', (string) array_values($open)[0]['key']);
+            } elseif ($applying && (string) ($this->connect)($into)->get_var($db->prepare('SELECT HASHOF(%s)', $into)) !== $plan['pinned']['into']) {
+                $refused = 'A branch changed since the review. Review again before applying.';
+            }
+            if (!$applying || $refused !== null) {
                 $db->query('ROLLBACK');
-                if ($applying) {
-                    $plan['refused'] = sprintf('Needs a decision: %s', (string) array_values($open)[0]['key']);
+                if ($refused !== null) {
+                    $plan['refused'] = $refused;
                 }
                 return $plan;
             }
@@ -157,7 +170,8 @@ final class Merge
             $pk = self::pick($ours ?? $theirs ?? $base ?? [], $key);
             $id = substr(sha1($table . '|' . json_encode($pk)), 0, 16);
             $merged = null;
-            $field = $ours !== null && $theirs !== null && $kind !== RowKinds::BOOKKEEPING ? FieldMerge::row($base, $ours, $theirs) : null;
+            // Content and bookkeeping are never mixed field by field: live's order or cache row is kept whole.
+            $field = $ours !== null && $theirs !== null && in_array($kind, [RowKinds::STRUCTURE, RowKinds::EDITORIAL], true) ? FieldMerge::row($base, $ours, $theirs) : null;
             $why = '';
             $winner = match ($kind) {
                 RowKinds::CONTENT => $from_live ? 'theirs' : 'ours',
@@ -212,43 +226,118 @@ final class Merge
                 $why = 'Decided by a person.';
             }
             $this->write($db, $table, $key, $pk, $ours, $result);
-            $db->query($db->prepare('DELETE FROM `dolt_conflicts_' . self::ident($table) . '` WHERE dolt_conflict_id = %s', (string) $conflict['dolt_conflict_id']));
+            $this->must($db, $db->query($db->prepare('DELETE FROM `dolt_conflicts_' . self::ident($table) . '` WHERE dolt_conflict_id = %s', (string) $conflict['dolt_conflict_id'])));
             $plan['resolved'][] = ['table' => $name, 'row' => $pk, 'kind' => $kind, 'why' => $why];
         }
     }
 
     /**
-     * The same unique key made on both sides (two settings with one name, two users with one email): left for a person.
+     * The same unique key made on both sides (two settings with one name, two users with one email). There is no
+     * right row to pick, so the merge is blocked until one branch changes it. A clash a held-back row took away (both
+     * sides added a user, and users follow live) no longer counts. Dolt's list is then cleared, so a merge that goes
+     * through saves none of it. (Checked by hand rather than with DOLT_VERIFY_CONSTRAINTS, which inside a rolled-back
+     * merge leaves the other branch unable to write on Dolt 2.8.4.)
      *
-     * @param array<string, string> $answers
      * @param array<string, mixed> $plan
      */
-    private function violations(object $db, string $table, array $answers, array &$plan): void
+    private function violations(object $db, string $table, array &$plan): void
     {
         $name = RowKinds::unprefixed($table, $this->prefix);
+        $key = $this->primary_key($db, $table);
+        $t = '`' . self::ident($table) . '`';
+        $still = [];
         foreach ($db->get_results('SELECT * FROM `dolt_constraint_violations_' . self::ident($table) . '`', ARRAY_A) ?: [] as $row) {
             $info = json_decode((string) ($row['violation_info'] ?? ''), true);
+            $type = (string) ($row['violation_type'] ?? '');
             unset($row['from_root_ish'], $row['violation_type'], $row['violation_info']);
-            $id = substr(sha1($table . '|' . json_encode($row)), 0, 16);
-            $plan['decisions'][] = ['key' => $table . ':' . $id, 'table' => $name, 'row' => $row, 'reason' => 'Made on both sides with the same ' . (is_array($info) ? (string) ($info['Name'] ?? 'key') : 'key') . '.', 'clashes' => [], 'ours' => null, 'theirs' => $row, 'merged' => null];
+            [$where, $params] = self::where_any($key, [self::pick($row, $key)]);
+            $now = $db->get_results($db->prepare("SELECT * FROM $t WHERE $where", ...$params), ARRAY_A);
+            if (!is_array($now) || !isset($now[0]) || array_map('strval', array_filter($now[0], fn ($v) => $v !== null)) !== array_map('strval', array_filter($row, fn ($v) => $v !== null))) {
+                continue;
+            }
+            $key_name = is_array($info) ? (string) ($info['Name'] ?? 'key') : 'key';
+            $columns = is_array($info) ? (array) ($info['Columns'] ?? []) : [];
+            // Rows clash on a unique key only while two of them still share its values.
+            $group = $type === 'unique index' ? $key_name . '|' . json_encode(array_map(fn ($c) => $row[$c] ?? null, $columns)) : sha1((string) json_encode($row));
+            $still[$group][] = ['table' => $name, 'key_name' => $key_name, 'row' => $row, 'unique' => $type === 'unique index'];
+        }
+        foreach ($still as $rows) {
+            if (!$rows[0]['unique'] || count($rows) > 1) {
+                foreach ($rows as $one) {
+                    unset($one['unique']);
+                    $plan['blocked'][] = $one;
+                }
+            }
+        }
+        $this->must($db, $db->query('DELETE FROM `dolt_constraint_violations_' . self::ident($table) . '`'));
+    }
+
+    /**
+     * Holds every row to its kind after Dolt's merge, including rows only one side changed, which Dolt took without a
+     * conflict: bookkeeping goes back to how this branch had it, and so does content when merging into live.
+     *
+     * @param array<string, mixed> $plan
+     */
+    private function hold_back(object $db, string $into, array &$plan): void
+    {
+        $to_live = $into === $this->live;
+        $per_row = function_exists('has_filter') && has_filter('anypress_branches_row_kind');
+        $find = $this->finder($db, true);
+        foreach ($db->get_results("SELECT table_name AS t FROM DOLT_DIFF_STAT('HEAD', 'WORKING')", ARRAY_A) ?: [] as $stat) {
+            $table = (string) $stat['t'];
+            $name = RowKinds::unprefixed($table, $this->prefix);
+            $rule = $per_row ? null : RowKinds::table_kind($name);
+            if ($rule !== null && $rule !== RowKinds::BOOKKEEPING && !($rule === RowKinds::CONTENT && $to_live)) {
+                continue;
+            }
+            $key = $this->primary_key($db, $table);
+            $columns = array_column($db->get_results('SHOW COLUMNS FROM `' . self::ident($table) . '`', ARRAY_A) ?: [], 'Field');
+            $diff = $db->get_results($db->prepare('SELECT * FROM DOLT_DIFF(%s, %s, %s)', 'HEAD', 'WORKING', $table), ARRAY_A) ?: [];
+            $drop = [];
+            $restore = [];
+            $counts = [];
+            foreach ($diff as $change) {
+                $was = self::side($change, 'from_', $columns);
+                $now = self::side($change, 'to_', $columns);
+                $kind = $rule ?? RowKinds::of($name, $now ?? $was ?? [], $find);
+                if ($kind !== RowKinds::BOOKKEEPING && !($kind === RowKinds::CONTENT && $to_live)) {
+                    continue;
+                }
+                if ($now !== null) {
+                    $drop[] = self::pick($now, $key);
+                }
+                if ($was !== null) {
+                    $restore[] = self::pick($was, $key);
+                }
+                $counts[$kind] = ($counts[$kind] ?? 0) + 1;
+            }
+            $t = '`' . self::ident($table) . '`';
+            $list = implode(', ', array_map(fn ($c) => '`' . self::ident((string) $c) . '`', $columns));
+            foreach (array_chunk($drop, 200) as $chunk) {
+                [$where, $params] = self::where_any($key, $chunk);
+                $this->must($db, $db->query($db->prepare("DELETE FROM $t WHERE $where", ...$params)));
+            }
+            foreach (array_chunk($restore, 200) as $chunk) {
+                [$where, $params] = self::where_any($key, $chunk);
+                $this->must($db, $db->query($db->prepare("INSERT INTO $t ($list) SELECT $list FROM $t AS OF 'HEAD' WHERE $where", ...$params)));
+            }
+            foreach ($counts as $kind => $rows) {
+                $plan['held_back'][] = ['table' => $name, 'kind' => $kind, 'rows' => $rows, 'why' => $kind === RowKinds::BOOKKEEPING ? 'Bookkeeping: each side keeps its own.' : 'Content follows live.'];
+            }
         }
     }
 
     /**
-     * Rows each table gains, loses or changes from the shared point to the branch coming in, bookkeeping left out.
+     * What the merge brings in, as it will be saved: rows each table gains, loses or changes.
      *
      * @return array<int, array{table: string, added: int, deleted: int, changed: int}>
      */
-    private function coming_in(object $db, string $base, string $from): array
+    private function coming_in(object $db): array
     {
-        $rows = $db->get_results($db->prepare('SELECT table_name AS t, rows_added AS a, rows_deleted AS d, rows_modified AS m FROM DOLT_DIFF_STAT(%s, %s)', $base, $from), ARRAY_A) ?: [];
+        $rows = $db->get_results("SELECT table_name AS t, rows_added AS a, rows_deleted AS d, rows_modified AS m FROM DOLT_DIFF_STAT('HEAD', 'WORKING')", ARRAY_A) ?: [];
         $out = [];
         foreach ($rows as $row) {
-            $name = RowKinds::unprefixed((string) $row['t'], $this->prefix);
-            if (isset(RowKinds::TABLES[$name]) && RowKinds::TABLES[$name] === RowKinds::BOOKKEEPING) {
-                continue;
-            }
-            $out[] = ['table' => $name, 'added' => (int) $row['a'], 'deleted' => (int) $row['d'], 'changed' => (int) $row['m']];
+            $out[] = ['table' => RowKinds::unprefixed((string) $row['t'], $this->prefix), 'added' => (int) $row['a'], 'deleted' => (int) $row['d'], 'changed' => (int) $row['m']];
         }
         return $out;
     }
@@ -256,7 +345,57 @@ final class Merge
     private function save_unsaved(string $branch): void
     {
         $db = ($this->connect)($branch);
-        $this->call($db, 'DOLT_COMMIT', ['-Am', 'Saved before merging into another branch', '--skip-empty']);
+        $this->must($db, $this->call($db, 'DOLT_COMMIT', ['-Am', 'Saved before merging into another branch', '--skip-empty']));
+    }
+
+    /**
+     * One side of a DOLT_DIFF row, or null when that side has no row.
+     *
+     * @param array<string, mixed> $change
+     * @param string[] $columns
+     * @return ?array<string, mixed>
+     */
+    private static function side(array $change, string $prefix, array $columns): ?array
+    {
+        if (($change['diff_type'] ?? '') === ($prefix === 'from_' ? 'added' : 'removed')) {
+            return null;
+        }
+        $row = [];
+        foreach ($columns as $column) {
+            $row[$column] = $change[$prefix . $column] ?? null;
+        }
+        return $row;
+    }
+
+    /**
+     * A WHERE matching any of the given primary keys, with its parameters.
+     *
+     * @param string[] $key
+     * @param array<int, array<string, mixed>> $pks
+     * @return array{0: string, 1: array<int, mixed>}
+     */
+    private static function where_any(array $key, array $pks): array
+    {
+        $one = '(' . implode(' AND ', array_map(fn ($c) => '`' . self::ident($c) . '` = %s', $key)) . ')';
+        $params = [];
+        foreach ($pks as $pk) {
+            foreach ($key as $column) {
+                $params[] = $pk[$column];
+            }
+        }
+        return [implode(' OR ', array_fill(0, count($pks), $one)), $params];
+    }
+
+    /**
+     * Stops the merge when a write failed, so nothing is marked settled that wasn't written.
+     *
+     * @param mixed $result
+     */
+    private function must(object $db, $result): void
+    {
+        if ($result === false) {
+            throw new \RuntimeException('The merge could not write to the database: ' . esc_html((string) ($db->last_error ?? '')));
+        }
     }
 
     /**
@@ -272,7 +411,7 @@ final class Merge
         $t = '`' . self::ident($table) . '`';
         $where = implode(' AND ', array_map(fn ($c) => '`' . self::ident($c) . '` = %s', $key));
         if ($result === null) {
-            $db->query($db->prepare("DELETE FROM $t WHERE $where", ...array_values($pk)));
+            $this->must($db, $db->query($db->prepare("DELETE FROM $t WHERE $where", ...array_values($pk))));
             return;
         }
         if ($ours === $result) {
@@ -282,7 +421,7 @@ final class Merge
         $list = implode(', ', array_map(fn ($c) => '`' . self::ident((string) $c) . '`', $columns));
         $values = implode(', ', array_map(fn ($v) => $v === null ? 'NULL' : '%s', $result));
         $params = array_values(array_filter($result, fn ($v) => $v !== null));
-        $db->query($db->prepare("REPLACE INTO $t ($list) VALUES ($values)", ...$params));
+        $this->must($db, $db->query($db->prepare("REPLACE INTO $t ($list) VALUES ($values)", ...$params)));
     }
 
     /**
@@ -319,12 +458,18 @@ final class Merge
     }
 
     /** @return callable(string, array<string, mixed>): ?array<string, mixed> */
-    private function finder(object $db): callable
+    private function finder(object $db, bool $or_head = false): callable
     {
-        return function (string $table, array $where) use ($db): ?array {
+        return function (string $table, array $where) use ($db, $or_head): ?array {
             $cond = implode(' AND ', array_map(fn ($c) => '`' . self::ident((string) $c) . '` = %s', array_keys($where)));
-            $row = $db->get_results($db->prepare('SELECT * FROM `' . self::ident($this->prefix . $table) . "` WHERE $cond LIMIT 1", ...array_values($where)), ARRAY_A);
-            return is_array($row) && isset($row[0]) ? $row[0] : null;
+            // With $or_head, a row the merge removed is looked up as this branch had it.
+            foreach ($or_head ? ['', " AS OF 'HEAD'"] : [''] as $as_of) {
+                $row = $db->get_results($db->prepare('SELECT * FROM `' . self::ident($this->prefix . $table) . "`$as_of WHERE $cond LIMIT 1", ...array_values($where)), ARRAY_A);
+                if (is_array($row) && isset($row[0])) {
+                    return $row[0];
+                }
+            }
+            return null;
         };
     }
 
