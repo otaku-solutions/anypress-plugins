@@ -78,7 +78,7 @@ class BranchesCommand
         $from = (string) $assoc_args['from'];
         $plan = self::engine()->apply((string) ($assoc_args['into'] ?? 'main'), $from, $answers, $pinned, (string) ($assoc_args['message'] ?? 'Merged ' . $from));
         WP_CLI::line((string) wp_json_encode($plan, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-        if (!$plan['applied'] && !$plan['up_to_date']) {
+        if (isset($plan['refused']) || (!$plan['applied'] && !$plan['up_to_date'])) {
             WP_CLI::error((string) ($plan['refused'] ?? 'Not merged.'));
         }
         WP_CLI::success($plan['up_to_date'] ? 'Nothing to merge.' : 'Merged as ' . $plan['hash'] . '.');

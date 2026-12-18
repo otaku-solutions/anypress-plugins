@@ -79,10 +79,12 @@ sql "UPDATE wp_check_orders SET total = 15 WHERE total = 10" >/dev/null
 review=$(wp anypress branches review --from=title)
 check "the same field changed on both sides waits for a person" "$review" 'Both sides changed the same field.'
 key=$(jq -r '.decisions[0].key' <<< "$review")
+title_pin=$(jq -r '.pinned.into + ":" + .pinned.from' <<< "$review")
 check "a merge with the decision unanswered is refused" "$(wp anypress branches merge --from=title 2>&1 || true)" "Needs a decision: $key"
 check "and changes nothing" "$(field about post_title)" 'About Us'
 check "answered, it goes through" "$(wp anypress branches merge --from=title --resolve="$key=theirs" 2>&1)" 'Success: Merged as'
 check "with the chosen title" "$(field about post_title)" 'Our Story'
+check "the same review applied again after that merge is refused" "$(wp anypress branches merge --from=title --resolve="$key=ours" --pin="$title_pin" 2>&1 || true)" 'A branch changed since the review'
 check "an order both sides changed is kept as live has it" "$(sql "SELECT CONCAT(total, '|', note, '|') FROM wp_check_orders WHERE total IN (15, 30)")" '15||'
 
 # Live into a preview: the orders and the customer come down, the preview's work stays.

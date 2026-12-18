@@ -88,6 +88,10 @@ final class Merge
         $base = (string) $db->get_var($db->prepare('SELECT DOLT_MERGE_BASE(%s, %s)', $into, $from));
         if ($base === $plan['pinned']['from']) {
             $plan['up_to_date'] = true;
+            // Someone else's merge brought it in: that isn't the merge this review's answers were for.
+            if ($message !== null && $pinned !== null && $pinned !== $plan['pinned']) {
+                $plan['refused'] = 'A branch changed since the review. Review again before applying.';
+            }
             return $plan;
         }
         $plan['fast_forward'] = $base === $plan['pinned']['into'];
