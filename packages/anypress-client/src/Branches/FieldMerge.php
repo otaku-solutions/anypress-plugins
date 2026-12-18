@@ -344,7 +344,8 @@ final class FieldMerge
 
     /**
      * Whether a decimal or exponent number in the JSON has more significant digits than a PHP float keeps (15), or
-     * is too large for one: reading it rounds it, so writing it back would change it. Text inside strings is skipped.
+     * is too large or too small for one: reading it rounds it, so writing it back would change it. Text inside
+     * strings is skipped.
      */
     private static function has_inexact_decimal(string $json): bool
     {
@@ -353,12 +354,11 @@ final class FieldMerge
             if ($token[0] === '"' || strpbrk($token, '.eE') === false) {
                 continue;
             }
-            if (!is_finite((float) $token)) {
-                return true;
-            }
+            $number = (float) $token;
             $mantissa = preg_split('/[eE]/', ltrim($token, '-'))[0];
             $digits = trim(str_replace('.', '', $mantissa), '0');
-            if (strlen($digits) > 15) {
+            // Too large, too small to keep its digits (underflow to zero or a subnormal), or too many digits.
+            if (!is_finite($number) || ($digits !== '' && abs($number) < PHP_FLOAT_MIN) || strlen($digits) > 15) {
                 return true;
             }
         }
