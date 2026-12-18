@@ -77,7 +77,7 @@ jobs:
           composer check-platform-reqs --no-dev
 
   dolt-history:
-    # AnyPress Client's History and Undo on a real Dolt database (scripts/dolt/history-check.sh).
+    # AnyPress Client's History and Undo, and branch merges, on a real Dolt database (scripts/dolt/).
     name: anypress-client History on Dolt
     runs-on: ubuntu-latest
     steps:
@@ -94,6 +94,9 @@ jobs:
         run: composer install --no-dev --no-interaction --no-progress
       - name: History check
         run: scripts/dolt/history-check.sh
+      - name: Branches check
+        # Merging a preview into live and live into a preview with the store's rules (scripts/dolt/branches-check.sh).
+        run: scripts/dolt/branches-check.sh
 
   release-scripts:
     # Builds, stamps, signs and verifies all three plugins with a throwaway key, and runs publish and

@@ -240,6 +240,16 @@
           "match": "WPF_VERSION \\|\\| '(?<version>[0-9.]+)'"
         }
       ]
+    },
+    {
+      "name": "Dolt (History and branches checks)",
+      "source": "github:dolthub/dolt",
+      "places": [
+        {
+          "file": "scripts/dolt/compose.yml",
+          "match": "DOLT_VERSION:-(?<version>[0-9.]+)\\}"
+        }
+      ]
     }
   ]
 }
