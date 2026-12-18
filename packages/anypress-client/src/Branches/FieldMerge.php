@@ -93,7 +93,7 @@ final class FieldMerge
             if ($o === null || $t === null || ($base !== null && $b === null)) {
                 return null;
             }
-            $merged = self::merge3($b === null ? null : $b['value'], $o['value'], $t['value']);
+            $merged = self::merge3($b === null ? null : $b['value'], $o['value'], $t['value'], $b !== null);
             return $merged['ok'] ? serialize($merged['value']) : null;
         }
         $o = self::json($ours);
@@ -105,33 +105,34 @@ final class FieldMerge
         if ($base !== null && $b === null) {
             return null;
         }
-        $merged = self::merge3($b, $o, $t);
+        $merged = self::merge3($b, $o, $t, $b !== null);
         return $merged['ok'] ? (string) json_encode($merged['value'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null;
     }
 
     /**
-     * Three-way merge of two decoded values.
+     * Three-way merge of two decoded values. Inside a decoded value types count: "1" and 1 are different values.
      *
      * @param mixed $base
      * @param mixed $ours
      * @param mixed $theirs
+     * @param bool $has_base False when there is no base value (both sides added it), which isn't the same as a null one.
      * @return array{ok: bool, value: mixed}
      */
-    public static function merge3($base, $ours, $theirs): array
+    public static function merge3($base, $ours, $theirs, bool $has_base = true): array
     {
-        if (self::same($ours, $theirs)) {
+        if ($ours === $theirs) {
             return ['ok' => true, 'value' => $ours];
         }
-        if (!is_array($ours) || !is_array($theirs) || ($base !== null && !is_array($base))) {
-            if (self::same($ours, $base)) {
+        if (!is_array($ours) || !is_array($theirs) || ($has_base && !is_array($base))) {
+            if ($has_base && $ours === $base) {
                 return ['ok' => true, 'value' => $theirs];
             }
-            if (self::same($theirs, $base)) {
+            if ($has_base && $theirs === $base) {
                 return ['ok' => true, 'value' => $ours];
             }
             return ['ok' => false, 'value' => null];
         }
-        $base = $base ?? [];
+        $base = $has_base ? $base : [];
         $id = self::item_id($base, $ours, $theirs);
         if ($id !== null) {
             return self::merge_items($id, $base, $ours, $theirs);
@@ -142,7 +143,7 @@ final class FieldMerge
             $in_o = array_key_exists($key, $ours);
             $in_t = array_key_exists($key, $theirs);
             if ($in_o && $in_t) {
-                $merged = self::merge3($in_b ? $base[$key] : null, $ours[$key], $theirs[$key]);
+                $merged = self::merge3($in_b ? $base[$key] : null, $ours[$key], $theirs[$key], $in_b);
                 if (!$merged['ok']) {
                     return $merged;
                 }
@@ -151,13 +152,13 @@ final class FieldMerge
                 // Theirs removed it (or never had it): keep ours only if they never had it; a removal of a key we changed clashes.
                 if (!$in_b) {
                     $out[$key] = $ours[$key];
-                } elseif (!self::same($ours[$key], $base[$key])) {
+                } elseif ($ours[$key] !== $base[$key]) {
                     return ['ok' => false, 'value' => null];
                 }
             } elseif ($in_t) {
                 if (!$in_b) {
                     $out[$key] = $theirs[$key];
-                } elseif (!self::same($theirs[$key], $base[$key])) {
+                } elseif ($theirs[$key] !== $base[$key]) {
                     return ['ok' => false, 'value' => null];
                 }
             }
@@ -166,8 +167,9 @@ final class FieldMerge
     }
 
     /**
-     * Lists of items that carry an id: merged item by item, in our order, with items only they added placed after the
-     * item they follow on their side.
+     * Lists of items that carry an id: merged item by item. The order is the side that reordered the items (ours when
+     * neither did); both reordering differently is a clash. Items only the other side added go after the item they
+     * follow on that side.
      *
      * @param array<int, array<string, mixed>> $base
      * @param array<int, array<string, mixed>> $ours
@@ -178,26 +180,34 @@ final class FieldMerge
     {
         $by = fn (array $list) => array_column($list, null, $id);
         [$b, $o, $t] = [$by($base), $by($ours), $by($theirs)];
+        $shared = array_keys(array_intersect_key($b, $o, $t));
+        $order = fn (array $list) => array_values(array_intersect(array_keys($list), $shared));
+        $their_order = $order($t) !== $order($b);
+        if ($their_order && $order($o) !== $order($b) && $order($o) !== $order($t)) {
+            return ['ok' => false, 'value' => null];
+        }
+        [$first, $second] = $their_order ? [$t, $o] : [$o, $t];
         $merged = [];
-        foreach ($o as $key => $item) {
-            if (isset($t[$key])) {
-                $one = self::merge3($b[$key] ?? null, $item, $t[$key]);
+        foreach ($first as $key => $item) {
+            if (isset($second[$key])) {
+                $one = self::merge3($b[$key] ?? null, $o[$key], $t[$key], isset($b[$key]));
                 if (!$one['ok']) {
                     return $one;
                 }
                 $merged[$key] = $one['value'];
             } elseif (!isset($b[$key])) {
                 $merged[$key] = $item;
-            } elseif (!self::same($item, $b[$key])) {
+            } elseif ($item !== $b[$key]) {
+                // Changed on one side, removed on the other.
                 return ['ok' => false, 'value' => null];
             }
         }
-        // Items only they added, after the item they follow on their side.
+        // Items only the other side added, after the item they follow on that side.
         $previous = null;
-        foreach ($t as $key => $item) {
-            if (!isset($o[$key]) && !isset($b[$key])) {
+        foreach ($second as $key => $item) {
+            if (!isset($first[$key]) && !isset($b[$key])) {
                 $merged = self::insert_after($merged, $previous, $key, $item);
-            } elseif (!isset($o[$key]) && isset($b[$key]) && !self::same($item, $b[$key])) {
+            } elseif (!isset($first[$key]) && isset($b[$key]) && $item !== $b[$key]) {
                 return ['ok' => false, 'value' => null];
             }
             if (isset($merged[$key])) {
@@ -319,8 +329,12 @@ final class FieldMerge
         if ($value === '' || ($value[0] !== '{' && $value[0] !== '[')) {
             return null;
         }
-        $decoded = json_decode($value, true);
+        $decoded = json_decode($value, true, 512, JSON_BIGINT_AS_STRING);
         if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+            return null;
+        }
+        // A number too big for PHP would be written back changed: leave those alone.
+        if ($decoded !== json_decode($value, true)) {
             return null;
         }
         // Only values that write back the same as they were read: an empty {} would come back as [], so leave those alone.

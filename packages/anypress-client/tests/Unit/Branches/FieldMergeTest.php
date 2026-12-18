@@ -145,4 +145,38 @@ class FieldMergeTest extends TestCase
         $this->assertSame([], $merged['clashes']);
         $this->assertSame('publish', $merged['row']['post_status']);
     }
+
+    public function test_items_reordered_only_on_the_side_coming_in_keep_that_order(): void
+    {
+        $a = ['id' => 'a1', 'text' => 'One'];
+        $b = ['id' => 'b2', 'text' => 'Two'];
+        // Live (ours) edited an item; the preview coming in moved Two to the top.
+        $merged = json_decode((string) FieldMerge::value(json_encode([$a, $b]), json_encode([['id' => 'a1', 'text' => 'First'], $b]), json_encode([$b, $a])), true);
+
+        $this->assertSame(['b2', 'a1'], array_column($merged, 'id'));
+        $this->assertSame('First', $merged[1]['text']);
+    }
+
+    public function test_items_reordered_differently_on_both_sides_is_a_clash(): void
+    {
+        $items = [['id' => 'a'], ['id' => 'b'], ['id' => 'c']];
+        $this->assertNull(FieldMerge::value(json_encode($items), json_encode([$items[2], $items[0], $items[1]]), json_encode([$items[1], $items[0], $items[2]])));
+    }
+
+    public function test_a_key_both_sides_added_differently_is_a_clash_even_when_one_is_null(): void
+    {
+        $this->assertNull(FieldMerge::value('{"x":0}', '{"x":0,"a":null}', '{"x":0,"a":1}'));
+        $this->assertSame('{"x":0,"a":1}', FieldMerge::value('{"x":0,"a":null}', '{"x":0,"a":null}', '{"x":0,"a":1}'), 'a key that was null before');
+    }
+
+    public function test_inside_a_value_a_string_and_a_number_are_different(): void
+    {
+        $this->assertNull(FieldMerge::value('{"code":1}', '{"code":"1"}', '{"code":2}'));
+    }
+
+    public function test_json_with_a_number_too_big_for_php_is_left_alone(): void
+    {
+        $this->assertNull(FieldMerge::value('{"id":9223372036854775809,"a":1}', '{"id":9223372036854775809,"a":2}', '{"id":9223372036854775809,"a":1,"b":3}'));
+        $this->assertSame('{"id":42,"a":2,"b":3}', FieldMerge::value('{"id":42,"a":1}', '{"id":42,"a":2}', '{"id":42,"a":1,"b":3}'));
+    }
 }
