@@ -260,20 +260,34 @@ final class Merge
                 continue;
             }
             $key_name = is_array($info) ? (string) ($info['Name'] ?? 'key') : 'key';
-            $columns = is_array($info) ? (array) ($info['Columns'] ?? []) : [];
-            // Rows clash on a unique key only while two of them still share its values.
-            $group = $type === 'unique index' ? $key_name . '|' . json_encode(array_map(fn ($c) => $row[$c] ?? null, $columns)) : sha1((string) json_encode($row));
-            $still[$group][] = ['table' => $name, 'key_name' => $key_name, 'row' => $row, 'unique' => $type === 'unique index'];
-        }
-        foreach ($still as $rows) {
-            if (!$rows[0]['unique'] || count($rows) > 1) {
-                foreach ($rows as $one) {
-                    unset($one['unique']);
-                    $plan['blocked'][] = $one;
-                }
+            $columns = is_array($info) ? array_values(array_map('strval', (array) ($info['Columns'] ?? []))) : [];
+            if ($type === 'unique index' && $columns !== [] && !$this->shared($db, $t, $columns, $row)) {
+                continue;
             }
+            $still[] = ['table' => $name, 'key_name' => $key_name, 'row' => $row];
         }
+        array_push($plan['blocked'], ...$still);
         $this->must($db, $db->query('DELETE FROM `dolt_constraint_violations_' . self::ident($table) . '`'));
+    }
+
+    /**
+     * Whether another row still has this row's values in a unique key. The database compares them, so its collation
+     * counts: "Name" and "name" clash on a case-insensitive key. A NULL in the key never clashes.
+     *
+     * @param list<string> $columns
+     * @param array<string, mixed> $row
+     */
+    private function shared(object $db, string $t, array $columns, array $row): bool
+    {
+        $params = [];
+        foreach ($columns as $c) {
+            if (!isset($row[$c])) {
+                return false;
+            }
+            $params[] = (string) $row[$c];
+        }
+        $where = implode(' AND ', array_map(fn ($c) => '`' . self::ident($c) . '` = %s', $columns));
+        return (int) $db->get_var($db->prepare("SELECT COUNT(*) FROM $t WHERE $where", ...$params)) > 1;
     }
 
     /**

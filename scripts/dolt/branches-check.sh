@@ -3,7 +3,7 @@
 # settings while live takes orders, gains a user and edits the same page elsewhere; the review changes nothing; the
 # merge keeps both sides' work; a test order and a cache entry made in the preview stay there; an order both sides
 # changed is kept as live has it; a field both sides changed waits for a decision; the same unique key made on both
-# sides blocks the merge; live's orders come down into a preview. Needs Docker and the client's vendor/ (composer install in packages/anypress-client).
+# sides blocks the merge, also when the names differ only in case; live's orders come down into a preview. Needs Docker and the client's vendor/ (composer install in packages/anypress-client).
 # Prints one line per check; exits 1 when one fails.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -110,6 +110,14 @@ check "the merge is refused" "$(wp anypress branches merge --from=dup 2>&1 || tr
 check "and changes nothing" "$(wp option get anypress_dup)" 'two'
 check "the preview can still be written to after the review" "$(on=dup wp option delete anypress_dup 2>&1)" 'Success: Deleted'
 check "changed on one branch, it goes through" "$(wp anypress branches merge --from=dup 2>&1)" 'Success: Merged as'
+
+# The key compares as the database does: on WordPress's case-insensitive collation "Case" and "case" are one name.
+sql "CALL DOLT_BRANCH('cased')" >/dev/null
+on=cased wp option add anypress_Cased one >/dev/null
+wp option add anypress_cased two >/dev/null
+check "names that differ only in case clash" "$(wp anypress branches merge --from=cased 2>&1 || true)" 'Both branches made a row with the same option_name'
+on=cased wp option delete anypress_Cased >/dev/null
+check "changed on one branch, it goes through" "$(wp anypress branches merge --from=cased 2>&1)" 'Success: Merged as'
 
 [ "$FAILED" = 0 ] && echo "Branches check passed"
 exit "$FAILED"
