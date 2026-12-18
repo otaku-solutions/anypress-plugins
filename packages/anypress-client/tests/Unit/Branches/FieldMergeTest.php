@@ -179,4 +179,13 @@ class FieldMergeTest extends TestCase
         $this->assertNull(FieldMerge::value('{"id":9223372036854775809,"a":1}', '{"id":9223372036854775809,"a":2}', '{"id":9223372036854775809,"a":1,"b":3}'));
         $this->assertSame('{"id":42,"a":2,"b":3}', FieldMerge::value('{"id":42,"a":1}', '{"id":42,"a":2}', '{"id":42,"a":1,"b":3}'));
     }
+
+    public function test_json_with_a_decimal_php_would_round_is_left_alone(): void
+    {
+        foreach (['9223372036854775809.0', '1.234567890123456789', '1e400'] as $n) {
+            $this->assertNull(FieldMerge::value('{"n":' . $n . ',"a":1}', '{"n":' . $n . ',"a":2}', '{"n":' . $n . ',"a":1,"b":3}'), $n);
+        }
+        $this->assertSame('{"n":19.99,"a":2,"b":3}', FieldMerge::value('{"n":19.99,"a":1}', '{"n":19.99,"a":2}', '{"n":19.99,"a":1,"b":3}'));
+        $this->assertSame('{"n":"1.234567890123456789","a":2,"b":3}', FieldMerge::value('{"n":"1.234567890123456789","a":1}', '{"n":"1.234567890123456789","a":2}', '{"n":"1.234567890123456789","a":1,"b":3}'));
+    }
 }

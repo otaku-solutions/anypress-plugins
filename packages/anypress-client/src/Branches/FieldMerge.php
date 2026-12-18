@@ -333,12 +333,35 @@ final class FieldMerge
         if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
             return null;
         }
-        // A number too big for PHP would be written back changed: leave those alone.
-        if ($decoded !== json_decode($value, true)) {
+        // A number PHP can't hold exactly would be written back changed: leave those alone.
+        if ($decoded !== json_decode($value, true) || self::has_inexact_decimal($value)) {
             return null;
         }
         // Only values that write back the same as they were read: an empty {} would come back as [], so leave those alone.
         $again = json_decode((string) json_encode($decoded), false);
         return $again == json_decode($value, false) ? $decoded : null;
+    }
+
+    /**
+     * Whether a decimal or exponent number in the JSON has more significant digits than a PHP float keeps (15), or
+     * is too large for one: reading it rounds it, so writing it back would change it. Text inside strings is skipped.
+     */
+    private static function has_inexact_decimal(string $json): bool
+    {
+        preg_match_all('/"(?:\\\\.|[^"\\\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/', $json, $tokens);
+        foreach ($tokens[0] as $token) {
+            if ($token[0] === '"' || strpbrk($token, '.eE') === false) {
+                continue;
+            }
+            if (!is_finite((float) $token)) {
+                return true;
+            }
+            $mantissa = preg_split('/[eE]/', ltrim($token, '-'))[0];
+            $digits = trim(str_replace('.', '', $mantissa), '0');
+            if (strlen($digits) > 15) {
+                return true;
+            }
+        }
+        return false;
     }
 }
