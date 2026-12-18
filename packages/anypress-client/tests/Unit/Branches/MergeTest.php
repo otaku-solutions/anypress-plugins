@@ -43,6 +43,7 @@ class MergeTest extends TestCase
         $merge = new Merge(function () {
             $this->fail('no connection is opened for a bad name');
         });
+        \Brain\Monkey\Functions\stubEscapeFunctions();
         $this->expectException(\InvalidArgumentException::class);
         $merge->review('main', "x'); DROP TABLE wp_posts; --");
     }

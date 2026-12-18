@@ -66,7 +66,7 @@ final class Merge
     {
         foreach ([$into, $from] as $branch) {
             if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._\/-]{0,99}$/', $branch)) {
-                throw new \InvalidArgumentException(sprintf('Not a branch name: %s', $branch));
+                throw new \InvalidArgumentException(sprintf('Not a branch name: %s', esc_html($branch)));
             }
         }
         $this->save_unsaved($from);
@@ -157,7 +157,7 @@ final class Merge
             $pk = self::pick($ours ?? $theirs ?? $base ?? [], $key);
             $id = substr(sha1($table . '|' . json_encode($pk)), 0, 16);
             $merged = null;
-            $field = null;
+            $field = $ours !== null && $theirs !== null && $kind !== RowKinds::BOOKKEEPING ? FieldMerge::row($base, $ours, $theirs) : null;
             $why = '';
             $winner = match ($kind) {
                 RowKinds::CONTENT => $from_live ? 'theirs' : 'ours',
@@ -167,7 +167,7 @@ final class Merge
             if ($kind === RowKinds::BOOKKEEPING) {
                 $result = $ours;
                 $why = 'Bookkeeping: each side keeps its own.';
-            } elseif ($ours !== null && $theirs !== null && ($field = FieldMerge::row($base, $ours, $theirs))['clashes'] === []) {
+            } elseif ($field !== null && $field['clashes'] === []) {
                 $result = $field['row'];
                 $why = 'Changed on both sides in different places: both kept.';
             } elseif ($winner !== null) {
@@ -313,7 +313,7 @@ final class Merge
         $create = $db->get_results('SHOW CREATE TABLE `' . self::ident($table) . '`', ARRAY_N);
         $sql = is_array($create) && isset($create[0][1]) ? (string) $create[0][1] : '';
         if (!preg_match('/PRIMARY KEY \(([^)]+)\)/i', $sql, $m)) {
-            throw new \RuntimeException(sprintf('Table %s has no primary key.', $table));
+            throw new \RuntimeException(sprintf('Table %s has no primary key.', esc_html($table)));
         }
         return array_map(fn ($c) => trim($c, " `"), explode(',', $m[1]));
     }
@@ -341,7 +341,7 @@ final class Merge
     private static function ident(string $name): string
     {
         if (!preg_match('/^[A-Za-z0-9_$-]+$/', $name)) {
-            throw new \InvalidArgumentException(sprintf('Not a table or column name: %s', $name));
+            throw new \InvalidArgumentException(sprintf('Not a table or column name: %s', esc_html($name)));
         }
         return $name;
     }
