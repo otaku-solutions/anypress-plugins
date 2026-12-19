@@ -12,7 +12,7 @@ Plugin Name: AnyPress Client
 Plugin URI: https://anypress.io
 Description: Runs on each AnyPress website: one-click login from the storefront, turns plugins on or off to match the store's plan (roles), and lets the AnyPress connector edit the site's design and content.
 Author: Otaku Solutions
-Version: 2.56.0
+Version: 2.57.0
 Author URI: https://otakusolutions.io
 Update URI: anypress-client
 Requires at least: 6.9
@@ -25,7 +25,7 @@ Text Domain: anypress-client
 define( 'ANYPRESS_CLIENT_SLUG', 'anypress-client' );
 define( 'ANYPRESS_CLIENT_BASENAME', plugin_basename( __FILE__ ) );
 define( 'ANYPRESS_CLIENT_UPDATE_URI', 'anypress-client' );
-define( 'ANYPRESS_CLIENT_VERSION', '2.56.0' );
+define( 'ANYPRESS_CLIENT_VERSION', '2.57.0' );
 define( 'ANYPRESS_CLIENT_TEXTDOMAIN', 'anypress-client' );
 
 use AnyPressClient\Api\AdminLogin;
@@ -96,6 +96,10 @@ if (defined('WP_CLI') && WP_CLI) {
 // History and Undo on stores whose database is Dolt: a save point for each edit, Tools > History to undo one.
 // On every request, since the Customizer and menus save through admin-ajax and the editor through REST.
 new \AnyPressClient\Features\History();
+// Merging one branch of a History store into another (a preview into live) with the store's rules, from WP-CLI.
+if (defined('WP_CLI') && WP_CLI) {
+    \WP_CLI::add_command('anypress branches', \AnyPressClient\Branches\BranchesCommand::class);
+}
 
 // FluentCart > Offers: the page each product's buyers go to after paying (an offer, a cheaper offer, a thank-you page).
 // On every request, since FluentCart makes the after-payment link on REST and admin-ajax too.
