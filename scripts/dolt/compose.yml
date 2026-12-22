@@ -2,7 +2,7 @@
 # place of MariaDB, and WP-CLI to drive it. Used by history-check.sh.
 services:
   db:
-    image: dolthub/dolt-sql-server:${DOLT_VERSION:-2.8.6}
+    image: dolthub/dolt-sql-server:${DOLT_VERSION:-2.9.0}
     environment:
       DOLT_ROOT_PASSWORD: check-root
       DOLT_ROOT_HOST: '%'
