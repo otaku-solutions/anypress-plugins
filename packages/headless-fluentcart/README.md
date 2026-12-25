@@ -23,10 +23,20 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 | `POST /cart/apply-coupon`, `/cart/remove-coupon` | `code` |
 | `POST /cart/update-customer` | `billing_email`, `billing_full_name`, `billing_country`, `billing_address_1`... and the `shipping_` ones; tax and shipping rates are worked out again |
 | `POST /cart/select-shipping-rate` | `rate_id`, one of the cart's `shipping.rates` |
+| `GET /checkout` | The cart and the payment methods it can be paid with (`offline_payment`, `stripe`) |
+| `POST /checkout` | `payment_method`, `agree_terms` (when the shop asks for it), and any customer field to change last; places the order through FluentCart's own checkout and answers the order with its `id`, `key` and `payment` step |
+| `POST /checkout/confirm` | `order`, `key`, `intent_id`: after Stripe.js confirms the payment, FluentCart asks Stripe and records it |
+| `GET /order` | `order`, `key`: the order for the thank-you page |
 
 Money is in cents. Send the `Cart-Token` the first add answered on every later cart call; a token with no open cart answers 404.
 
-Other plugins can run the same cart steps in PHP through `HeadlessFluentCart\Cart\CartService` (find a cart with `CartTokens::find()`).
+For Stripe, `payment` is `{"type": "stripe", "client_secret", "intent_id", "publishable_key", "intent_type"}`: confirm it with Stripe.js (`confirmPayment`, or `confirmSetup` for a free trial), then call `/checkout/confirm`. Stripe's webhook to FluentCart records the payment too. When FluentCart's Stripe is set to its hosted checkout, `payment` is `{"type": "redirect", "url"}`: send the shopper to `url`, Stripe's own payment page, which returns them to FluentCart's receipt page. For Cash on Delivery, `payment` is `{"type": "none"}` and the order waits until the shop marks it paid. Keep the order's `id` and `key` for the thank-you page; they are the only way to read it.
+
+## Webhooks
+
+With an Order Webhook Address set, the shop POSTs JSON to it when FluentCart creates, marks paid, refunds or cancels an order (`order.created`, `order.paid`, `order.refunded`, `order.canceled`) and when a subscription changes (`subscription.updated`). The body is `{"id", "type", "created", "data": {"order": ...}}` (subscriptions add `data.subscription`), with the same order shape as `GET /order`. Check the `Headless-FluentCart-Signature` header, `t=<unix time>,v1=<hex>`: `v1` is the HMAC-SHA256 of `"<t>.<raw body>"` with the Webhook Secret; refuse old times. Answer 2xx; anything else is tried again after 1, 5 and 30 minutes, 2 hours and 6 hours. `Headless-FluentCart-Delivery` stays the same across tries, so you can skip one you already have.
+
+Other plugins can run the same cart steps in PHP through `HeadlessFluentCart\Cart\CartService` (find a cart with `CartTokens::find()`) and place orders through `HeadlessFluentCart\Checkout\CheckoutService`. To mark an order paid by a Stripe PaymentIntent made outside FluentCart's checkout (one that succeeded on the shop's Stripe account for exactly the order total and pays no other order), call `apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, 'pi_...')`; it answers the order, or a `WP_Error` saying why not, and cancels the intent FluentCart made for the order.
 
 ## Develop
 

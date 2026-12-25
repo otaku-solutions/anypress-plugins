@@ -132,7 +132,7 @@ final class CartRoutes
         return is_wp_error($result) ? $result : self::respond($result);
     }
 
-    private static function cartOf(WP_REST_Request $request): ?Cart
+    public static function cartOf(WP_REST_Request $request): ?Cart
     {
         $token = trim((string) $request->get_header('cart_token'));
         return $token !== '' ? CartTokens::find($token) : null;
@@ -141,7 +141,7 @@ final class CartRoutes
     /**
      * @return Cart|WP_Error
      */
-    private static function requireCart(WP_REST_Request $request)
+    public static function requireCart(WP_REST_Request $request)
     {
         $cart = self::cartOf($request);
         if (!$cart) {

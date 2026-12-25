@@ -3,7 +3,10 @@
 // browser is turned away, and server calls (no Origin header) pass. Then, on products, a coupon and two shipping
 // rates made with FluentCart's own models: the product and category routes, and a whole cart through the Cart-Token
 // header (add, change and take out items, a coupon, the shopper's address, a shipping rate), its totals checked
-// against FluentCart's own sums. Later phases add the checkout and Stripe checks here.
+// against FluentCart's own sums. Then checkout: a Cash on Delivery order and its thank-you page, and Stripe orders
+// through a stand-in for Stripe's API (FluentCart's own Stripe code makes the PaymentIntent, the browser's
+// confirmation is played by the stand-in, and FluentCart's confirmation marks the order paid), plus an order paid by
+// a PaymentIntent made outside FluentCart, and the signed webhooks those orders send. Nothing leaves the site.
 //
 //   npm run headless-fluentcart     # results in shots/headless-fluentcart/results.json
 //
@@ -63,9 +66,70 @@ const blueprint = {
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-anypress-store-env.php', data: `<?php putenv('ANYPRESS_IS_TENANT=true'); putenv('ANYPRESS_SITE_KEY=${SITE_KEY}'); define('ANYPRESS_TENANT_ROLES', '${SITE_TYPE}');\n` },
         { step: 'activatePlugin', pluginPath: 'anypress-client/anypress-client.php' },
         { step: 'activatePlugin', pluginPath: 'headless-fluentcart/headless-fluentcart.php' },
-        // Playground's SQLite has no MySQL GET_LOCK/RELEASE_LOCK, which FluentCart's rate limiter uses (stores run MariaDB).
-        { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-sqlite-locks.php', data: "<?php add_action('init', function () { $GLOBALS['wpdb']->hide_errors(); }); add_filter('query', function ($q) { return preg_match('/^\\s*SELECT (GET|RELEASE)_LOCK\\(/i', $q) ? \"SELECT '1'\" : $q; });\n" },
-        { step: 'setSiteOptions', options: { blogname: 'Headless Test Shop', permalink_structure: '/%postname%/', headless_fluentcart: { allowed_origins: [ALLOWED], webhook_url: '', webhook_secret: 'test-secret' } } },
+        // Playground's SQLite has no MySQL GET_LOCK/RELEASE_LOCK or SELECT ... FOR UPDATE, which FluentCart's rate limiter
+        // and checkout use, or MySQL's JSON_UNQUOTE, which its customer stats use (stores run MariaDB).
+        { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-sqlite-locks.php', data: "<?php add_action('init', function () { $GLOBALS['wpdb']->hide_errors(); }); add_filter('query', function ($q) { return preg_match('/^\\s*SELECT (GET|RELEASE)_LOCK\\(/i', $q) ? \"SELECT '1'\" : preg_replace('/\\s+FOR UPDATE\\s*$/i', '', $q); }); if (isset($GLOBALS['wpdb']->dbh) && is_object($GLOBALS['wpdb']->dbh) && method_exists($GLOBALS['wpdb']->dbh, 'get_connection')) { $GLOBALS['wpdb']->dbh->get_connection()->get_pdo()->sqliteCreateFunction('JSON_UNQUOTE', fn ($v) => $v, 1); }\n" },
+        // Test only: FluentCart's Stripe in test mode with made-up keys, Stripe's API answered by a stand-in that
+        // keeps its objects in the stripe-fake option. Every call is logged in stripe-calls. Nothing leaves the site.
+        {
+            step: 'writeFile',
+            path: '/wordpress/wp-content/mu-plugins/0-fake-stripe.php',
+            data: `<?php
+define('FCT_STRIPE_TEST_PUBLIC_KEY', 'pk_test_playground');
+define('FCT_STRIPE_TEST_SECRET_KEY', 'sk_test_playground');
+add_filter('pre_http_request', function ($pre, $args, $url) {
+    if (strpos($url, 'https://api.stripe.com/v1/') !== 0) {
+        return $pre;
+    }
+    $method = strtoupper($args['method'] ?? 'GET');
+    $path = strtok(substr($url, strlen('https://api.stripe.com/v1/')), '?');
+    $body = $args['body'] ?? [];
+    if (is_string($body)) { parse_str($body, $body); }
+    $calls = (array) get_option('stripe-calls', []);
+    $calls[] = $method . ' ' . $path;
+    update_option('stripe-calls', $calls, false);
+    $objects = (array) get_option('stripe-fake', []);
+    $answer = null;
+    if ($method === 'POST' && $path === 'customers') {
+        $answer = ['id' => 'cus_test1', 'object' => 'customer', 'email' => $body['email'] ?? '', 'currency' => null, 'deleted' => false];
+        $objects['customers/cus_test1'] = $answer;
+    } elseif ($method === 'POST' && $path === 'payment_intents') {
+        $id = 'pi_test' . (count(array_filter(array_keys($objects), fn ($k) => strpos($k, 'payment_intents/') === 0)) + 1);
+        $answer = ['id' => $id, 'object' => 'payment_intent', 'status' => 'requires_payment_method', 'amount' => (int) ($body['amount'] ?? 0), 'amount_received' => 0, 'currency' => $body['currency'] ?? 'usd', 'customer' => $body['customer'] ?? null, 'client_secret' => $id . '_secret_test', 'metadata' => $body['metadata'] ?? [], 'latest_charge' => null, 'livemode' => false];
+        $objects['payment_intents/' . $id] = $answer;
+    } elseif ($method === 'POST' && preg_match('#^payment_intents/(pi_[A-Za-z0-9]+)/cancel$#', $path, $m) && isset($objects['payment_intents/' . $m[1]])) {
+        $objects['payment_intents/' . $m[1]]['status'] = 'canceled';
+        $answer = $objects['payment_intents/' . $m[1]];
+    } elseif (isset($objects[$path])) {
+        $answer = $objects[$path];
+    }
+    update_option('stripe-fake', $objects, false);
+    $code = $answer === null ? 404 : 200;
+    if ($answer === null) { $answer = ['error' => ['type' => 'invalid_request_error', 'message' => 'No such object: ' . $path]]; }
+    return ['headers' => [], 'body' => wp_json_encode($answer), 'response' => ['code' => $code, 'message' => 'OK'], 'cookies' => [], 'filename' => null];
+}, 10, 3);
+`,
+        },
+        { step: 'runPHP', code: "<?php require '/wordpress/wp-load.php'; $s = get_option('fluent_cart_store_settings', []); $s['order_mode'] = 'test'; update_option('fluent_cart_store_settings', $s); fluent_cart_update_option('fluent_cart_payment_settings_offline_payment', ['is_active' => 'yes', 'payment_mode' => 'test']); fluent_cart_update_option('fluent_cart_payment_settings_stripe', ['is_active' => 'yes', 'payment_mode' => 'test', 'checkout_mode' => 'onsite', 'test_publishable_key' => 'pk_test_playground']);" },
+        // Test only: the outside site's webhook address, answered here. The first webhook gets a 500, so it is tried
+        // again; every one is kept in webhook-calls with its headers and body.
+        {
+            step: 'writeFile',
+            path: '/wordpress/wp-content/mu-plugins/0-fake-webhook-site.php',
+            data: `<?php
+add_filter('pre_http_request', function ($pre, $args, $url) {
+    if (strpos($url, 'https://hooks.anypress.example/') !== 0) {
+        return $pre;
+    }
+    $calls = (array) get_option('webhook-calls', []);
+    $code = $calls ? 200 : 500;
+    $calls[] = ['headers' => $args['headers'] ?? [], 'body' => $args['body'] ?? '', 'answered' => $code];
+    update_option('webhook-calls', $calls, false);
+    return ['headers' => [], 'body' => '', 'response' => ['code' => $code, 'message' => ''], 'cookies' => [], 'filename' => null];
+}, 10, 3);
+`,
+        },
+        { step: 'setSiteOptions', options: { blogname: 'Headless Test Shop', permalink_structure: '/%postname%/', headless_fluentcart: { allowed_origins: [ALLOWED], webhook_url: 'https://hooks.anypress.example/fluentcart', webhook_secret: 'test-secret' } } },
     ],
 };
 
@@ -117,7 +181,11 @@ function check(name, ok, detail = '') {
 async function php(code) {
     const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; ${code}` });
     const text = out.text.trim();
-    return JSON.parse(text.slice(text.search(/[[{"]/)));
+    try {
+        return JSON.parse(/^(true|false|null|-?\d)/.test(text) ? text : text.slice(text.search(/[[{"]/)));
+    } catch {
+        throw new Error(`PHP answered: ${text.slice(0, 1500)}`);
+    }
 }
 async function call(path, { method = 'GET', origin, body, token } = {}) {
     const headers = { Accept: 'application/json' };
@@ -224,6 +292,97 @@ try {
 
     const dropped = await call('/cart/remove-coupon', { method: 'POST', token, body: { code: 'SAVE10' } });
     check('remove-coupon takes the discount off', dropped.status === 200 && !dropped.json?.coupons?.length && dropped.json.totals?.discount === 0, JSON.stringify(dropped.json?.totals));
+
+    // Checkout
+    const noCart = await call('/checkout');
+    check('checkout needs a cart', noCart.status === 404, `HTTP ${noCart.status}`);
+    const offered = await call('/checkout', { token });
+    const methodIds = asList(offered.json?.payment_methods).map((m) => m.id);
+    check('checkout offers Cash on Delivery and Stripe', offered.status === 200 && methodIds.includes('offline_payment') && methodIds.includes('stripe'), `HTTP ${offered.status} ${JSON.stringify(methodIds)}`);
+    const noMethod = await call('/checkout', { method: 'POST', token, body: { payment_method: 'paypal' } });
+    check('a payment method not offered is refused', noMethod.status === 400 && noMethod.json?.code === 'headless_fluentcart_payment_method', `HTTP ${noMethod.status} ${noMethod.json?.code || ''}`);
+
+    const placed = await call('/checkout', { method: 'POST', token, origin: ALLOWED, body: { payment_method: 'offline_payment', billing_phone: '5555550100' } });
+    const order = placed.json || {};
+    check('Cash on Delivery places the order', placed.status === 201 && /^[a-zA-Z0-9-]{8,}$/.test(order.id || '') && order.key, `HTTP ${placed.status} id ${order.id} key ${order.key} ${placed.json?.code || ''} ${placed.json?.message || ''} ${JSON.stringify(placed.json?.data?.errors || '')}`);
+    check('the order total is the cart total', order.totals?.total === dropped.json?.totals?.total, `${order.totals?.total} vs ${dropped.json?.totals?.total}`);
+    check('the order has the two items', order.items?.length === 2, JSON.stringify(asList(order.items).map((i) => [i.name, i.quantity])));
+    check('a Cash on Delivery order waits for payment', order.paid === false && order.payment?.type === 'none', JSON.stringify([order.payment_status, order.payment]));
+    const fcOrder = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${order.id}')->first(); echo json_encode(['method' => $o->payment_method, 'total' => (int) $o->total_amount, 'shipping' => (int) $o->shipping_total, 'email' => $o->customer->email]);`);
+    check('FluentCart has the order as placed', fcOrder.method === 'offline_payment' && fcOrder.total === order.totals?.total && fcOrder.shipping === 1500 && fcOrder.email === 'shopper@anypress.example', JSON.stringify(fcOrder));
+    const thanks = await call(`/order?order=${order.id}&key=${order.key}`);
+    check('the thank-you page reads the order with its key', thanks.status === 200 && thanks.json?.id === order.id && thanks.json?.email === 'shopper@anypress.example' && (thanks.headers.get('cache-control') || '').includes('no-store'), `HTTP ${thanks.status}`);
+    const wrongKey = await call(`/order?order=${order.id}&key=${'0'.repeat(36)}`);
+    check('a wrong key is 404', wrongKey.status === 404, `HTTP ${wrongKey.status}`);
+    const after = await call('/cart', { token });
+    check('the cart token no longer opens a cart', after.json?.items_count === 0, `${after.json?.items_count} items`);
+
+    // Stripe, a one-time order: FluentCart makes the PaymentIntent, the browser confirms it, FluentCart records it.
+    const cart2 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: cart2, body: { billing_email: 'buyer@anypress.example', billing_full_name: 'Bo Buyer', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '2 Main St', billing_postcode: '93701' } });
+    const striped = await call('/checkout', { method: 'POST', token: cart2, body: { payment_method: 'stripe' } });
+    const sOrder = striped.json || {};
+    check('a Stripe order answers with the PaymentIntent to confirm', striped.status === 201 && sOrder.payment?.type === 'stripe' && /^pi_test\d+_secret_/.test(sOrder.payment?.client_secret || '') && sOrder.payment?.publishable_key === 'pk_test_playground', `HTTP ${striped.status} ${JSON.stringify(sOrder.payment || sOrder)}`);
+    const intentId = sOrder.payment?.intent_id;
+    const intent = await php(`echo json_encode(get_option('stripe-fake', [])['payment_intents/${intentId}'] ?? null);`);
+    check('the PaymentIntent is for the order total', intent?.amount === 1500 && String(intent?.currency).toLowerCase() === 'usd', JSON.stringify(intent && [intent.amount, intent.currency]));
+    const early = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: intentId } });
+    check('confirming before Stripe took the money is refused', early.status === 402, `HTTP ${early.status} ${early.json?.message || ''}`);
+    await php(`$o = get_option('stripe-fake', []); $o['payment_intents/${intentId}'] = array_merge($o['payment_intents/${intentId}'], ['status' => 'succeeded', 'amount_received' => 1500, 'payment_method' => 'pm_test', 'latest_charge' => ['id' => 'ch_test1', 'object' => 'charge', 'status' => 'succeeded', 'paid' => true, 'amount' => 1500, 'amount_captured' => 1500, 'currency' => 'usd', 'payment_intent' => '${intentId}', 'payment_method' => 'pm_test', 'payment_method_details' => ['type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030]]]]); update_option('stripe-fake', $o, false); echo json_encode(true);`);
+    const otherOrder = await call('/checkout/confirm', { method: 'POST', body: { order: order.id, key: order.key, intent_id: intentId } });
+    check('another order\'s key cannot confirm this payment', otherOrder.status === 404, `HTTP ${otherOrder.status}`);
+    const confirmed = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: intentId } });
+    check('confirming after Stripe took the money marks the order paid', confirmed.status === 200 && confirmed.json?.paid === true && confirmed.json?.payment_status === 'paid', `HTTP ${confirmed.status} ${JSON.stringify([confirmed.json?.payment_status, confirmed.json?.message])}`);
+    const again = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: intentId } });
+    const paidCount = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${sOrder.id}')->first(); echo json_encode(\\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('status', 'succeeded')->count());`);
+    check('confirming twice records the payment once', again.status === 200 && paidCount === 1, `HTTP ${again.status}, ${paidCount} payments`);
+    const strangeSetup = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: 'seti_notThisOrders' } });
+    check('a setup intent this order was never given is 404', strangeSetup.status === 404, `HTTP ${strangeSetup.status}`);
+    await php(`\\FluentCart\\App\\Models\\Order::query()->where('uuid', '${sOrder.id}')->first()->updateMeta('_headless_fluentcart_setup_intent', 'seti_givenToThisOrder'); echo json_encode(true);`);
+    const setupReplay = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: 'seti_givenToThisOrder' } });
+    check('confirming its own setup intent again reads the order back', setupReplay.status === 200 && setupReplay.json?.id === sOrder.id, `HTTP ${setupReplay.status}`);
+
+    // A PaymentIntent made outside FluentCart's checkout (as an AI assistant's checkout would) pays the order.
+    const cart3 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: cart3, body: { billing_email: 'agent@anypress.example', billing_full_name: 'Al Agent', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '3 Main St', billing_postcode: '93701' } });
+    const aOrder = (await call('/checkout', { method: 'POST', token: cart3, body: { payment_method: 'stripe' } })).json || {};
+    const outside = (amount, id) => `$o = get_option('stripe-fake', []); $o['payment_intents/${id}'] = ['id' => '${id}', 'object' => 'payment_intent', 'status' => 'succeeded', 'amount' => ${amount}, 'amount_received' => ${amount}, 'currency' => 'usd', 'payment_method' => 'pm_test', 'latest_charge' => ['id' => 'ch_${id}', 'object' => 'charge', 'status' => 'succeeded', 'paid' => true, 'amount' => ${amount}, 'amount_captured' => ${amount}, 'currency' => 'usd', 'payment_intent' => '${id}', 'payment_method_details' => ['type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242']]]]; update_option('stripe-fake', $o, false);`;
+    const markPaid = (id) => php(`$order = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${aOrder.id}')->first(); $r = apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, '${id}'); echo json_encode(is_wp_error($r) ? ['error' => $r->get_error_code()] : ['status' => $r->payment_status]);`);
+    const short = await php(`${outside(1000, 'pi_outsideShort')} echo json_encode(true);`).then(() => markPaid('pi_outsideShort'));
+    check('an outside payment for less than the order is refused', short.error === 'headless_fluentcart_intent_mismatch', JSON.stringify(short));
+    const used = await markPaid(intentId);
+    check('a payment that already paid another order is refused', used.error === 'headless_fluentcart_intent_used', JSON.stringify(used));
+    const good = await php(`${outside(1500, 'pi_outsideOk')} echo json_encode(true);`).then(() => markPaid('pi_outsideOk'));
+    check('an outside payment for the order total marks it paid', good.status === 'paid', JSON.stringify(good));
+    const fakeAfter = await php(`echo json_encode(get_option('stripe-fake', [])['payment_intents/${aOrder.payment?.intent_id}']['status'] ?? null);`);
+    check('FluentCart\'s own PaymentIntent for that order is cancelled', fakeAfter === 'canceled', String(fakeAfter));
+    // The buyer already paid FluentCart's own intent (its confirmation never arrived): an outside payment is refused.
+    const cart4 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: cart4, body: { billing_email: 'twice@anypress.example', billing_full_name: 'Tw Ice', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '4 Main St', billing_postcode: '93701' } });
+    const tOrder = (await call('/checkout', { method: 'POST', token: cart4, body: { payment_method: 'stripe' } })).json || {};
+    const twice = await php(`$o = get_option('stripe-fake', []); $o['payment_intents/${tOrder.payment?.intent_id}']['status'] = 'succeeded'; update_option('stripe-fake', $o, false); ${outside(1500, 'pi_outsideTwice')} $order = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${tOrder.id}')->first(); $r = apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, 'pi_outsideTwice'); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $order->id)->first(); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_code() : null, 'kept' => $t->vendor_charge_id]);`);
+    check('an outside payment is refused when FluentCart\'s own one already went through', twice.error === 'headless_fluentcart_paid_twice' && twice.kept === tOrder.payment?.intent_id, JSON.stringify(twice));
+
+    // Webhooks: run the waiting ones (Action Scheduler would, in the background), the first is refused and tried again.
+    const runWebhooks = () => php(`$ran = 0; foreach (as_get_scheduled_actions(['hook' => 'headless_fluentcart_send_webhook', 'status' => 'pending', 'per_page' => 50], 'ids') as $id) { \\ActionScheduler::runner()->process_action($id); $ran++; } echo json_encode($ran);`);
+    const firstRun = await runWebhooks();
+    const secondRun = await runWebhooks();
+    const sent = await php(`echo json_encode(get_option('webhook-calls', []));`);
+    check('webhooks were sent in the background', firstRun > 0 && asList(sent).length > 0, `${firstRun} then ${secondRun} run, ${asList(sent).length} sent`);
+    check('a refused webhook is tried again with the same delivery id', asList(sent)[0]?.answered === 500 && asList(sent).slice(1).some((c) => c.headers['Headless-FluentCart-Delivery'] === asList(sent)[0].headers['Headless-FluentCart-Delivery']), JSON.stringify(asList(sent).map((c) => [c.headers['Headless-FluentCart-Event'], c.answered])));
+    const { createHmac } = await import('node:crypto');
+    const signed = asList(sent).every((c) => {
+        const [, time, mac] = /^t=(\d+),v1=([a-f0-9]{64})$/.exec(c.headers['Headless-FluentCart-Signature'] || '') || [];
+        return mac && createHmac('sha256', 'test-secret').update(`${time}.${c.body}`).digest('hex') === mac;
+    });
+    check('every webhook is signed with the secret', signed);
+    const events = asList(sent).filter((c) => c.answered === 200).map((c) => JSON.parse(c.body));
+    const typesFor = (id) => events.filter((e) => e.data?.order?.id === id).map((e) => e.type);
+    check('the Cash on Delivery order sent order.created', typesFor(order.id).includes('order.created') && !typesFor(order.id).includes('order.paid'), JSON.stringify(typesFor(order.id)));
+    check('the Stripe order sent order.created and order.paid', ['order.created', 'order.paid'].every((t) => typesFor(sOrder.id).includes(t)), JSON.stringify(typesFor(sOrder.id)));
+    const paidEvent = events.find((e) => e.type === 'order.paid' && e.data?.order?.id === sOrder.id);
+    check('order.paid carries the paid order', paidEvent?.data?.order?.paid === true && paidEvent.data.order.totals?.total === 1500, JSON.stringify(paidEvent?.data?.order?.totals));
+    check('the outside-paid order sent order.paid', typesFor(aOrder.id).includes('order.paid'), JSON.stringify(typesFor(aOrder.id)));
 } finally {
     // WordPress's debug log, for any PHP error behind a failed check.
     const log = await php(`echo json_encode((string) @file_get_contents(WP_CONTENT_DIR . '/debug.log'));`).catch(() => '');
