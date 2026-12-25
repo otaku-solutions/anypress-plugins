@@ -4,7 +4,7 @@ Tags: fluentcart, headless, rest api, ecommerce, checkout
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.2.0
+Stable tag: 0.3.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -32,6 +32,10 @@ Headless FluentCart sends data to one place itself: the Order Webhook Address yo
 Headless FluentCart is not made by or connected with the makers of FluentCart.
 
 == Changelog ==
+
+= 0.3.0 =
+* Rate limits on placing orders, confirming payments, order lookups and cart changes, with FluentCart's own rate limiter.
+* An order can be read back with its cart's token when the checkout answer was lost.
 
 = 0.2.0 =
 * Checkout: the payment methods for a cart, placing the order with Cash on Delivery or Stripe, confirming a Stripe payment, and the order for the thank-you page.

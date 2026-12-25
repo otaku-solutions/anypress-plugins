@@ -94,6 +94,47 @@ final class StripePayments
     }
 
     /**
+     * The payment step again, for an order whose checkout answer never reached the outside site: the intent
+     * FluentCart made for it is read back from Stripe, so the browser can still confirm it.
+     *
+     * @return array<string, mixed>
+     */
+    public static function resumeStep(Order $order): array
+    {
+        if ($order->payment_method !== 'stripe' || in_array($order->payment_status, [Status::PAYMENT_PAID, Status::PAYMENT_AUTHORIZED], true)) {
+            return self::nextStep($order, []);
+        }
+
+        $transaction = OrderTransaction::query()
+            ->where('order_id', $order->id)
+            ->where('transaction_type', Status::TRANSACTION_TYPE_CHARGE)
+            ->orderBy('id', 'DESC')
+            ->first();
+        $intentId = $transaction ? (string) $transaction->vendor_charge_id : '';
+        if (!preg_match('/\A(pi|seti)_[A-Za-z0-9]+\z/', $intentId)) {
+            $intentId = (string) $order->getMeta(self::SETUP_INTENT_META, '');
+        }
+        if (!preg_match('/\A(pi|seti)_[A-Za-z0-9]+\z/', $intentId)) {
+            return ['type' => 'none'];
+        }
+
+        $setup = strpos($intentId, 'seti_') === 0;
+        $intent = (new API())->getStripeObject(($setup ? 'setup_intents/' : 'payment_intents/') . $intentId);
+        $secret = is_wp_error($intent) ? '' : (string) Arr::get((array) $intent, 'client_secret', '');
+        if ($secret === '') {
+            return ['type' => 'none'];
+        }
+
+        return [
+            'type'            => 'stripe',
+            'intent_type'     => $setup ? 'setup' : 'payment',
+            'client_secret'   => $secret,
+            'intent_id'       => $intentId,
+            'publishable_key' => (string) (new StripeSettingsBase())->getPublicKey(),
+        ];
+    }
+
+    /**
      * After Stripe.js confirms the payment in the browser: FluentCart asks Stripe for the intent and records the
      * payment when Stripe says it succeeded. Stripe's webhook records it too, so a missed call is not lost.
      *

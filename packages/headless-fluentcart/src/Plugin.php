@@ -25,6 +25,7 @@ final class Plugin
         CartTokens::register();
         StripePayments::register();
         Webhooks::register();
+        RateLimits::register();
         add_action('rest_api_init', [Routes::class, 'register']);
     }
 
