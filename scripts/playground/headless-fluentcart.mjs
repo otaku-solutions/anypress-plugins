@@ -494,6 +494,8 @@ try {
     check('a code works once', reused.status === 401, `HTTP ${reused.status}`);
     const usedUp = await php(`\\HeadlessFluentCart\\Customer\\SignIn::sendCode('buyer@anypress.example'); $m = (array) get_option('mail-calls', []); $last = end($m); preg_match('/\\b(\\d{6})\\b/', $last['message'], $c); $wrong = $c[1] === '000000' ? '111111' : '000000'; for ($i = 0; $i < 5; $i++) { \\HeadlessFluentCart\\Customer\\SignIn::withCode('buyer@anypress.example', $wrong); } echo json_encode(is_wp_error(\\HeadlessFluentCart\\Customer\\SignIn::withCode('buyer@anypress.example', $c[1])));`);
     check('five wrong codes use the code up', usedUp === true, JSON.stringify(usedUp));
+    const replaced = await php(`$s = '\\\\HeadlessFluentCart\\\\Customer\\\\SignIn'; $last = function () { $m = (array) get_option('mail-calls', []); preg_match('/\\b(\\d{6})\\b/', end($m)['message'], $c); return $c[1]; }; $s::sendCode('buyer@anypress.example'); $old = $last(); $s::sendCode('buyer@anypress.example'); $new = $last(); $oldWorks = !is_wp_error($s::withCode('buyer@anypress.example', $old)); $newWorks = !is_wp_error($s::withCode('buyer@anypress.example', $new)); echo json_encode(['old' => $oldWorks && $old !== $new, 'new' => $newWorks]);`);
+    check('a new code ends the old one, and the new one still works', replaced?.old === false && replaced?.new === true, JSON.stringify(replaced));
 
     await signIn({ email: 'member@anypress.example' });
     const memberToken = (await signIn({ email: 'member@anypress.example', code: await codeFor('member@anypress.example') })).json?.token || '';
