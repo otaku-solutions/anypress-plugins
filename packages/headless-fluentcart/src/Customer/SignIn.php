@@ -123,6 +123,12 @@ final class SignIn
         if (!$counted || !preg_match('/^\d{6}$/', $code) || !hash_equals($stored[0], self::hash($code))) {
             return false;
         }
+        /**
+         * Fires when a code matched, just before it is used up: another request may still change it at this point.
+         *
+         * @param string $email
+         */
+        do_action('headless_fluentcart_sign_in_code_matched', $email);
         $won = $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $codeKey, $raw));
         $wpdb->delete($wpdb->options, ['option_name' => $codeKey . '_tries_' . $stored[2]]);
         // phpcs:enable
