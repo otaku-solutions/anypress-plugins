@@ -159,7 +159,8 @@ final class CartService
             return new WP_Error('headless_fluentcart_cart_not_changed', __('The cart could not be changed.', 'headless-fluentcart'), ['status' => 400]);
         }
 
-        do_action('fluent_cart/checkout/cart_amount_updated', ['cart' => $result]);
+        // FluentCart's own hook, fired as its checkout page fires it after a cart change.
+        do_action('fluent_cart/checkout/cart_amount_updated', ['cart' => $result]); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
         return $result;
     }
 
