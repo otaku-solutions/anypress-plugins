@@ -100,6 +100,30 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
     } elseif ($method === 'POST' && preg_match('#^payment_intents/(pi_[A-Za-z0-9]+)/cancel$#', $path, $m) && isset($objects['payment_intents/' . $m[1]])) {
         $objects['payment_intents/' . $m[1]]['status'] = 'canceled';
         $answer = $objects['payment_intents/' . $m[1]];
+    } elseif ($method === 'GET' && $path === 'prices/search') {
+        $answer = ['object' => 'search_result', 'data' => [], 'has_more' => false];
+    } elseif ($method === 'POST' && in_array($path, ['products', 'prices', 'plans'], true)) {
+        $kind = substr($path, 0, -1);
+        $id = $body['id'] ?? ($kind . '_test' . (count($objects) + 1));
+        $answer = array_merge($body, ['id' => $id, 'object' => $kind, 'active' => true, 'livemode' => false]);
+        if ($kind !== 'product') {
+            $answer['unit_amount'] = (int) ($body['unit_amount'] ?? $body['amount'] ?? 0);
+            $answer['amount'] = $answer['unit_amount'];
+        }
+        $objects[$path . '/' . $id] = $answer;
+    } elseif ($method === 'POST' && $path === 'subscriptions') {
+        $n = count(array_filter(array_keys($objects), fn ($k) => strpos($k, 'subscriptions/') === 0)) + 1;
+        $setup = ['id' => 'seti_test' . $n, 'object' => 'setup_intent', 'status' => 'requires_payment_method', 'client_secret' => 'seti_test' . $n . '_secret_test', 'customer' => $body['customer'] ?? null, 'payment_method' => null, 'usage' => 'off_session', 'metadata' => [], 'livemode' => false];
+        $objects['setup_intents/' . $setup['id']] = $setup;
+        $end = (int) ($body['trial_end'] ?? time() + WEEK_IN_SECONDS);
+        $answer = ['id' => 'sub_test' . $n, 'object' => 'subscription', 'status' => 'trialing', 'customer' => $body['customer'] ?? null, 'pending_setup_intent' => $setup, 'latest_invoice' => ['id' => 'in_test' . $n, 'object' => 'invoice', 'amount_due' => 0, 'amount_paid' => 0, 'status' => 'paid', 'payment_intent' => null, 'lines' => ['data' => []]], 'metadata' => $body['metadata'] ?? [], 'trial_start' => time(), 'trial_end' => $end, 'current_period_start' => time(), 'current_period_end' => $end, 'items' => ['data' => []], 'cancel_at_period_end' => false, 'livemode' => false];
+        $objects['subscriptions/' . $answer['id']] = array_merge($answer, ['pending_setup_intent' => $setup['id']]);
+    } elseif ($method === 'POST' && preg_match('#^payment_methods/(pm_[A-Za-z0-9]+)/attach$#', $path, $m) && isset($objects['payment_methods/' . $m[1]])) {
+        $objects['payment_methods/' . $m[1]]['customer'] = $body['customer'] ?? null;
+        $answer = $objects['payment_methods/' . $m[1]];
+    } elseif ($method === 'POST' && preg_match('#^subscriptions/(sub_[A-Za-z0-9]+)$#', $path, $m) && isset($objects['subscriptions/' . $m[1]])) {
+        $objects['subscriptions/' . $m[1]] = array_merge($objects['subscriptions/' . $m[1]], array_intersect_key($body, array_flip(['default_payment_method', 'metadata'])));
+        $answer = $objects['subscriptions/' . $m[1]];
     } elseif (isset($objects[$path])) {
         $answer = $objects[$path];
     }
@@ -389,6 +413,34 @@ try {
     const paidEvent = events.find((e) => e.type === 'order.paid' && e.data?.order?.id === sOrder.id);
     check('order.paid carries the paid order', paidEvent?.data?.order?.paid === true && paidEvent.data.order.totals?.total === 1500, JSON.stringify(paidEvent?.data?.order?.totals));
     check('the outside-paid order sent order.paid', typesFor(aOrder.id).includes('order.paid'), JSON.stringify(typesFor(aOrder.id)));
+
+    // A subscription with a 7-day free trial: FluentCart makes the Stripe subscription, the browser confirms its setup
+    // intent, and a second confirm of the same setup intent reads the order back as FluentCart recorded it.
+    const club = await php(`
+        wp_set_current_user(1);
+        $product = \\FluentCart\\App\\Models\\Product::query()->create(['post_title' => 'Bread Club', 'post_excerpt' => 'A loaf every month.', 'post_content' => '<p>A loaf every month.</p>', 'post_status' => 'publish', 'post_type' => 'fluent-products', 'post_name' => 'bread-club']);
+        $info = ['payment_type' => 'subscription', 'repeat_interval' => 'monthly', 'trial_days' => 7, 'times' => 0, 'manage_setup_fee' => 'no', 'signup_fee' => 0, 'signup_fee_name' => ''];
+        $variant = $product->variants()->create(['variation_title' => 'Monthly', 'item_price' => 1000, 'compare_price' => 0, 'stock_status' => 'in-stock', 'payment_type' => 'subscription', 'fulfillment_type' => 'digital', 'manage_stock' => 0, 'total_stock' => 100, 'available' => 100, 'serial_index' => 1, 'item_status' => 'active', 'other_info' => $info]);
+        $product->detail()->create(['post_id' => $product->ID, 'fulfillment_type' => 'digital', 'variation_type' => 'simple', 'manage_stock' => 0, 'stock_availability' => 'in-stock', 'min_price' => 1000, 'max_price' => 1000, 'default_variation_id' => $variant->id]);
+        $o = get_option('stripe-fake', []); $o['payment_methods/pm_trial'] = ['id' => 'pm_trial', 'object' => 'payment_method', 'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030], 'customer' => null, 'livemode' => false]; update_option('stripe-fake', $o, false);
+        echo json_encode(['variation' => $variant->id]);`);
+    const cart5 = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: cart5, body: { billing_email: 'member@anypress.example', billing_full_name: 'Mo Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '5 Main St', billing_postcode: '93701' } });
+    const trialPlaced = await call('/checkout', { method: 'POST', token: cart5, body: { payment_method: 'stripe' } });
+    const trial = trialPlaced.json || {};
+    const setupId = trial.payment?.intent_id || '';
+    check('a free trial answers with a setup intent to confirm', trialPlaced.status === 201 && trial.payment?.type === 'stripe' && trial.payment?.intent_type === 'setup' && /^seti_/.test(setupId), `HTTP ${trialPlaced.status} ${JSON.stringify(trial.payment || trial)}`);
+    const trialEarly = await call('/checkout/confirm', { method: 'POST', body: { order: trial.id, key: trial.key, intent_id: setupId } });
+    check('confirming before the card is saved is refused', trialEarly.status === 402, `HTTP ${trialEarly.status} ${trialEarly.json?.message || ''}`);
+    await php(`$o = get_option('stripe-fake', []); $o['setup_intents/${setupId}'] = array_merge($o['setup_intents/${setupId}'] ?? [], ['status' => 'succeeded', 'payment_method' => 'pm_trial']); update_option('stripe-fake', $o, false); echo json_encode(true);`);
+    const trialOk = await call('/checkout/confirm', { method: 'POST', body: { order: trial.id, key: trial.key, intent_id: setupId } });
+    const trialState = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${trial.id}')->first(); $s = \\FluentCart\\App\\Models\\Subscription::query()->where('parent_order_id', $o->id)->first(); echo json_encode(['payment' => $o->payment_status, 'subscription' => $s ? $s->status : null, 'stripe' => $s ? $s->vendor_subscription_id : null, 'trx' => \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->count()]);`);
+    check('confirming the saved card starts the trial', trialOk.status === 200 && trialState.subscription === 'trialing' && /^sub_test/.test(trialState.stripe || ''), `HTTP ${trialOk.status} ${trialOk.json?.message || ''} ${JSON.stringify(trialState)}`);
+    const trialAgain = await call('/checkout/confirm', { method: 'POST', body: { order: trial.id, key: trial.key, intent_id: setupId } });
+    const trialAfter = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${trial.id}')->first(); echo json_encode(['payment' => $o->payment_status, 'trx' => \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->count()]);`);
+    check('confirming the setup intent again reads the order back as FluentCart has it', trialAgain.status === 200 && trialAgain.json?.id === trial.id && trialAgain.json?.paid === trialOk.json?.paid && trialAfter.trx === trialState.trx && trialAfter.payment === trialState.payment, `HTTP ${trialAgain.status} paid ${trialAgain.json?.paid} vs ${trialOk.json?.paid}, ${JSON.stringify(trialAfter)}`);
+    const otherSetup = await call('/checkout/confirm', { method: 'POST', body: { order: trial.id, key: trial.key, intent_id: 'seti_someoneElse' } });
+    check('another setup intent on the trial order is 404', otherSetup.status === 404, `HTTP ${otherSetup.status}`);
 
     // Rate limits, last so they don't get in the way: placing orders over and over is turned away for a minute.
     const burst = [];
