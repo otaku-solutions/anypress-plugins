@@ -14,3 +14,23 @@ if (!function_exists('wp_parse_url')) {
         return parse_url($url, $component);
     }
 }
+
+// Stand-ins for the WordPress cleaners the unit tests touch.
+if (!function_exists('sanitize_text_field')) {
+    function sanitize_text_field($value)
+    {
+        return trim(preg_replace('/\s+/', ' ', strip_tags((string) $value)));
+    }
+}
+if (!function_exists('sanitize_textarea_field')) {
+    function sanitize_textarea_field($value)
+    {
+        return trim(strip_tags((string) $value));
+    }
+}
+if (!function_exists('sanitize_email')) {
+    function sanitize_email($value)
+    {
+        return trim((string) $value);
+    }
+}

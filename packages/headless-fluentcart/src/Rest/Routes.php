@@ -19,6 +19,9 @@ final class Routes
             'callback'            => [self::class, 'about'],
             'permission_callback' => '__return_true',
         ]);
+
+        ProductRoutes::register();
+        CartRoutes::register();
     }
 
     /**

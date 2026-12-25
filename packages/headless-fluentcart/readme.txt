@@ -16,7 +16,7 @@ Headless FluentCart adds open REST routes to your WordPress site so a site built
 
 It follows the same pattern as WooCommerce's Store API: a cart is found by a Cart-Token header, not a WordPress login, and every cart call answers with the whole cart.
 
-Routes start at `/wp-json/fluent-cart/store/v1/`. This first version has `GET /about`; products, cart, checkout and payments follow.
+Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories and the cart (items, coupons, the shopper's address and shipping rates); checkout and payments follow. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
 
 = Settings =
 
@@ -31,4 +31,4 @@ Headless FluentCart is not made by or connected with the makers of FluentCart.
 == Changelog ==
 
 = 0.1.0 =
-* First version: settings, allowed sites and the `about` route.
+* First version: settings, allowed sites, the products and categories, and the cart with coupons, the shopper's address and shipping rates.

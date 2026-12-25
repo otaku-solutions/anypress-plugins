@@ -2,6 +2,7 @@
 
 namespace HeadlessFluentCart;
 
+use HeadlessFluentCart\Cart\CartTokens;
 use HeadlessFluentCart\Rest\Routes;
 
 /**
@@ -20,6 +21,7 @@ final class Plugin
 
         Settings::register();
         Cors::register();
+        CartTokens::register();
         add_action('rest_api_init', [Routes::class, 'register']);
     }
 

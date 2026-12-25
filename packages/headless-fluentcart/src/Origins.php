@@ -46,7 +46,7 @@ final class Origins
         if ($scheme !== 'https' && !($scheme === 'http' && $local)) {
             return null;
         }
-        if (!preg_match('/^[a-z0-9.-]+$/', $host)) {
+        if (!preg_match('/\A[a-z0-9.-]+\z/', $host)) {
             return null;
         }
         $origin = $scheme . '://' . $host;
