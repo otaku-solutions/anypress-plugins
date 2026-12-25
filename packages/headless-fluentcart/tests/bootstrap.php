@@ -52,3 +52,10 @@ if (!class_exists('WP_REST_Request')) {
         }
     }
 }
+
+if (!function_exists('__')) {
+    function __($text, $domain = 'default')
+    {
+        return $text;
+    }
+}
