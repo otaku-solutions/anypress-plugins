@@ -15,27 +15,37 @@ final class Cors
 
     public static function register(): void
     {
-        add_filter('rest_allowed_cors_headers', [self::class, 'allowHeaders']);
-        add_filter('rest_exposed_cors_headers', [self::class, 'exposeHeaders']);
+        add_filter('rest_allowed_cors_headers', [self::class, 'allowHeaders'], 10, 2);
+        add_filter('rest_exposed_cors_headers', [self::class, 'exposeHeaders'], 10, 2);
         add_filter('rest_request_before_callbacks', [self::class, 'checkOrigin'], 10, 3);
     }
 
     /**
+     * Only on this plugin's own routes; other routes keep WordPress's list.
+     *
      * @param list<string> $headers
      * @return list<string>
      */
-    public static function allowHeaders(array $headers): array
+    public static function allowHeaders(array $headers, ?WP_REST_Request $request = null): array
     {
+        if (!$request || !self::isOurRoute($request->get_route())) {
+            return $headers;
+        }
         $headers[] = self::CART_TOKEN_HEADER;
         return array_values(array_unique($headers));
     }
 
     /**
+     * Only on this plugin's own routes; other routes keep WordPress's list.
+     *
      * @param list<string> $headers
      * @return list<string>
      */
-    public static function exposeHeaders(array $headers): array
+    public static function exposeHeaders(array $headers, ?WP_REST_Request $request = null): array
     {
+        if (!$request || !self::isOurRoute($request->get_route())) {
+            return $headers;
+        }
         $headers[] = self::CART_TOKEN_HEADER;
         return array_values(array_unique($headers));
     }
@@ -62,8 +72,12 @@ final class Cors
         );
     }
 
+    /**
+     * WordPress matches routes without regard to case, so this does too.
+     */
     public static function isOurRoute(string $route): bool
     {
+        $route = strtolower($route);
         $base = '/' . Plugin::REST_NAMESPACE;
         return $route === $base || str_starts_with($route, $base . '/');
     }

@@ -16,6 +16,8 @@ final class OriginsTest extends TestCase
         return [
             'https site'             => ['https://Shop.Example.com', 'https://shop.example.com'],
             'path and query dropped' => ['https://shop.example.com/cart?x=1', 'https://shop.example.com'],
+            'https default port'     => ['https://shop.example.com:443', 'https://shop.example.com'],
+            'http default port'      => ['http://localhost:80', 'http://localhost'],
             'port kept'              => ['https://shop.example.com:8443/', 'https://shop.example.com:8443'],
             'localhost on http'      => ['http://localhost:3000', 'http://localhost:3000'],
             '127.0.0.1 on http'      => ['http://127.0.0.1:5173', 'http://127.0.0.1:5173'],

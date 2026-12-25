@@ -61,9 +61,13 @@ final class Settings
         $input = is_array($input) ? $input : [];
         $current = self::get();
 
-        $origins = isset($input['allowed_origins']) && is_string($input['allowed_origins'])
-            ? Origins::parse(sanitize_textarea_field(wp_unslash($input['allowed_origins'])))
-            : $current['allowed_origins'];
+        // The form sends a text box; WordPress sanitizes a first save twice, so the second pass gets the list back.
+        $origins = $current['allowed_origins'];
+        if (isset($input['allowed_origins']) && is_string($input['allowed_origins'])) {
+            $origins = Origins::parse(sanitize_textarea_field(wp_unslash($input['allowed_origins'])));
+        } elseif (isset($input['allowed_origins']) && is_array($input['allowed_origins'])) {
+            $origins = Origins::parse(implode("\n", array_filter($input['allowed_origins'], 'is_string')));
+        }
 
         $url = isset($input['webhook_url']) && is_string($input['webhook_url'])
             ? esc_url_raw(trim(wp_unslash($input['webhook_url'])), ['https'])
@@ -120,7 +124,7 @@ final class Settings
                         <th scope="row"><label for="store-api-webhook"><?php esc_html_e('Order Webhook Address', 'headless-fluentcart'); ?></label></th>
                         <td>
                             <input id="store-api-webhook" type="url" class="regular-text code" name="<?php echo esc_attr($name); ?>[webhook_url]" value="<?php echo esc_attr($settings['webhook_url']); ?>" placeholder="https://shop.example.com/api/fluentcart">
-                            <p class="description"><?php esc_html_e('Where your site hears about paid, refunded and cancelled orders. Leave it empty to send none.', 'headless-fluentcart'); ?></p>
+                            <p class="description"><?php esc_html_e('Kept for the next version, which will tell this address about paid, refunded and cancelled orders. Nothing is sent yet.', 'headless-fluentcart'); ?></p>
                         </td>
                     </tr>
                     <tr>

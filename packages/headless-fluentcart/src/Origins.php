@@ -50,7 +50,9 @@ final class Origins
             return null;
         }
         $origin = $scheme . '://' . $host;
-        if (!empty($parts['port'])) {
+        // A browser leaves the scheme's own port out of its Origin header.
+        $isDefaultPort = !empty($parts['port']) && (($scheme === 'https' && (int) $parts['port'] === 443) || ($scheme === 'http' && (int) $parts['port'] === 80));
+        if (!empty($parts['port']) && !$isDefaultPort) {
             $origin .= ':' . (int) $parts['port'];
         }
         return $origin;

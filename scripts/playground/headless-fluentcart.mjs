@@ -138,14 +138,19 @@ try {
     check('about names the cart token header', plain.json?.cart_token_header === 'Cart-Token');
 
     const allowed = await call('/about', { origin: ALLOWED });
-    check('an allowed site gets in', allowed.status === 200, `HTTP ${allowed.status}`);
+    check('an allowed site gets in', allowed.status === 200 && allowed.headers.get('access-control-allow-origin') === ALLOWED, `HTTP ${allowed.status}, allow-origin ${allowed.headers.get('access-control-allow-origin')}`);
     check('an allowed site may read Cart-Token', (allowed.headers.get('access-control-expose-headers') || '').includes('Cart-Token'), allowed.headers.get('access-control-expose-headers') || 'no header');
 
     const preflight = await fetch(`${base}/wp-json/fluent-cart/store/v1/about`, { method: 'OPTIONS', headers: { Origin: ALLOWED, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'cart-token,content-type' } });
-    check('an allowed site may send Cart-Token', (preflight.headers.get('access-control-allow-headers') || '').includes('Cart-Token'), preflight.headers.get('access-control-allow-headers') || 'no header');
+    check('an allowed site may send Cart-Token', preflight.ok && preflight.headers.get('access-control-allow-origin') === ALLOWED && (preflight.headers.get('access-control-allow-headers') || '').includes('Cart-Token'), preflight.headers.get('access-control-allow-headers') || 'no header');
 
     const other = await call('/about', { origin: 'https://someone-else.example' });
     check('any other site is turned away', other.status === 403 && other.json?.code === 'headless_fluentcart_origin_not_allowed', `HTTP ${other.status} ${other.json?.code || ''}`);
+
+    const otherRoute = await fetch(`${base}/wp-json/wp/v2/types`, { headers: { Origin: ALLOWED } });
+    check('other routes don\'t offer Cart-Token', !(otherRoute.headers.get('access-control-expose-headers') || '').includes('Cart-Token'), otherRoute.headers.get('access-control-expose-headers') || 'no header');
+    const mixedCase = await fetch(`${base}/wp-json/Fluent-Cart/Store/V1/about`, { headers: { Origin: 'https://someone-else.example' } });
+    check('the route in other letter case is turned away too', mixedCase.status === 403 || mixedCase.status === 404, `HTTP ${mixedCase.status}`);
 
     const fluentOwn = await fetch(`${base}/wp-json/fluent-cart/v2/public/products`, { headers: { Origin: 'https://someone-else.example' } });
     check('FluentCart\'s own routes are left alone', fluentOwn.status !== 403 || !(await fluentOwn.text()).includes('headless_fluentcart'), `HTTP ${fluentOwn.status}`);

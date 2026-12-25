@@ -23,8 +23,7 @@ Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products,
 Settings, Headless FluentCart:
 
 * **Allowed Sites**: the addresses of the sites that may call the routes from a browser. Browsers on any other site are turned away.
-* **Order Webhook Address**: where your site hears about paid, refunded and cancelled orders.
-* **Webhook Secret**: used to sign each webhook, so your site can check it came from your shop.
+* **Order Webhook Address** and **Webhook Secret**: kept for the next version, which will tell your site about paid, refunded and cancelled orders, signed with the secret. Nothing is sent yet.
 
 Headless FluentCart is not made by or connected with the makers of FluentCart.
 

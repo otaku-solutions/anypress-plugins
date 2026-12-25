@@ -34,3 +34,21 @@ if (!function_exists('sanitize_email')) {
         return trim((string) $value);
     }
 }
+
+if (!class_exists('WP_REST_Request')) {
+    // Just enough of WordPress's request for the route checks.
+    class WP_REST_Request
+    {
+        private string $route;
+
+        public function __construct(string $method = '', string $route = '')
+        {
+            $this->route = $route;
+        }
+
+        public function get_route(): string
+        {
+            return $this->route;
+        }
+    }
+}
