@@ -113,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [otaku-migration-for-fluent]
+        package: [otaku-migration-for-fluent, headless-fluentcart]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
