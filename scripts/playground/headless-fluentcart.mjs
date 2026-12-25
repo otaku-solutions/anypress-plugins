@@ -124,6 +124,13 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
     } elseif ($method === 'POST' && preg_match('#^subscriptions/(sub_[A-Za-z0-9]+)$#', $path, $m) && isset($objects['subscriptions/' . $m[1]])) {
         $objects['subscriptions/' . $m[1]] = array_merge($objects['subscriptions/' . $m[1]], array_intersect_key($body, array_flip(['default_payment_method', 'metadata'])));
         $answer = $objects['subscriptions/' . $m[1]];
+    } elseif ($method === 'DELETE' && preg_match('#^subscriptions/(sub_[A-Za-z0-9]+)$#', $path, $m) && isset($objects['subscriptions/' . $m[1]])) {
+        $objects['subscriptions/' . $m[1]]['status'] = 'canceled';
+        $answer = $objects['subscriptions/' . $m[1]];
+    } elseif ($method === 'POST' && $path === 'setup_intents') {
+        $id = 'seti_verify' . count($calls);
+        $answer = ['id' => $id, 'object' => 'setup_intent', 'status' => ($body['payment_method'] ?? '') === 'pm_ask' ? 'requires_action' : 'succeeded', 'client_secret' => $id . '_secret_test', 'customer' => $body['customer'] ?? null, 'payment_method' => $body['payment_method'] ?? null, 'livemode' => false];
+        $objects['setup_intents/' . $id] = $answer;
     } elseif (isset($objects[$path])) {
         $answer = $objects[$path];
     }
@@ -492,6 +499,27 @@ try {
     check('one subscription reads by its id', oneSub.status === 200 && JSON.stringify(oneSub.json).includes(sub.uuid || 'none'), `HTTP ${oneSub.status}`);
     const otherSub = await asCustomer(`/customer/subscriptions/${sub.uuid}`, buyerToken);
     check('another customer cannot read it', otherSub.status !== 200 || !JSON.stringify(otherSub.json).includes(sub.uuid || 'none'), `HTTP ${otherSub.status}`);
+
+    // Subscription changes: a new card (checked with Stripe first, or confirmed by the shopper when the bank asks),
+    // then turning off auto-renew, through FluentCart's own subscription code.
+    await php(`$o = get_option('stripe-fake', []); foreach (['pm_new' => '4444', 'pm_ask' => '3155'] as $id => $last4) { $o['payment_methods/' . $id] = ['id' => $id, 'object' => 'payment_method', 'type' => 'card', 'card' => ['brand' => 'mastercard', 'last4' => $last4, 'exp_month' => 1, 'exp_year' => 2031, 'fingerprint' => 'fp' . $last4], 'customer' => null, 'livemode' => false]; } update_option('stripe-fake', $o, false); echo json_encode(true);`);
+    const changeCard = (uuid, token, body) => fetch(`${base}/wp-json/fluent-cart/store/v1/customer/subscriptions/${uuid}/payment-method`, { method: 'POST', headers: { 'Customer-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+    const strangerCard = await changeCard(sub.uuid, shopperToken, { payment_method_id: 'pm_new' });
+    check('another customer cannot change the card', strangerCard.status === 404 || strangerCard.status === 401, `HTTP ${strangerCard.status}`);
+    const newCard = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_new' });
+    const cardState = await php(`$s = \\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${sub.uuid}')->first(); $f = get_option('stripe-fake', []); echo json_encode(['active' => $s->getMeta('active_payment_method', [])['details']['last_4'] ?? null, 'stripe' => $f['subscriptions/' . $s->vendor_subscription_id]['default_payment_method'] ?? null, 'attached' => $f['payment_methods/pm_new']['customer'] ?? null]);`);
+    check('a new card is checked, attached and put on the subscription', newCard.status === 200 && newCard.json?.status === 'updated' && newCard.json?.card?.last_4 === '4444' && cardState.active === '4444' && cardState.stripe === 'pm_new' && !!cardState.attached, `HTTP ${newCard.status} ${JSON.stringify(newCard.json)} ${JSON.stringify(cardState)}`);
+    const ask = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_ask' });
+    check('when the bank asks, the answer is a client secret to confirm', ask.status === 200 && ask.json?.status === 'requires_action' && /_secret_/.test(ask.json?.client_secret || ''), `HTTP ${ask.status} ${JSON.stringify(ask.json)}`);
+    const asked = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_ask', verified: true });
+    check('after the shopper confirms, the card is saved', asked.status === 200 && asked.json?.card?.last_4 === '3155', `HTTP ${asked.status} ${JSON.stringify(asked.json)}`);
+    const madeUp = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_madeUp' });
+    check('a card Stripe does not know is refused', madeUp.status === 422, `HTTP ${madeUp.status}`);
+    const cancelled = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/subscriptions/${sub.uuid}/cancel`, { method: 'POST', headers: { 'Customer-Token': memberToken } }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+    const afterCancel = await php(`$s = \\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${sub.uuid}')->first(); echo json_encode(['status' => $s->status, 'stripe' => get_option('stripe-fake', [])['subscriptions/' . $s->vendor_subscription_id]['status'] ?? null]);`);
+    check('cancelling turns off auto-renew in FluentCart and Stripe', cancelled.status === 200 && afterCancel.stripe === 'canceled' && afterCancel.status !== 'trialing', `HTTP ${cancelled.status} ${JSON.stringify(cancelled.json)} ${JSON.stringify(afterCancel)}`);
+    const twiceCancelled = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/subscriptions/${sub.uuid}/cancel`, { method: 'POST', headers: { 'Customer-Token': memberToken } });
+    check('cancelling again is refused, not repeated', twiceCancelled.status >= 400, `HTTP ${twiceCancelled.status}`);
 
     const out = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/sign-out`, { method: 'POST', headers: { 'Customer-Token': buyerToken } });
     const afterOut = await asCustomer('/customer/orders', buyerToken);

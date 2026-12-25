@@ -3,7 +3,11 @@
 namespace HeadlessFluentCart\Rest;
 
 use FluentCart\App\Services\CustomerIdentity\EmailVerificationService;
+use FluentCart\App\Models\Subscription;
+use FluentCart\App\Modules\PaymentMethods\StripeGateway\API\API;
+use FluentCart\Api\Resource\CustomerResource;
 use HeadlessFluentCart\Customer\CustomerTokens;
+use HeadlessFluentCart\Customer\FluentCartCall;
 use HeadlessFluentCart\Customer\SignIn;
 use HeadlessFluentCart\Plugin;
 use WP_Error;
@@ -49,6 +53,21 @@ final class CustomerRoutes
             '/customer/subscriptions'               => ['/subscriptions', self::PAGE_ARGS],
             '/customer/subscriptions/' . self::UUID => ['/subscriptions/{uuid}', []],
         ];
+        register_rest_route(Plugin::REST_NAMESPACE, '/customer/subscriptions/' . self::UUID . '/cancel', [
+            'methods'             => WP_REST_Server::CREATABLE,
+            'callback'            => [self::class, 'cancel'],
+            'permission_callback' => [self::class, 'signedIn'],
+        ]);
+        register_rest_route(Plugin::REST_NAMESPACE, '/customer/subscriptions/' . self::UUID . '/payment-method', [
+            'methods'             => WP_REST_Server::CREATABLE,
+            'callback'            => [self::class, 'changeCard'],
+            'permission_callback' => [self::class, 'signedIn'],
+            'args'                => [
+                'payment_method_id' => ['type' => 'string', 'required' => true, 'pattern' => '^pm_[A-Za-z0-9_]{1,250}$'],
+                'verified'          => ['type' => 'boolean', 'default' => false],
+            ],
+        ]);
+
         foreach ($portal as $route => [$path, $args]) {
             register_rest_route(Plugin::REST_NAMESPACE, $route, [
                 'methods'             => WP_REST_Server::READABLE,
@@ -106,20 +125,66 @@ final class CustomerRoutes
     }
 
     /**
+     * Turns off auto-renew: the subscription runs to the end of the period it is paid for, through FluentCart's own
+     * cancel, which also cancels it at Stripe.
+     */
+    public static function cancel(WP_REST_Request $request): WP_REST_Response
+    {
+        [$status, $data] = FluentCartCall::run('POST', '/customer-profile/subscriptions/' . $request->get_param('uuid') . '/cancel-auto-renew');
+        return self::noStore($data, $status);
+    }
+
+    /**
+     * Puts a new card on a Stripe subscription. The outside site makes the card with Stripe.js and sends its
+     * PaymentMethod id; FluentCart checks it with Stripe first. When the bank wants the shopper to confirm, the
+     * answer is requires_action with a client_secret for Stripe.js, and the call is sent again with verified true.
+     *
+     * @return WP_REST_Response|WP_Error
+     */
+    public static function changeCard(WP_REST_Request $request)
+    {
+        $customer = CustomerResource::getCurrentCustomer();
+        $subscription = $customer ? Subscription::query()->where('uuid', (string) $request->get_param('uuid'))->where('customer_id', $customer->id)->first() : null;
+        if (!$subscription) {
+            return new WP_Error('headless_fluentcart_subscription_not_found', __('No such subscription on this account.', 'headless-fluentcart'), ['status' => 404]);
+        }
+        if ($subscription->current_payment_method !== 'stripe') {
+            return new WP_Error('headless_fluentcart_not_stripe', __('Only Stripe subscriptions can change their card here.', 'headless-fluentcart'), ['status' => 422]);
+        }
+        $card = (new API())->getStripeObject('payment_methods/' . $request->get_param('payment_method_id'), [], $subscription->order ? $subscription->order->mode : 'current');
+        $elsewhere = !empty($card['customer']) && $card['customer'] !== $subscription->vendor_customer_id;
+        if (is_wp_error($card) || ($card['type'] ?? '') !== 'card' || $elsewhere) {
+            return new WP_Error('headless_fluentcart_card_not_usable', __('That card cannot be used: make a new one with Stripe.js and send its id.', 'headless-fluentcart'), ['status' => 422]);
+        }
+
+        [$status, $data] = FluentCartCall::run('POST', '/customer-profile/subscriptions/' . $subscription->uuid . '/update-payment-method', [
+            'data' => [
+                'method'                 => 'stripe',
+                'vendor_subscription_id' => (string) $subscription->vendor_subscription_id,
+                'newPaymentMethod'       => $card,
+                'verification_status'    => $request->get_param('verified') ? 'verified' : 'verify',
+            ],
+        ]);
+        $result = (string) ($data['status'] ?? '');
+        if ($result === 'requires_action') {
+            return self::noStore(['status' => 'requires_action', 'client_secret' => (string) ($data['client_secret'] ?? '')]);
+        }
+        if ($status >= 400 || $result === 'failed') {
+            return self::noStore(['code' => 'headless_fluentcart_card_failed', 'message' => (string) ($data['message'] ?? ''), 'data' => ['status' => 402]], 402);
+        }
+        $saved = is_array($data['data']['details'] ?? null) ? $data['data']['details'] : [];
+        return self::noStore(['status' => 'updated', 'card' => array_intersect_key($saved, array_flip(['brand', 'last_4', 'exp_month', 'exp_year']))]);
+    }
+
+    /**
      * Runs one of FluentCart's customer portal routes as the signed-in customer and answers what it answers.
      */
     private static function portal(string $method, string $path, WP_REST_Request $request): WP_REST_Response
     {
         $path = str_replace('{uuid}', (string) $request->get_param('uuid'), $path);
-        $inner = new WP_REST_Request($method, '/fluent-cart/v2/customer-profile' . $path);
-        foreach (['page', 'per_page'] as $param) {
-            if ($request->get_param($param) !== null) {
-                $inner->set_param($param, $request->get_param($param));
-            }
-        }
-        $response = rest_ensure_response(rest_do_request($inner));
-        $data = $response->get_data();
-        return self::noStore(is_array($data) ? $data : [], $response->get_status());
+        $params = array_filter(['page' => $request->get_param('page'), 'per_page' => $request->get_param('per_page')], static fn ($v) => $v !== null);
+        [$status, $data] = FluentCartCall::run($method, '/customer-profile' . $path, $params);
+        return self::noStore($data, $status);
     }
 
     /**

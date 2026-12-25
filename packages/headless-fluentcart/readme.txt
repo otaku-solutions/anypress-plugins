@@ -4,7 +4,7 @@ Tags: fluentcart, headless, rest api, ecommerce, checkout
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.3.0
+Stable tag: 0.4.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -16,7 +16,7 @@ Headless FluentCart adds open REST routes to your WordPress site so a site built
 
 It follows the same pattern as WooCommerce's Store API: a cart is found by a Cart-Token header, not a WordPress login, and every cart call answers with the whole cart.
 
-Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery or Stripe, the order for your thank-you page, and signed webhooks when orders change. More payment methods follow. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
+Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery or Stripe, the order for your thank-you page, signed webhooks when orders change, and customer accounts (sign-in with a password or an emailed code, orders, subscriptions, turning off auto-renew and changing the card). More payment methods follow. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
 
 = Settings =
 
@@ -32,6 +32,10 @@ Headless FluentCart sends data to one place itself: the Order Webhook Address yo
 Headless FluentCart is not made by or connected with the makers of FluentCart.
 
 == Changelog ==
+
+= 0.4.0 =
+* Customer accounts: sign in with a password or an emailed code for a customer token, then the customer's profile, orders and subscriptions, through FluentCart's own customer portal.
+* Customers can turn off a subscription's auto-renew and put a new card on it.
 
 = 0.3.0 =
 * Rate limits on placing orders, confirming payments, order lookups and cart changes, with FluentCart's own rate limiter.

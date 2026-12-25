@@ -35,6 +35,7 @@ final class RateLimits
             'cart_write'    => 120,
             'sign_in'       => 10,
             'account'       => 60,
+            'account_write' => 20,
         ]);
         return array_map('intval', is_array($limits) ? $limits : []);
     }
@@ -65,6 +66,9 @@ final class RateLimits
         }
         if ($method === 'GET' && ($path === 'customer' || strpos($path, 'customer/') === 0)) {
             return 'account';
+        }
+        if ($method === 'POST' && strpos($path, 'customer/subscriptions/') === 0) {
+            return 'account_write';
         }
         if ($method !== 'GET' && $method !== 'HEAD' && $method !== 'OPTIONS' && strpos($path, 'cart') === 0) {
             return 'cart_write';
