@@ -22,6 +22,21 @@ if (CLIENT && !process.env.SITE_TYPE) {
 const build = readFileSync(`${API}/templates/anypress-store/build.sh`, 'utf8');
 const list = (name) => build.match(new RegExp(`^${name}="\\n([\\s\\S]*?)\\n"`, 'm'))[1].trim().split('\n').map((l) => l.trim().split(/\s+/));
 const org = [...list('PLUGINS'), ...list('OFF_PLUGINS').filter(([s]) => s === 'leadconnector')];
+// Wording of a banner or box that sells a plugin's Pro version (as AnyPress Client's CleanAdmin::PROMO_TEXT hides).
+const PROMO = String.raw`^\s*(unlock more with [\w ]{1,40} pro|upgrade to [\w ]{1,40} pro\b[^.]{0,60}\.?|love [\w ]{1,30}\? upgrade to pro[^.!]{0,60}[.!]?|unlock pro features|[\w ,]{1,60} (is|are) an? pro feature\. please upgrade[^.]{0,80}\.?|integrations available in [\w ]{1,40} pro)\s*$`;
+const DEEP_SCREENS = [
+    'admin.php?page=fluent-support#/reports', 'admin.php?page=fluent-support#/workflows', 'admin.php?page=fluent-support#/settings',
+    'admin.php?page=fluentcrm-admin#/settings', 'admin.php?page=fluentcrm-admin#/funnels', 'admin.php?page=fluentcrm-admin#/add-ons',
+    'admin.php?page=fluent-cart#/settings/store-settings', 'admin.php?page=fluent-cart#/reports',
+    'admin.php?page=fluent-booking#/settings/general-settings', 'admin.php?page=ninja_tables#/tables',
+    'admin.php?page=wpsocialninja.php#/platforms', 'admin.php?page=fluent_forms_docs', 'admin.php?page=fluent_forms_add_ons',
+    'admin.php?page=fluent-affiliate#/settings',
+];
+// Next to a hidden Pro pitch, what must still show (only the pitch's own box goes).
+const KEEP = {
+    'admin.php?page=fluent-support': "Today's Active Tickets",
+    'admin.php?page=fluent_forms_docs': 'Get Started with Fluent Forms',
+};
 const steps = [
     { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(resolve(HERE, 'preview-zips/anypress.zip')) }, options: { activate: true } },
     ...org.map(([slug, version]) => ({ step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/${slug}.${version}.zip` } })),
@@ -118,7 +133,9 @@ try {
     }
     if (!menu.length) writeFileSync(`${OUT}/landing.html`, await page.content());
     const only = (process.env.ONLY || '').split(',').filter(Boolean);
-    const urls = [...new Set(menu.map((m) => m.href.split('#')[0]))].filter((u) => u.includes('/wp-admin/') && (!only.length || only.some((o) => u.includes(o))));
+    // Screens inside the included plugins' apps (no menu link of their own) where they put a Pro banner or box.
+    const deep = CLIENT ? DEEP_SCREENS.map((s) => `${cli.serverUrl}/wp-admin/${s}`) : [];
+    const urls = [...new Set([...menu.map((m) => m.href.split('#')[0]), ...deep])].filter((u) => u.includes('/wp-admin/') && (!only.length || only.some((o) => u.includes(o))));
     for (const [i, url] of urls.entries()) {
         const entry = { url };
         try {
@@ -126,7 +143,7 @@ try {
         } catch (e) { entry.error = String(e).slice(0, 200); }
         await page.waitForTimeout(1500);
         entry.landed = page.url();
-        Object.assign(entry, await page.evaluate(() => {
+        Object.assign(entry, await page.evaluate((PROMO) => {
             const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
             const txt = (el) => el.innerText.trim().replace(/\s+/g, ' ').slice(0, 220);
             const notices = [...document.querySelectorAll('#wpbody-content .notice, #wpbody-content .update-nag, #wpbody-content .error, #wpbody-content .updated, #wpbody-content [class*="notice"], #wpbody-content [class*="nag"], #wpbody-content [class*="banner"], #wpbody-content [class*="upgrade"], #wpbody-content [class*="promo"]')]
@@ -138,10 +155,23 @@ try {
             }).map((el) => ({ cls: String(el.className).slice(0, 120), id: el.id, text: txt(el) }));
             const upsell = [...document.querySelectorAll('#wpbody-content a, #wpbody-content button')].filter((el) => vis(el) && /\b(pro|premium|upgrade|unlock|buy|pricing|go pro|get pro|license|rate us|review|★)\b/i.test(el.innerText)).map(txt).slice(0, 25);
             const broken = /There has been a critical error|Fatal error:|Parse error:/i.test(document.body.innerText);
-            return { title: document.title, notices, popups, upsell, broken };
-        }));
+            // A banner or box selling a plugin's Pro version, by its wording (PROMO), as the owner would read it.
+            const promo = [...document.querySelectorAll('#wpbody-content *')].filter((el) => vis(el) && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && (el.innerText || '').length <= 200 && new RegExp(PROMO, 'i').test(el.innerText || '')).map(txt).slice(0, 10);
+            // What AnyPress Client hid as a Pro pitch's box (tag, class, how much text), to check it took only the pitch.
+            const hidden = [...document.querySelectorAll('[data-anypress-hidden]')].map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)} (${el.textContent.trim().length}/${el.dataset.anypressHidden}, ${getComputedStyle(el).display}): ${el.textContent.trim().slice(0, 80)}`);
+            return { title: document.title, notices, popups, upsell, promo, hidden, broken };
+        }, PROMO));
         await page.screenshot({ path: `${OUT}/${String(i).padStart(3, '0')}.png` });
         entry.shot = `${String(i).padStart(3, '0')}.png`;
+        const keep = CLIENT && Object.entries(KEEP).find(([screen]) => url.endsWith(`/wp-admin/${screen}`));
+        if (keep && !(await page.getByText(keep[1]).first().isVisible().catch(() => false))) {
+            console.log(`FAIL ${url.replace(cli.serverUrl, '')} no longer shows "${keep[1]}"`);
+            process.exitCode = 1;
+        }
+        if (CLIENT && entry.promo.length) {
+            console.log(`FAIL ${url.replace(cli.serverUrl, '')} shows a Pro banner: ${entry.promo.join(' | ')}`);
+            process.exitCode = 1;
+        }
         if (entry.broken) {
             console.log(`FAIL ${url.replace(cli.serverUrl, '')} shows a PHP error`);
             process.exitCode = 1;
