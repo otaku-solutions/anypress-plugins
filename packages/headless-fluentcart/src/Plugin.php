@@ -24,6 +24,7 @@ final class Plugin
         Cors::register();
         CartTokens::register();
         StripePayments::register();
+        Webhooks::register();
         add_action('rest_api_init', [Routes::class, 'register']);
     }
 

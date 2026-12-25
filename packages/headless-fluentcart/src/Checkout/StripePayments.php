@@ -102,6 +102,12 @@ final class StripePayments
             return new WP_Error('headless_fluentcart_intent', __('That payment does not belong to this order.', 'headless-fluentcart'), ['status' => 404]);
         }
 
+        // FluentCart lets go of a setup intent once it has confirmed it, so a second call only reads the order back.
+        // Its paid field says what FluentCart recorded.
+        if (strpos($intentId, 'seti_') === 0 && (string) $transaction->vendor_charge_id !== $intentId) {
+            return $order;
+        }
+
         $result = (new Confirmations())->confirmIntent($intentId, (string) $transaction->uuid);
         $order = Order::query()->find($order->id);
         if ((int) ($result['code'] ?? 500) >= 400) {
@@ -118,7 +124,8 @@ final class StripePayments
      * Marks an order paid by a PaymentIntent made outside FluentCart's checkout, for example one an AI assistant's
      * checkout created from a Stripe shared payment token. The intent must have succeeded on this store's Stripe
      * account for exactly the order's amount and currency, and not already pay another order. The intent FluentCart
-     * made for the order, if any, is cancelled so it can never be charged as well.
+     * made for the order, if any, is cancelled so it can never be charged as well; when Stripe already took that one,
+     * the order is left as it is and the answer says so.
      *
      * @return Order|WP_Error
      */
@@ -170,7 +177,10 @@ final class StripePayments
 
         $previous = (string) $transaction->vendor_charge_id;
         if ($previous !== '' && $previous !== $intentId && strpos($previous, 'pi_') === 0) {
-            (new API())->createStripeObject('payment_intents/' . $previous . '/cancel');
+            $released = self::releaseIntent($previous);
+            if (is_wp_error($released)) {
+                return $released;
+            }
         }
 
         $transaction->update(['vendor_charge_id' => $intentId]);
@@ -198,6 +208,43 @@ final class StripePayments
             return __('The payment is not for the order total.', 'headless-fluentcart');
         }
         return '';
+    }
+
+    /**
+     * Makes sure the intent FluentCart made for the order can never be charged: cancels it, or refuses when Stripe
+     * already took that payment (the buyer would then have paid twice, which needs a person to refund one).
+     *
+     * @return true|WP_Error
+     */
+    private static function releaseIntent(string $intentId)
+    {
+        $api = new API();
+        $intent = $api->getStripeObject('payment_intents/' . $intentId);
+        if (is_wp_error($intent)) {
+            return new WP_Error('headless_fluentcart_stripe', $intent->get_error_message(), ['status' => 502]);
+        }
+
+        $status = (string) Arr::get((array) $intent, 'status', '');
+        if ($status === 'canceled') {
+            return true;
+        }
+        if (in_array($status, ['succeeded', 'processing', 'requires_capture'], true)) {
+            return new WP_Error(
+                'headless_fluentcart_paid_twice',
+                __('Stripe already took the payment FluentCart made for this order, so the order is not moved to the other payment. Refund one of the two in Stripe.', 'headless-fluentcart'),
+                ['status' => 409, 'intent_id' => $intentId]
+            );
+        }
+
+        $canceled = $api->createStripeObject('payment_intents/' . $intentId . '/cancel');
+        if (is_wp_error($canceled) || Arr::get((array) $canceled, 'status') !== 'canceled') {
+            return new WP_Error(
+                'headless_fluentcart_cancel_failed',
+                __('The payment FluentCart made for this order could not be cancelled in Stripe, so the order keeps it.', 'headless-fluentcart'),
+                ['status' => 502, 'intent_id' => $intentId]
+            );
+        }
+        return true;
     }
 
     public static function intentIdOf(string $clientSecret): string

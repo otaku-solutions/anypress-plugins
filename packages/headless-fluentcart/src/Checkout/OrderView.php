@@ -4,7 +4,6 @@ namespace HeadlessFluentCart\Checkout;
 
 use FluentCart\App\Helpers\Status;
 use FluentCart\App\Models\Order;
-use FluentCart\Framework\Support\Arr;
 
 /**
  * An order as the outside site shows it on its thank-you page. Amounts are in the currency's smallest unit (cents),
@@ -40,7 +39,7 @@ final class OrderView
             'paid'           => in_array($order->payment_status, [Status::PAYMENT_PAID, Status::PAYMENT_PARTIALLY_REFUNDED, Status::PAYMENT_REFUNDED], true),
             'payment_method' => (string) $order->payment_method,
             'type'           => (string) $order->type,
-            'email'          => (string) Arr::get((array) $order->customer, 'email', ''),
+            'email'          => $order->customer ? (string) $order->customer->email : '',
             'items'          => $items,
             'totals'         => [
                 'currency' => strtoupper((string) $order->currency),

@@ -124,7 +124,7 @@ final class Settings
                         <th scope="row"><label for="store-api-webhook"><?php esc_html_e('Order Webhook Address', 'headless-fluentcart'); ?></label></th>
                         <td>
                             <input id="store-api-webhook" type="url" class="regular-text code" name="<?php echo esc_attr($name); ?>[webhook_url]" value="<?php echo esc_attr($settings['webhook_url']); ?>" placeholder="https://shop.example.com/api/fluentcart">
-                            <p class="description"><?php esc_html_e('Kept for the next version, which will tell this address about paid, refunded and cancelled orders. Nothing is sent yet.', 'headless-fluentcart'); ?></p>
+                            <p class="description"><?php esc_html_e('Where to tell your site about new, paid, refunded and cancelled orders and subscription changes, as signed JSON. Leave it empty to send nothing.', 'headless-fluentcart'); ?></p>
                         </td>
                     </tr>
                     <tr>

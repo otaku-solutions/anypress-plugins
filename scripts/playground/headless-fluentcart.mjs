@@ -6,7 +6,7 @@
 // against FluentCart's own sums. Then checkout: a Cash on Delivery order and its thank-you page, and Stripe orders
 // through a stand-in for Stripe's API (FluentCart's own Stripe code makes the PaymentIntent, the browser's
 // confirmation is played by the stand-in, and FluentCart's confirmation marks the order paid), plus an order paid by
-// a PaymentIntent made outside FluentCart. Nothing leaves the site.
+// a PaymentIntent made outside FluentCart, and the signed webhooks those orders send. Nothing leaves the site.
 //
 //   npm run headless-fluentcart     # results in shots/headless-fluentcart/results.json
 //
@@ -111,7 +111,25 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
 `,
         },
         { step: 'runPHP', code: "<?php require '/wordpress/wp-load.php'; $s = get_option('fluent_cart_store_settings', []); $s['order_mode'] = 'test'; update_option('fluent_cart_store_settings', $s); fluent_cart_update_option('fluent_cart_payment_settings_offline_payment', ['is_active' => 'yes', 'payment_mode' => 'test']); fluent_cart_update_option('fluent_cart_payment_settings_stripe', ['is_active' => 'yes', 'payment_mode' => 'test', 'checkout_mode' => 'onsite', 'test_publishable_key' => 'pk_test_playground']);" },
-        { step: 'setSiteOptions', options: { blogname: 'Headless Test Shop', permalink_structure: '/%postname%/', headless_fluentcart: { allowed_origins: [ALLOWED], webhook_url: '', webhook_secret: 'test-secret' } } },
+        // Test only: the outside site's webhook address, answered here. The first webhook gets a 500, so it is tried
+        // again; every one is kept in webhook-calls with its headers and body.
+        {
+            step: 'writeFile',
+            path: '/wordpress/wp-content/mu-plugins/0-fake-webhook-site.php',
+            data: `<?php
+add_filter('pre_http_request', function ($pre, $args, $url) {
+    if (strpos($url, 'https://hooks.anypress.example/') !== 0) {
+        return $pre;
+    }
+    $calls = (array) get_option('webhook-calls', []);
+    $code = $calls ? 200 : 500;
+    $calls[] = ['headers' => $args['headers'] ?? [], 'body' => $args['body'] ?? '', 'answered' => $code];
+    update_option('webhook-calls', $calls, false);
+    return ['headers' => [], 'body' => '', 'response' => ['code' => $code, 'message' => ''], 'cookies' => [], 'filename' => null];
+}, 10, 3);
+`,
+        },
+        { step: 'setSiteOptions', options: { blogname: 'Headless Test Shop', permalink_structure: '/%postname%/', headless_fluentcart: { allowed_origins: [ALLOWED], webhook_url: 'https://hooks.anypress.example/fluentcart', webhook_secret: 'test-secret' } } },
     ],
 };
 
@@ -293,7 +311,7 @@ try {
     const fcOrder = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${order.id}')->first(); echo json_encode(['method' => $o->payment_method, 'total' => (int) $o->total_amount, 'shipping' => (int) $o->shipping_total, 'email' => $o->customer->email]);`);
     check('FluentCart has the order as placed', fcOrder.method === 'offline_payment' && fcOrder.total === order.totals?.total && fcOrder.shipping === 1500 && fcOrder.email === 'shopper@anypress.example', JSON.stringify(fcOrder));
     const thanks = await call(`/order?order=${order.id}&key=${order.key}`);
-    check('the thank-you page reads the order with its key', thanks.status === 200 && thanks.json?.id === order.id && (thanks.headers.get('cache-control') || '').includes('no-store'), `HTTP ${thanks.status}`);
+    check('the thank-you page reads the order with its key', thanks.status === 200 && thanks.json?.id === order.id && thanks.json?.email === 'shopper@anypress.example' && (thanks.headers.get('cache-control') || '').includes('no-store'), `HTTP ${thanks.status}`);
     const wrongKey = await call(`/order?order=${order.id}&key=${'0'.repeat(36)}`);
     check('a wrong key is 404', wrongKey.status === 404, `HTTP ${wrongKey.status}`);
     const after = await call('/cart', { token });
@@ -333,6 +351,33 @@ try {
     check('an outside payment for the order total marks it paid', good.status === 'paid', JSON.stringify(good));
     const fakeAfter = await php(`echo json_encode(get_option('stripe-fake', [])['payment_intents/${aOrder.payment?.intent_id}']['status'] ?? null);`);
     check('FluentCart\'s own PaymentIntent for that order is cancelled', fakeAfter === 'canceled', String(fakeAfter));
+    // The buyer already paid FluentCart's own intent (its confirmation never arrived): an outside payment is refused.
+    const cart4 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: cart4, body: { billing_email: 'twice@anypress.example', billing_full_name: 'Tw Ice', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '4 Main St', billing_postcode: '93701' } });
+    const tOrder = (await call('/checkout', { method: 'POST', token: cart4, body: { payment_method: 'stripe' } })).json || {};
+    const twice = await php(`$o = get_option('stripe-fake', []); $o['payment_intents/${tOrder.payment?.intent_id}']['status'] = 'succeeded'; update_option('stripe-fake', $o, false); ${outside(1500, 'pi_outsideTwice')} $order = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${tOrder.id}')->first(); $r = apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, 'pi_outsideTwice'); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $order->id)->first(); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_code() : null, 'kept' => $t->vendor_charge_id]);`);
+    check('an outside payment is refused when FluentCart\'s own one already went through', twice.error === 'headless_fluentcart_paid_twice' && twice.kept === tOrder.payment?.intent_id, JSON.stringify(twice));
+
+    // Webhooks: run the waiting ones (Action Scheduler would, in the background), the first is refused and tried again.
+    const runWebhooks = () => php(`$ran = 0; foreach (as_get_scheduled_actions(['hook' => 'headless_fluentcart_send_webhook', 'status' => 'pending', 'per_page' => 50], 'ids') as $id) { \\ActionScheduler::runner()->process_action($id); $ran++; } echo json_encode($ran);`);
+    const firstRun = await runWebhooks();
+    const secondRun = await runWebhooks();
+    const sent = await php(`echo json_encode(get_option('webhook-calls', []));`);
+    check('webhooks were sent in the background', firstRun > 0 && asList(sent).length > 0, `${firstRun} then ${secondRun} run, ${asList(sent).length} sent`);
+    check('a refused webhook is tried again with the same delivery id', asList(sent)[0]?.answered === 500 && asList(sent).slice(1).some((c) => c.headers['Headless-FluentCart-Delivery'] === asList(sent)[0].headers['Headless-FluentCart-Delivery']), JSON.stringify(asList(sent).map((c) => [c.headers['Headless-FluentCart-Event'], c.answered])));
+    const { createHmac } = await import('node:crypto');
+    const signed = asList(sent).every((c) => {
+        const [, time, mac] = /^t=(\d+),v1=([a-f0-9]{64})$/.exec(c.headers['Headless-FluentCart-Signature'] || '') || [];
+        return mac && createHmac('sha256', 'test-secret').update(`${time}.${c.body}`).digest('hex') === mac;
+    });
+    check('every webhook is signed with the secret', signed);
+    const events = asList(sent).filter((c) => c.answered === 200).map((c) => JSON.parse(c.body));
+    const typesFor = (id) => events.filter((e) => e.data?.order?.id === id).map((e) => e.type);
+    check('the Cash on Delivery order sent order.created', typesFor(order.id).includes('order.created') && !typesFor(order.id).includes('order.paid'), JSON.stringify(typesFor(order.id)));
+    check('the Stripe order sent order.created and order.paid', ['order.created', 'order.paid'].every((t) => typesFor(sOrder.id).includes(t)), JSON.stringify(typesFor(sOrder.id)));
+    const paidEvent = events.find((e) => e.type === 'order.paid' && e.data?.order?.id === sOrder.id);
+    check('order.paid carries the paid order', paidEvent?.data?.order?.paid === true && paidEvent.data.order.totals?.total === 1500, JSON.stringify(paidEvent?.data?.order?.totals));
+    check('the outside-paid order sent order.paid', typesFor(aOrder.id).includes('order.paid'), JSON.stringify(typesFor(aOrder.id)));
 } finally {
     // WordPress's debug log, for any PHP error behind a failed check.
     const log = await php(`echo json_encode((string) @file_get_contents(WP_CONTENT_DIR . '/debug.log'));`).catch(() => '');
