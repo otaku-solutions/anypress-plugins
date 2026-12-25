@@ -4,12 +4,14 @@ namespace HeadlessFluentCart\Customer;
 
 /**
  * Customer tokens: what an outside site sends in the Customer-Token header in place of a WordPress login. A token is
- * the user's id and 64 random hex characters; only a hash of it is kept, in the user's meta, with when it ends.
+ * the user's id and 64 random hex characters. Only a hash of it is kept, one user meta row per token, so adding or
+ * removing one never rewrites the others. Each row also keeps a fingerprint of the password it was given under:
+ * when the password changes, by any route, the old tokens stop working.
  */
 final class CustomerTokens
 {
     public const HEADER = 'Customer-Token';
-    private const META = '_headless_fluentcart_customer_tokens';
+    private const META = '_headless_fluentcart_customer_token';
     /** Tokens kept per user; signing in again past this drops the oldest. */
     private const MAX = 10;
 
@@ -35,16 +37,27 @@ final class CustomerTokens
     public static function issue(int $userId): string
     {
         $secret = bin2hex(random_bytes(32));
-        $tokens = self::live($userId);
-        $tokens[self::hash($secret)] = time() + self::ttl();
-        asort($tokens);
-        $tokens = array_slice($tokens, -self::MAX, null, true);
-        update_user_meta($userId, self::META, $tokens);
+        add_user_meta($userId, self::META, self::hash($secret) . ':' . (time() + self::ttl()) . ':' . self::passwordPrint($userId));
+
+        $rows = self::rows($userId);
+        $now = time();
+        $live = [];
+        foreach ($rows as $row) {
+            if ($row['expires'] <= $now) {
+                delete_user_meta($userId, self::META, $row['raw']);
+            } else {
+                $live[] = $row;
+            }
+        }
+        usort($live, static fn ($a, $b) => $a['expires'] <=> $b['expires']);
+        foreach (array_slice($live, 0, max(0, count($live) - self::MAX)) as $row) {
+            delete_user_meta($userId, self::META, $row['raw']);
+        }
         return $userId . '.' . $secret;
     }
 
     /**
-     * The user a token belongs to, or 0 when it is unknown or has ended.
+     * The user a token belongs to, or 0 when it is unknown, has ended, or was given under an older password.
      */
     public static function userOf(string $token): int
     {
@@ -52,8 +65,14 @@ final class CustomerTokens
         if (!$userId || !get_userdata($userId)) {
             return 0;
         }
-        $expires = self::live($userId)[self::hash($secret)] ?? 0;
-        return $expires > time() ? $userId : 0;
+        $hash = self::hash($secret);
+        $print = self::passwordPrint($userId);
+        foreach (self::rows($userId) as $row) {
+            if (hash_equals($row['hash'], $hash)) {
+                return $row['expires'] > time() && hash_equals($row['print'], $print) ? $userId : 0;
+            }
+        }
+        return 0;
     }
 
     public static function revoke(string $token): void
@@ -62,9 +81,12 @@ final class CustomerTokens
         if (!$userId) {
             return;
         }
-        $tokens = self::live($userId);
-        unset($tokens[self::hash($secret)]);
-        update_user_meta($userId, self::META, $tokens);
+        $hash = self::hash($secret);
+        foreach (self::rows($userId) as $row) {
+            if (hash_equals($row['hash'], $hash)) {
+                delete_user_meta($userId, self::META, $row['raw']);
+            }
+        }
     }
 
     /**
@@ -92,12 +114,26 @@ final class CustomerTokens
     }
 
     /**
-     * @return array<string, int>
+     * A short fingerprint of the user's stored password hash, never the password itself.
      */
-    private static function live(int $userId): array
+    private static function passwordPrint(int $userId): string
     {
-        $tokens = get_user_meta($userId, self::META, true);
-        $now = time();
-        return array_filter(is_array($tokens) ? array_map('intval', $tokens) : [], static fn ($expires) => $expires > $now);
+        $user = get_userdata($userId);
+        return substr(hash_hmac('sha256', $user ? (string) $user->user_pass : '', wp_salt('auth')), 0, 16);
+    }
+
+    /**
+     * @return list<array{raw: string, hash: string, expires: int, print: string}>
+     */
+    private static function rows(int $userId): array
+    {
+        $rows = [];
+        foreach ((array) get_user_meta($userId, self::META, false) as $raw) {
+            $parts = explode(':', (string) $raw);
+            if (count($parts) === 3) {
+                $rows[] = ['raw' => (string) $raw, 'hash' => $parts[0], 'expires' => (int) $parts[1], 'print' => $parts[2]];
+            }
+        }
+        return $rows;
     }
 }

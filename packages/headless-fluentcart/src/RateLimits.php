@@ -64,7 +64,7 @@ final class RateLimits
         if ($method === 'POST' && $path === 'customer/sign-in') {
             return 'sign_in';
         }
-        if ($method === 'GET' && ($path === 'customer' || strpos($path, 'customer/') === 0)) {
+        if (($method === 'GET' || $method === 'HEAD') && ($path === 'customer' || strpos($path, 'customer/') === 0)) {
             return 'account';
         }
         if ($method === 'POST' && strpos($path, 'customer/subscriptions/') === 0) {

@@ -34,7 +34,7 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 | `GET /customer/orders`, `/customer/orders/{id}` | Their orders (`page`, `per_page`), and one order with its items, payments and downloads |
 | `GET /customer/subscriptions`, `/customer/subscriptions/{id}` | Their subscriptions, and one subscription |
 | `POST /customer/subscriptions/{id}/cancel` | Turns off auto-renew, in FluentCart and at Stripe |
-| `POST /customer/subscriptions/{id}/payment-method` | `payment_method_id` (a card made with Stripe.js): checked with Stripe, then put on the subscription. When the bank wants the shopper to confirm, answers `{"status": "requires_action", "client_secret"}`: confirm it with Stripe.js (`confirmCardSetup`) and send the call again with `verified: true` |
+| `POST /customer/subscriptions/{id}/payment-method` | `payment_method_id` (a card made with Stripe.js): checked with Stripe, then put on the subscription. When the bank wants the shopper to confirm, answers `{"status": "requires_action", "client_secret"}`: confirm it with Stripe.js (`confirmCardSetup`) and send the call again with `verified: true`. The shop asks Stripe that the confirmation succeeded before saving the card; until it has, the answer is 422 `headless_fluentcart_card_not_confirmed` |
 
 Money is in cents. Send the `Cart-Token` the first add answered on every later cart call; a token with no open cart answers 404.
 
@@ -42,7 +42,7 @@ For Stripe, `payment` is `{"type": "stripe", "client_secret", "intent_id", "publ
 
 ## Customer accounts
 
-The `/customer` routes need a `Customer-Token` header with the token from `/customer/sign-in`. A token lasts 30 days (the `headless_fluentcart_customer_token_ttl` filter changes it), ends on sign-out, and every token of an account ends when its password changes. The account routes are FluentCart's own customer portal routes run as that customer, so they answer what FluentCart's portal shows, in the same shape; an account whose email is not confirmed yet gets 403 `headless_fluentcart_confirm_email` until it signs in with a code.
+The `/customer` routes need a `Customer-Token` header with the token from `/customer/sign-in`. A token lasts 30 days (the `headless_fluentcart_customer_token_ttl` filter changes it), ends on sign-out, and every token of an account ends when its password changes, however it is changed. The account routes are FluentCart's own customer portal routes run as that customer, so they answer what FluentCart's portal shows, in the same shape; an account whose email is not confirmed yet gets 403 `headless_fluentcart_confirm_email` until it signs in with a code.
 
 ## Rate limits
 

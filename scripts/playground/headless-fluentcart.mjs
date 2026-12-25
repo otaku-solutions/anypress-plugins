@@ -131,6 +131,10 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
         $id = 'seti_verify' . count($calls);
         $answer = ['id' => $id, 'object' => 'setup_intent', 'status' => ($body['payment_method'] ?? '') === 'pm_ask' ? 'requires_action' : 'succeeded', 'client_secret' => $id . '_secret_test', 'customer' => $body['customer'] ?? null, 'payment_method' => $body['payment_method'] ?? null, 'livemode' => false];
         $objects['setup_intents/' . $id] = $answer;
+    } elseif ($method === 'GET' && $path === 'setup_intents') {
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $found = array_values(array_filter($objects, fn ($o) => is_array($o) && ($o['object'] ?? '') === 'setup_intent' && ($o['payment_method'] ?? null) === ($query['payment_method'] ?? '') && ($o['customer'] ?? null) === ($query['customer'] ?? '')));
+        $answer = ['object' => 'list', 'data' => $found, 'has_more' => false];
     } elseif (isset($objects[$path])) {
         $answer = $objects[$path];
     }
@@ -488,6 +492,8 @@ try {
     check('the code signs the guest in, and their guest order is theirs', byCode.status === 200 && shopperOrders.status === 200 && asList(shopperOrders.json?.orders?.data).some((o) => o.uuid === order.id), `HTTP ${byCode.status}/${shopperOrders.status} ${byCode.json?.message || ''}`);
     const reused = await signIn({ email: 'shopper@anypress.example', code: shopperCode });
     check('a code works once', reused.status === 401, `HTTP ${reused.status}`);
+    const usedUp = await php(`\\HeadlessFluentCart\\Customer\\SignIn::sendCode('buyer@anypress.example'); $m = (array) get_option('mail-calls', []); $last = end($m); preg_match('/\\b(\\d{6})\\b/', $last['message'], $c); $wrong = $c[1] === '000000' ? '111111' : '000000'; for ($i = 0; $i < 5; $i++) { \\HeadlessFluentCart\\Customer\\SignIn::withCode('buyer@anypress.example', $wrong); } echo json_encode(is_wp_error(\\HeadlessFluentCart\\Customer\\SignIn::withCode('buyer@anypress.example', $c[1])));`);
+    check('five wrong codes use the code up', usedUp === true, JSON.stringify(usedUp));
 
     await signIn({ email: 'member@anypress.example' });
     const memberToken = (await signIn({ email: 'member@anypress.example', code: await codeFor('member@anypress.example') })).json?.token || '';
@@ -510,6 +516,10 @@ try {
     check('a new card is checked, attached and put on the subscription', newCard.status === 200 && newCard.json?.status === 'updated' && newCard.json?.card?.last_4 === '4444' && cardState.active === '4444' && cardState.stripe === 'pm_new' && !!cardState.attached, `HTTP ${newCard.status} ${JSON.stringify(newCard.json)} ${JSON.stringify(cardState)}`);
     const ask = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_ask' });
     check('when the bank asks, the answer is a client secret to confirm', ask.status === 200 && ask.json?.status === 'requires_action' && /_secret_/.test(ask.json?.client_secret || ''), `HTTP ${ask.status} ${JSON.stringify(ask.json)}`);
+    const notYet = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_ask', verified: true });
+    check('saying "verified" before the bank has confirmed does not save the card', notYet.status === 422 && notYet.json?.code === 'headless_fluentcart_card_not_confirmed', `HTTP ${notYet.status} ${JSON.stringify(notYet.json)}`);
+    const askedIntent = (ask.json?.client_secret || '').split('_secret_')[0];
+    await php(`$o = get_option('stripe-fake', []); $o['setup_intents/${askedIntent}']['status'] = 'succeeded'; update_option('stripe-fake', $o, false); echo json_encode(true);`);
     const asked = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_ask', verified: true });
     check('after the shopper confirms, the card is saved', asked.status === 200 && asked.json?.card?.last_4 === '3155', `HTTP ${asked.status} ${JSON.stringify(asked.json)}`);
     const madeUp = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_madeUp' });

@@ -151,10 +151,16 @@ final class CustomerRoutes
         if ($subscription->current_payment_method !== 'stripe') {
             return new WP_Error('headless_fluentcart_not_stripe', __('Only Stripe subscriptions can change their card here.', 'headless-fluentcart'), ['status' => 422]);
         }
-        $card = (new API())->getStripeObject('payment_methods/' . $request->get_param('payment_method_id'), [], $subscription->order ? $subscription->order->mode : 'current');
-        $elsewhere = !empty($card['customer']) && $card['customer'] !== $subscription->vendor_customer_id;
-        if (is_wp_error($card) || ($card['type'] ?? '') !== 'card' || $elsewhere) {
+        $mode = $subscription->order ? $subscription->order->mode : 'current';
+        $paymentMethodId = (string) $request->get_param('payment_method_id');
+        $card = (new API())->getStripeObject('payment_methods/' . $paymentMethodId, [], $mode);
+        if (is_wp_error($card) || !is_array($card) || ($card['type'] ?? '') !== 'card' || (!empty($card['customer']) && $card['customer'] !== $subscription->vendor_customer_id)) {
             return new WP_Error('headless_fluentcart_card_not_usable', __('That card cannot be used: make a new one with Stripe.js and send its id.', 'headless-fluentcart'), ['status' => 422]);
+        }
+        // "verified" is only the outside site's word: Stripe must hold a succeeded setup intent for this card and
+        // customer before FluentCart is told to skip its own check.
+        if ($request->get_param('verified') && !self::confirmedAtStripe($paymentMethodId, (string) $subscription->vendor_customer_id, $mode)) {
+            return new WP_Error('headless_fluentcart_card_not_confirmed', __('The bank has not confirmed this card yet: finish the confirmation with Stripe.js, then send it again.', 'headless-fluentcart'), ['status' => 422]);
         }
 
         [$status, $data] = FluentCartCall::run('POST', '/customer-profile/subscriptions/' . $subscription->uuid . '/update-payment-method', [
@@ -174,6 +180,24 @@ final class CustomerRoutes
         }
         $saved = is_array($data['data']['details'] ?? null) ? $data['data']['details'] : [];
         return self::noStore(['status' => 'updated', 'card' => array_intersect_key($saved, array_flip(['brand', 'last_4', 'exp_month', 'exp_year']))]);
+    }
+
+    /**
+     * Whether Stripe has a succeeded setup intent for this card and customer, as the confirmation asked for by
+     * FluentCart's own check leaves behind.
+     */
+    private static function confirmedAtStripe(string $paymentMethodId, string $customerId, string $mode): bool
+    {
+        $intents = (new API())->getStripeObject('setup_intents', ['payment_method' => $paymentMethodId, 'customer' => $customerId, 'limit' => 10], $mode);
+        if (is_wp_error($intents) || !is_array($intents)) {
+            return false;
+        }
+        foreach ((array) ($intents['data'] ?? []) as $intent) {
+            if (is_array($intent) && ($intent['status'] ?? '') === 'succeeded' && ($intent['payment_method'] ?? '') === $paymentMethodId) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

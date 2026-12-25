@@ -12,11 +12,14 @@ use WP_User;
  * The two ways a customer signs in from an outside site: their WordPress password, or a 6-digit code sent to their
  * email. Either answers a customer token. A code also works for someone who bought as a guest: FluentCart makes
  * their account from their customer record, as its own portal does.
+ *
+ * A code and its count of tries are two rows in the options table, never autoloaded, written with single SQL
+ * statements: each try is counted before the code is compared, and only the request whose delete removes the code
+ * row may use it. So parallel requests can neither use one code twice nor get more than five guesses.
  */
 final class SignIn
 {
-    private const CODE_META = '_headless_fluentcart_sign_in_code';
-    private const GUEST_CODES = 'headless_fluentcart_guest_code_';
+    private const CODE_OPTION = 'headless_fluentcart_code_';
     private const CODE_TTL = 15 * MINUTE_IN_SECONDS;
     private const CODE_TRIES = 5;
 
@@ -49,12 +52,13 @@ final class SignIn
         }
 
         $code = (string) random_int(100000, 999999);
-        $record = ['hash' => self::hash($code), 'expires' => time() + self::CODE_TTL, 'tries' => 0];
-        if ($user) {
-            update_user_meta($user->ID, self::CODE_META, $record);
-        } else {
-            set_transient(self::guestKey($email), $record, self::CODE_TTL);
-        }
+        global $wpdb;
+        [$codeKey, $triesKey] = self::keys($email);
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery -- one-statement writes keep the code single-use; never cached.
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN (%s, %s)", $codeKey, $triesKey));
+        $wpdb->insert($wpdb->options, ['option_name' => $triesKey, 'option_value' => '0', 'autoload' => 'off']);
+        $wpdb->insert($wpdb->options, ['option_name' => $codeKey, 'option_value' => self::hash($code) . ':' . (time() + self::CODE_TTL), 'autoload' => 'off']);
+        // phpcs:enable
 
         $site = wp_specialchars_decode(get_bloginfo('name'), ENT_QUOTES);
         /* translators: %s: the shop's name */
@@ -70,35 +74,15 @@ final class SignIn
     public static function withCode(string $email, string $code)
     {
         $email = sanitize_email($email);
-        $user = is_email($email) ? get_user_by('email', $email) : false;
+        if (!is_email($email) || !self::useCode($email, $code)) {
+            return self::refused();
+        }
 
+        $user = get_user_by('email', $email);
         if ($user instanceof WP_User) {
-            $record = get_user_meta($user->ID, self::CODE_META, true);
-            $ok = self::matches($record, $code);
-            if ($ok) {
-                delete_user_meta($user->ID, self::CODE_META);
-            } elseif (is_array($record)) {
-                $record['tries']++;
-                update_user_meta($user->ID, self::CODE_META, $record);
-            }
-            if (!$ok) {
-                return self::refused();
-            }
             EmailClaimService::confirmInboxProof($user->ID, $user->user_email);
             return CustomerTokens::issue($user->ID);
         }
-
-        $key = self::guestKey($email);
-        $record = is_email($email) ? get_transient($key) : false;
-        $ok = self::matches($record, $code);
-        if (!$ok) {
-            if (is_array($record)) {
-                $record['tries']++;
-                set_transient($key, $record, max(1, $record['expires'] - time()));
-            }
-            return self::refused();
-        }
-        delete_transient($key);
 
         $customer = Customer::query()->where('email', $email)->whereNull('user_id')->orderBy('id', 'ASC')->first()
             ?: Customer::query()->where('email', $email)->where('user_id', 0)->orderBy('id', 'ASC')->first();
@@ -113,15 +97,30 @@ final class SignIn
     }
 
     /**
-     * @param mixed $record
+     * True for the one request that uses a right, unexpired code. The try is counted first, in one statement that
+     * fails once five are spent, and the code row is removed in one statement only one request can win.
      */
-    private static function matches($record, string $code): bool
+    private static function useCode(string $email, string $code): bool
     {
-        return is_array($record)
-            && ($record['expires'] ?? 0) > time()
-            && ($record['tries'] ?? 0) < self::CODE_TRIES
-            && preg_match('/^\d{6}$/', $code)
-            && hash_equals((string) ($record['hash'] ?? ''), self::hash($code));
+        global $wpdb;
+        [$codeKey, $triesKey] = self::keys($email);
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery -- see the class note: these must not go through the cache.
+        $counted = $wpdb->query($wpdb->prepare("UPDATE {$wpdb->options} SET option_value = option_value + 1 WHERE option_name = %s AND option_value + 0 < %d", $triesKey, self::CODE_TRIES));
+        if (!$counted) {
+            return false;
+        }
+        $stored = explode(':', (string) $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $codeKey)));
+        if (count($stored) !== 2 || (int) $stored[1] <= time()) {
+            $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name IN (%s, %s)", $codeKey, $triesKey));
+            return false;
+        }
+        if (!preg_match('/^\d{6}$/', $code) || !hash_equals($stored[0], self::hash($code))) {
+            return false;
+        }
+        $won = $wpdb->delete($wpdb->options, ['option_name' => $codeKey]);
+        $wpdb->delete($wpdb->options, ['option_name' => $triesKey]);
+        // phpcs:enable
+        return (bool) $won;
     }
 
     private static function hash(string $code): string
@@ -129,9 +128,13 @@ final class SignIn
         return hash_hmac('sha256', $code, wp_salt('auth'));
     }
 
-    private static function guestKey(string $email): string
+    /**
+     * @return array{0: string, 1: string} The code's option name and its tries' option name.
+     */
+    private static function keys(string $email): array
     {
-        return self::GUEST_CODES . md5(strtolower($email));
+        $key = self::CODE_OPTION . md5(strtolower($email));
+        return [$key, $key . '_tries'];
     }
 
     private static function refused(): WP_Error

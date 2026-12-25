@@ -21,6 +21,7 @@ final class RateLimitsTest extends TestCase
         yield 'other letter case' => ['post', '/Fluent-Cart/Store/V1/Checkout', 'place_order'];
         yield 'signing in' => ['POST', '/fluent-cart/store/v1/customer/sign-in', 'sign_in'];
         yield 'the customer\'s orders' => ['GET', '/fluent-cart/store/v1/customer/orders', 'account'];
+        yield 'the customer\'s orders, HEAD' => ['HEAD', '/fluent-cart/store/v1/customer/orders', 'account'];
         yield 'the customer' => ['GET', '/fluent-cart/store/v1/customer', 'account'];
         yield 'signing out' => ['POST', '/fluent-cart/store/v1/customer/sign-out', ''];
         yield 'cancelling a subscription' => ['POST', '/fluent-cart/store/v1/customer/subscriptions/abc/cancel', 'account_write'];
