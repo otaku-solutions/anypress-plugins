@@ -336,6 +336,11 @@ try {
     const again = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: intentId } });
     const paidCount = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${sOrder.id}')->first(); echo json_encode(\\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('status', 'succeeded')->count());`);
     check('confirming twice records the payment once', again.status === 200 && paidCount === 1, `HTTP ${again.status}, ${paidCount} payments`);
+    const strangeSetup = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: 'seti_notThisOrders' } });
+    check('a setup intent this order was never given is 404', strangeSetup.status === 404, `HTTP ${strangeSetup.status}`);
+    await php(`\\FluentCart\\App\\Models\\Order::query()->where('uuid', '${sOrder.id}')->first()->updateMeta('_headless_fluentcart_setup_intent', 'seti_givenToThisOrder'); echo json_encode(true);`);
+    const setupReplay = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: 'seti_givenToThisOrder' } });
+    check('confirming its own setup intent again reads the order back', setupReplay.status === 200 && setupReplay.json?.id === sOrder.id, `HTTP ${setupReplay.status}`);
 
     // A PaymentIntent made outside FluentCart's checkout (as an AI assistant's checkout would) pays the order.
     const cart3 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');

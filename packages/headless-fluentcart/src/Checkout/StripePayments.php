@@ -18,6 +18,8 @@ use WP_Error;
  */
 final class StripePayments
 {
+    private const SETUP_INTENT_META = '_headless_fluentcart_setup_intent';
+
     public const MARK_PAID_FILTER = 'headless_fluentcart_mark_paid_by_stripe_intent';
 
     public static function register(): void
@@ -76,11 +78,17 @@ final class StripePayments
             $kind = strpos((string) Arr::get($gateway, 'response.id', ''), 'seti_') === 0 ? 'setup' : 'payment';
         }
 
+        $intentId = self::intentIdOf($secret);
+        if ($kind === 'setup' && $intentId !== '') {
+            // FluentCart forgets a setup intent once it is confirmed; keep it so a repeated confirm can be checked.
+            $order->updateMeta(self::SETUP_INTENT_META, $intentId);
+        }
+
         return [
             'type'            => 'stripe',
             'intent_type'     => $kind,
             'client_secret'   => $secret,
-            'intent_id'       => self::intentIdOf($secret),
+            'intent_id'       => $intentId,
             'publishable_key' => (string) (new StripeSettingsBase())->getPublicKey(),
         ];
     }
@@ -102,9 +110,12 @@ final class StripePayments
             return new WP_Error('headless_fluentcart_intent', __('That payment does not belong to this order.', 'headless-fluentcart'), ['status' => 404]);
         }
 
-        // FluentCart lets go of a setup intent once it has confirmed it, so a second call only reads the order back.
-        // Its paid field says what FluentCart recorded.
+        // FluentCart lets go of a setup intent once it has confirmed it, so a second call for the setup intent this
+        // order was given only reads the order back. Its paid field says what FluentCart recorded.
         if (strpos($intentId, 'seti_') === 0 && (string) $transaction->vendor_charge_id !== $intentId) {
+            if ((string) $order->getMeta(self::SETUP_INTENT_META, '') !== $intentId) {
+                return new WP_Error('headless_fluentcart_intent', __('That payment does not belong to this order.', 'headless-fluentcart'), ['status' => 404]);
+            }
             return $order;
         }
 
