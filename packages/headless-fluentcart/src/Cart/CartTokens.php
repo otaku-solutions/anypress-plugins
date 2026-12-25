@@ -5,6 +5,7 @@ namespace HeadlessFluentCart\Cart;
 use FluentCart\Api\Resource\FrontendResource\CartResource;
 use FluentCart\App\Helpers\CartHelper;
 use FluentCart\App\Models\Cart;
+use FluentCart\App\Models\Order;
 
 /**
  * Carts found by a Cart-Token header instead of a browser cookie.
@@ -66,6 +67,27 @@ final class CartTokens
         CartResource::primeCache($cart);
 
         return $cart;
+    }
+
+    /**
+     * The order a headless cart became, open or completed, so a lost checkout answer can be read back.
+     */
+    public static function orderOf(string $token): ?Order
+    {
+        if (!self::isWellFormed($token)) {
+            return null;
+        }
+
+        $cart = Cart::query()
+            ->where('cart_hash', $token)
+            ->where('cart_group', self::GROUP)
+            ->first();
+
+        if (!$cart || !$cart->order_id) {
+            return null;
+        }
+
+        return Order::query()->find($cart->order_id);
     }
 
     /**

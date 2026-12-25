@@ -27,10 +27,15 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 | `POST /checkout` | `payment_method`, `agree_terms` (when the shop asks for it), and any customer field to change last; places the order through FluentCart's own checkout and answers the order with its `id`, `key` and `payment` step |
 | `POST /checkout/confirm` | `order`, `key`, `intent_id`: after Stripe.js confirms the payment, FluentCart asks Stripe and records it |
 | `GET /order` | `order`, `key`: the order for the thank-you page |
+| `GET /checkout/order` | With the cart's `Cart-Token`: the order that cart became, with its `key` and `payment` step, for when the answer to `POST /checkout` never arrived |
 
 Money is in cents. Send the `Cart-Token` the first add answered on every later cart call; a token with no open cart answers 404.
 
 For Stripe, `payment` is `{"type": "stripe", "client_secret", "intent_id", "publishable_key", "intent_type"}`: confirm it with Stripe.js (`confirmPayment`, or `confirmSetup` for a free trial), then call `/checkout/confirm`. Stripe's webhook to FluentCart records the payment too. When FluentCart's Stripe is set to its hosted checkout, `payment` is `{"type": "redirect", "url"}`: send the shopper to `url`, Stripe's own payment page, which returns them to FluentCart's receipt page. For Cash on Delivery, `payment` is `{"type": "none"}` and the order waits until the shop marks it paid. Keep the order's `id` and `key` for the thank-you page; they are the only way to read it.
+
+## Rate limits
+
+Each visitor (by IP address, and by account when signed in) may place 10 orders, confirm 20 payments, look up 30 orders and change carts 120 times a minute; more answers 429 `headless_fluentcart_too_many_requests` with `Retry-After: 60`. Reading products and carts is not limited. The limits use FluentCart's own rate limiter; change them with the `headless_fluentcart_rate_limits` filter (`place_order`, `confirm`, `order_lookup`, `cart_write`; 0 turns one off).
 
 ## Webhooks
 

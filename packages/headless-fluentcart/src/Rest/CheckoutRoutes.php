@@ -3,6 +3,7 @@
 namespace HeadlessFluentCart\Rest;
 
 use FluentCart\App\Models\Order;
+use HeadlessFluentCart\Cart\CartTokens;
 use HeadlessFluentCart\Cart\CartView;
 use HeadlessFluentCart\Checkout\CheckoutService;
 use HeadlessFluentCart\Checkout\OrderKeys;
@@ -42,6 +43,12 @@ final class CheckoutRoutes
                     'agree_terms'    => ['type' => 'boolean', 'default' => false],
                 ],
             ],
+        ]);
+
+        register_rest_route(Plugin::REST_NAMESPACE, '/checkout/order', [
+            'methods'             => WP_REST_Server::READABLE,
+            'callback'            => [self::class, 'placed'],
+            'permission_callback' => '__return_true',
         ]);
 
         register_rest_route(Plugin::REST_NAMESPACE, '/checkout/confirm', [
@@ -98,6 +105,20 @@ final class CheckoutRoutes
 
         $order = $result['order'];
         return self::noStore(OrderView::of($order, StripePayments::nextStep($order, $result['gateway'])), 201);
+    }
+
+    /**
+     * The order a cart became, with its payment step, for when the answer to POST /checkout was lost.
+     *
+     * @return WP_REST_Response|WP_Error
+     */
+    public static function placed(WP_REST_Request $request)
+    {
+        $order = CartTokens::orderOf(trim((string) $request->get_header('cart_token')));
+        if (!$order) {
+            return new WP_Error('headless_fluentcart_order_not_found', __('This Cart-Token has no order yet.', 'headless-fluentcart'), ['status' => 404]);
+        }
+        return self::noStore(OrderView::of($order, StripePayments::resumeStep($order)));
     }
 
     /**

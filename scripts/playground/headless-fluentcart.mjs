@@ -316,6 +316,10 @@ try {
     check('a wrong key is 404', wrongKey.status === 404, `HTTP ${wrongKey.status}`);
     const after = await call('/cart', { token });
     check('the cart token no longer opens a cart', after.json?.items_count === 0, `${after.json?.items_count} items`);
+    const lost = await call('/checkout/order', { token });
+    check('a lost checkout answer is read back with the cart token', lost.status === 200 && lost.json?.id === order.id && lost.json?.key === order.key && (lost.headers.get('cache-control') || '').includes('no-store'), `HTTP ${lost.status} ${lost.json?.id}`);
+    const noOrder = await call('/checkout/order', { token: 'f'.repeat(64) });
+    check('a cart token with no order is 404', noOrder.status === 404, `HTTP ${noOrder.status}`);
 
     // Stripe, a one-time order: FluentCart makes the PaymentIntent, the browser confirms it, FluentCart records it.
     const cart2 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
@@ -324,6 +328,8 @@ try {
     const sOrder = striped.json || {};
     check('a Stripe order answers with the PaymentIntent to confirm', striped.status === 201 && sOrder.payment?.type === 'stripe' && /^pi_test\d+_secret_/.test(sOrder.payment?.client_secret || '') && sOrder.payment?.publishable_key === 'pk_test_playground', `HTTP ${striped.status} ${JSON.stringify(sOrder.payment || sOrder)}`);
     const intentId = sOrder.payment?.intent_id;
+    const lostStripe = await call('/checkout/order', { token: cart2 });
+    check('a lost Stripe checkout answer gives the same payment step back', lostStripe.status === 200 && lostStripe.json?.id === sOrder.id && lostStripe.json?.payment?.type === 'stripe' && lostStripe.json.payment.client_secret === sOrder.payment?.client_secret, `HTTP ${lostStripe.status} ${JSON.stringify(lostStripe.json?.payment)}`);
     const intent = await php(`echo json_encode(get_option('stripe-fake', [])['payment_intents/${intentId}'] ?? null);`);
     check('the PaymentIntent is for the order total', intent?.amount === 1500 && String(intent?.currency).toLowerCase() === 'usd', JSON.stringify(intent && [intent.amount, intent.currency]));
     const early = await call('/checkout/confirm', { method: 'POST', body: { order: sOrder.id, key: sOrder.key, intent_id: intentId } });
@@ -383,6 +389,14 @@ try {
     const paidEvent = events.find((e) => e.type === 'order.paid' && e.data?.order?.id === sOrder.id);
     check('order.paid carries the paid order', paidEvent?.data?.order?.paid === true && paidEvent.data.order.totals?.total === 1500, JSON.stringify(paidEvent?.data?.order?.totals));
     check('the outside-paid order sent order.paid', typesFor(aOrder.id).includes('order.paid'), JSON.stringify(typesFor(aOrder.id)));
+
+    // Rate limits, last so they don't get in the way: placing orders over and over is turned away for a minute.
+    const burst = [];
+    for (let i = 0; i < 12; i++) burst.push(await call('/checkout', { method: 'POST', token: 'e'.repeat(64), body: { payment_method: 'stripe' } }));
+    const limited = burst.find((r) => r.status === 429);
+    check('placing orders over and over is turned away', limited?.json?.code === 'headless_fluentcart_too_many_requests' && limited.headers.get('retry-after') === '60', JSON.stringify(burst.map((r) => r.status)));
+    const stillReads = await call('/products');
+    check('reading products is never limited', stillReads.status === 200, `HTTP ${stillReads.status}`);
 } finally {
     // WordPress's debug log, for any PHP error behind a failed check.
     const log = await php(`echo json_encode((string) @file_get_contents(WP_CONTENT_DIR . '/debug.log'));`).catch(() => '');
