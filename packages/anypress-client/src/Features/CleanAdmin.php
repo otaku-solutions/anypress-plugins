@@ -328,9 +328,12 @@ class CleanAdmin
                 // An app still filling in its screen can make a wrapper look like the pitch's box for a moment: once
                 // it holds more, show it again and look for the box afresh.
                 body.querySelectorAll('[data-anypress-hidden]').forEach(function (el) {
-                    if (size(el) > +el.dataset.anypressHidden + 150 || el.querySelectorAll('a, button, input, select, textarea').length > 1) {
+                    var pitch = el.dataset.anypressPromo ? el : el.querySelector('[data-anypress-promo]'), cur = pitch;
+                    while (cur && cur !== el && cur.parentElement !== el) cur = cur.parentElement;
+                    if (!pitch || size(el) > +el.dataset.anypressHidden + 150 || (cur !== el && more(el, cur, +el.dataset.anypressHidden)) || el.querySelectorAll('a, button, input, select, textarea').length > 1) {
                         el.style.removeProperty('display');
                         delete el.dataset.anypressHidden;
+                        delete el.dataset.anypressPromo;
                         el.querySelectorAll('[data-anypress-promo]').forEach(function (p) { delete p.dataset.anypressPromo; });
                     }
                 });

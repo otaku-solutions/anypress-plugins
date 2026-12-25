@@ -163,7 +163,9 @@ try {
         }, PROMO));
         await page.screenshot({ path: `${OUT}/${String(i).padStart(3, '0')}.png` });
         entry.shot = `${String(i).padStart(3, '0')}.png`;
-        const keep = CLIENT && Object.entries(KEEP).find(([screen]) => url.endsWith(`/wp-admin/${screen}`));
+        // A deep screen of a plugin the site type leaves off isn't registered: WordPress refuses it, nothing to check.
+        entry.missing = /Sorry, you are not allowed to access this page/i.test(await page.innerText('body').catch(() => ''));
+        const keep = CLIENT && !entry.missing && Object.entries(KEEP).find(([screen]) => url.endsWith(`/wp-admin/${screen}`));
         if (keep && !(await page.getByText(keep[1]).first().isVisible().catch(() => false))) {
             console.log(`FAIL ${url.replace(cli.serverUrl, '')} no longer shows "${keep[1]}"`);
             process.exitCode = 1;
