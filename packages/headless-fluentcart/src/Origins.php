@@ -36,7 +36,7 @@ final class Origins
         if ($address === '') {
             return null;
         }
-        $parts = parse_url($address);
+        $parts = wp_parse_url($address);
         if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
             return null;
         }
