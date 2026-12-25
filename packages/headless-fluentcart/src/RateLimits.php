@@ -33,6 +33,8 @@ final class RateLimits
             'confirm'       => 20,
             'order_lookup'  => 30,
             'cart_write'    => 120,
+            'sign_in'       => 10,
+            'account'       => 60,
         ]);
         return array_map('intval', is_array($limits) ? $limits : []);
     }
@@ -57,6 +59,12 @@ final class RateLimits
         }
         if ($method === 'GET' && ($path === 'order' || $path === 'checkout/order')) {
             return 'order_lookup';
+        }
+        if ($method === 'POST' && $path === 'customer/sign-in') {
+            return 'sign_in';
+        }
+        if ($method === 'GET' && ($path === 'customer' || strpos($path, 'customer/') === 0)) {
+            return 'account';
         }
         if ($method !== 'GET' && $method !== 'HEAD' && $method !== 'OPTIONS' && strpos($path, 'cart') === 0) {
             return 'cart_write';

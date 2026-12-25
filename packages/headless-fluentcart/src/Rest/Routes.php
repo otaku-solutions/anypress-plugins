@@ -3,6 +3,7 @@
 namespace HeadlessFluentCart\Rest;
 
 use HeadlessFluentCart\Cors;
+use HeadlessFluentCart\Customer\CustomerTokens;
 use HeadlessFluentCart\Plugin;
 use WP_REST_Response;
 use WP_REST_Server;
@@ -23,6 +24,7 @@ final class Routes
         ProductRoutes::register();
         CartRoutes::register();
         CheckoutRoutes::register();
+        CustomerRoutes::register();
     }
 
     /**
@@ -34,7 +36,8 @@ final class Routes
             'name'               => 'Headless FluentCart',
             'version'            => HEADLESS_FLUENTCART_VERSION,
             'fluentcart_version' => defined('FLUENTCART_VERSION') ? FLUENTCART_VERSION : null,
-            'cart_token_header'  => Cors::CART_TOKEN_HEADER,
+            'cart_token_header'     => Cors::CART_TOKEN_HEADER,
+            'customer_token_header' => CustomerTokens::HEADER,
         ]);
     }
 }

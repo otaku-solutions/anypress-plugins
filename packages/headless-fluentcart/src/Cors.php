@@ -32,6 +32,7 @@ final class Cors
             return $headers;
         }
         $headers[] = self::CART_TOKEN_HEADER;
+        $headers[] = Customer\CustomerTokens::HEADER;
         return array_values(array_unique($headers));
     }
 

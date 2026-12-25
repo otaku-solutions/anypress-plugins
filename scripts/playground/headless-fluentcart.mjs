@@ -135,6 +135,8 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
 `,
         },
         { step: 'runPHP', code: "<?php require '/wordpress/wp-load.php'; $s = get_option('fluent_cart_store_settings', []); $s['order_mode'] = 'test'; update_option('fluent_cart_store_settings', $s); fluent_cart_update_option('fluent_cart_payment_settings_offline_payment', ['is_active' => 'yes', 'payment_mode' => 'test']); fluent_cart_update_option('fluent_cart_payment_settings_stripe', ['is_active' => 'yes', 'payment_mode' => 'test', 'checkout_mode' => 'onsite', 'test_publishable_key' => 'pk_test_playground']);" },
+        // Test only: emails are kept in the mail-calls option instead of being sent.
+        { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-keep-mail.php', data: "<?php add_filter('pre_wp_mail', function ($null, $atts) { $calls = (array) get_option('mail-calls', []); $calls[] = ['to' => $atts['to'], 'subject' => $atts['subject'], 'message' => $atts['message']]; update_option('mail-calls', $calls, false); return true; }, 10, 2);\n" },
         // Test only: the outside site's webhook address, answered here. The first webhook gets a 500, so it is tried
         // again; every one is kept in webhook-calls with its headers and body.
         {
@@ -441,6 +443,63 @@ try {
     check('confirming the setup intent again reads the order back as FluentCart has it', trialAgain.status === 200 && trialAgain.json?.id === trial.id && trialAgain.json?.paid === trialOk.json?.paid && trialAfter.trx === trialState.trx && trialAfter.payment === trialState.payment, `HTTP ${trialAgain.status} paid ${trialAgain.json?.paid} vs ${trialOk.json?.paid}, ${JSON.stringify(trialAfter)}`);
     const otherSetup = await call('/checkout/confirm', { method: 'POST', body: { order: trial.id, key: trial.key, intent_id: 'seti_someoneElse' } });
     check('another setup intent on the trial order is 404', otherSetup.status === 404, `HTTP ${otherSetup.status}`);
+
+    // Customer accounts: a customer token from a password or an emailed code, then FluentCart's own portal answers.
+    const mails = () => php(`echo json_encode(get_option('mail-calls', []));`);
+    const codeFor = async (email) => [...(await mails())].reverse().find((m) => m.to === email)?.message?.match(/\b(\d{6})\b/)?.[1] || '';
+    const asCustomer = (path, token) => fetch(`${base}/wp-json/fluent-cart/store/v1${path}`, { headers: { Accept: 'application/json', ...(token ? { 'Customer-Token': token } : {}) } }).then(async (r) => ({ status: r.status, headers: r.headers, json: await r.json().catch(() => null) }));
+    const signIn = (body) => call('/customer/sign-in', { method: 'POST', body });
+    const nobody = await asCustomer('/customer/orders');
+    check('account routes need a customer token', nobody.status === 401 && nobody.json?.code === 'headless_fluentcart_not_signed_in', `HTTP ${nobody.status}`);
+    const buyerUser = await php(`$u = get_user_by('email', 'buyer@anypress.example'); $id = $u ? $u->ID : wp_insert_user(['user_login' => 'buyer', 'user_email' => 'buyer@anypress.example', 'user_pass' => wp_generate_password(), 'role' => 'subscriber']); wp_set_password('Bread-and-butter-42', $id); echo json_encode(['id' => $id, 'had' => (bool) $u]);`);
+    console.log('buyer user', JSON.stringify(buyerUser));
+    const badPassword = await signIn({ email: 'buyer@anypress.example', password: 'wrong' });
+    check('a wrong password is refused', badPassword.status === 401 && badPassword.json?.code === 'headless_fluentcart_sign_in_failed', `HTTP ${badPassword.status}`);
+    const byPassword = await signIn({ email: 'buyer@anypress.example', password: 'Bread-and-butter-42' });
+    const buyerToken = byPassword.json?.token || '';
+    check('the right password answers a customer token', byPassword.status === 200 && /^\d+\.[0-9a-f]{64}$/.test(buyerToken) && byPassword.json?.expires_in > 0 && (byPassword.headers.get('cache-control') || '').includes('no-store'), `HTTP ${byPassword.status}`);
+    const buyerOrders = await asCustomer('/customer/orders', buyerToken);
+    const buyerUuids = asList(buyerOrders.json?.orders?.data).map((o) => o.uuid);
+    check('the customer sees their own orders', buyerOrders.status === 200 && buyerUuids.includes(sOrder.id) && !buyerUuids.includes(order.id), `HTTP ${buyerOrders.status} ${JSON.stringify(buyerUuids)}`);
+    const buyerOrder = await asCustomer(`/customer/orders/${sOrder.id}`, buyerToken);
+    check('one order reads with its items', buyerOrder.status === 200 && buyerOrder.json?.order?.uuid === sOrder.id && asList(buyerOrder.json?.order?.order_items).length === 1, `HTTP ${buyerOrder.status} ${JSON.stringify(Object.keys(buyerOrder.json?.order || buyerOrder.json || {}))}`);
+    const notTheirs = await asCustomer(`/customer/orders/${order.id}`, buyerToken);
+    check('another customer\'s order is not shown', notTheirs.status !== 200 && !notTheirs.json?.order, `HTTP ${notTheirs.status}`);
+    const profile = await asCustomer('/customer', buyerToken);
+    check('the profile is the signed-in customer', profile.status === 200 && JSON.stringify(profile.json).includes('buyer@anypress.example'), `HTTP ${profile.status}`);
+
+    const codeSent = await signIn({ email: 'shopper@anypress.example' });
+    const shopperCode = await codeFor('shopper@anypress.example');
+    check('email alone sends a 6-digit code to a guest buyer', codeSent.status === 202 && codeSent.json?.sent === true && /^\d{6}$/.test(shopperCode), `HTTP ${codeSent.status} code ${shopperCode ? 'sent' : 'missing'}`);
+    const before = (await mails()).length;
+    const unknown = await signIn({ email: 'nobody@anypress.example' });
+    check('an unknown email gets the same answer and no email', unknown.status === 202 && unknown.json?.sent === true && (await mails()).length === before, `HTTP ${unknown.status}`);
+    const wrongCode = await signIn({ email: 'shopper@anypress.example', code: shopperCode === '000000' ? '111111' : '000000' });
+    check('a wrong code is refused', wrongCode.status === 401, `HTTP ${wrongCode.status}`);
+    const byCode = await signIn({ email: 'shopper@anypress.example', code: shopperCode });
+    const shopperToken = byCode.json?.token || '';
+    const shopperOrders = await asCustomer('/customer/orders', shopperToken);
+    check('the code signs the guest in, and their guest order is theirs', byCode.status === 200 && shopperOrders.status === 200 && asList(shopperOrders.json?.orders?.data).some((o) => o.uuid === order.id), `HTTP ${byCode.status}/${shopperOrders.status} ${byCode.json?.message || ''}`);
+    const reused = await signIn({ email: 'shopper@anypress.example', code: shopperCode });
+    check('a code works once', reused.status === 401, `HTTP ${reused.status}`);
+
+    await signIn({ email: 'member@anypress.example' });
+    const memberToken = (await signIn({ email: 'member@anypress.example', code: await codeFor('member@anypress.example') })).json?.token || '';
+    const subs = await asCustomer('/customer/subscriptions', memberToken);
+    const sub = asList(subs.json?.subscriptions?.data)[0] || {};
+    check('the member sees their trial subscription', subs.status === 200 && asList(subs.json?.subscriptions?.data).length === 1 && sub.status === 'trialing', `HTTP ${subs.status} ${JSON.stringify(asList(subs.json?.subscriptions?.data).map((s) => s.status))}`);
+    const oneSub = await asCustomer(`/customer/subscriptions/${sub.uuid}`, memberToken);
+    check('one subscription reads by its id', oneSub.status === 200 && JSON.stringify(oneSub.json).includes(sub.uuid || 'none'), `HTTP ${oneSub.status}`);
+    const otherSub = await asCustomer(`/customer/subscriptions/${sub.uuid}`, buyerToken);
+    check('another customer cannot read it', otherSub.status !== 200 || !JSON.stringify(otherSub.json).includes(sub.uuid || 'none'), `HTTP ${otherSub.status}`);
+
+    const out = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/sign-out`, { method: 'POST', headers: { 'Customer-Token': buyerToken } });
+    const afterOut = await asCustomer('/customer/orders', buyerToken);
+    check('signing out ends the token', out.status === 200 && afterOut.status === 401, `HTTP ${out.status}/${afterOut.status}`);
+    await php(`wp_set_password('A-new-password-7', get_user_by('email', 'shopper@anypress.example')->ID); echo json_encode(true);`);
+    check('a new password ends the old tokens', (await asCustomer('/customer/orders', shopperToken)).status === 401);
+    const customerPreflight = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/orders`, { method: 'OPTIONS', headers: { Origin: ALLOWED, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'customer-token' } });
+    check('an allowed site may send Customer-Token', (customerPreflight.headers.get('access-control-allow-headers') || '').includes('Customer-Token'), customerPreflight.headers.get('access-control-allow-headers') || 'no header');
 
     // Rate limits, last so they don't get in the way: placing orders over and over is turned away for a minute.
     const burst = [];
