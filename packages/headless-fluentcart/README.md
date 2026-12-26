@@ -28,14 +28,25 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 | `POST /checkout/confirm` | `order`, `key`, `intent_id`: after Stripe.js confirms the payment, FluentCart asks Stripe and records it |
 | `GET /order` | `order`, `key`: the order for the thank-you page |
 | `GET /checkout/order` | With the cart's `Cart-Token`: the order that cart became, with its `key` and `payment` step, for when the answer to `POST /checkout` never arrived |
+| `POST /customer/sign-in` | `email` and `password`, or `email` and `code`: answers `{"token", "expires_in"}`. `email` alone emails a 6-digit code (15 minutes, 5 tries) and answers 202 whether or not the address has an account. A code also signs in someone who only bought as a guest: FluentCart makes their account from their customer record |
+| `POST /customer/sign-out` | Ends the `Customer-Token` sent with it |
+| `GET /customer` | The signed-in customer's profile |
+| `GET /customer/orders`, `/customer/orders/{id}` | Their orders (`page`, `per_page`), and one order with its items, payments and downloads |
+| `GET /customer/subscriptions`, `/customer/subscriptions/{id}` | Their subscriptions, and one subscription |
+| `POST /customer/subscriptions/{id}/cancel` | Turns off auto-renew, in FluentCart and at Stripe |
+| `POST /customer/subscriptions/{id}/payment-method` | `payment_method_id` (a card made with Stripe.js): checked with Stripe, then put on the subscription. When the bank wants the shopper to confirm, answers `{"status": "requires_action", "client_secret"}`: confirm it with Stripe.js (`confirmCardSetup`) and send the call again with `verified: true`. The shop asks Stripe that the confirmation succeeded before saving the card; until it has, the answer is 422 `headless_fluentcart_card_not_confirmed` |
 
 Money is in cents. Send the `Cart-Token` the first add answered on every later cart call; a token with no open cart answers 404.
 
 For Stripe, `payment` is `{"type": "stripe", "client_secret", "intent_id", "publishable_key", "intent_type"}`: confirm it with Stripe.js (`confirmPayment`, or `confirmSetup` for a free trial), then call `/checkout/confirm`. Stripe's webhook to FluentCart records the payment too. When FluentCart's Stripe is set to its hosted checkout, `payment` is `{"type": "redirect", "url"}`: send the shopper to `url`, Stripe's own payment page, which returns them to FluentCart's receipt page. For Cash on Delivery, `payment` is `{"type": "none"}` and the order waits until the shop marks it paid. Keep the order's `id` and `key` for the thank-you page; they are the only way to read it.
 
+## Customer accounts
+
+The `/customer` routes need a `Customer-Token` header with the token from `/customer/sign-in`. A token lasts 30 days (the `headless_fluentcart_customer_token_ttl` filter changes it), ends on sign-out, and every token of an account ends when its password changes, however it is changed. The account routes are FluentCart's own customer portal routes run as that customer, so they answer what FluentCart's portal shows, in the same shape; an account whose email is not confirmed yet gets 403 `headless_fluentcart_confirm_email` until it signs in with a code.
+
 ## Rate limits
 
-Each visitor (by IP address, and by account when signed in) may place 10 orders, confirm 20 payments, look up 30 orders and change carts 120 times a minute; more answers 429 `headless_fluentcart_too_many_requests` with `Retry-After: 60`. Reading products and carts is not limited. The limits use FluentCart's own rate limiter; change them with the `headless_fluentcart_rate_limits` filter (`place_order`, `confirm`, `order_lookup`, `cart_write`; 0 turns one off).
+Each visitor (by IP address, and by account when signed in) may place 10 orders, confirm 20 payments, look up 30 orders, change carts 120 times, sign in 10 times, read their account 60 times and change subscriptions 20 times a minute; more answers 429 `headless_fluentcart_too_many_requests` with `Retry-After: 60`. Reading products and carts is not limited. The limits use FluentCart's own rate limiter; change them with the `headless_fluentcart_rate_limits` filter (`place_order`, `confirm`, `order_lookup`, `cart_write`, `sign_in`, `account`, `account_write`; 0 turns one off).
 
 ## Webhooks
 

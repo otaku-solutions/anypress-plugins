@@ -17,10 +17,10 @@ final class CorsTest extends TestCase
         self::assertTrue(Cors::isOurRoute('/Fluent-Cart/Store/V1/about'));
     }
 
-    public function testCartTokenHeaderIsAllowedAndReadableOnce(): void
+    public function testTokenHeadersAreAllowedAndCartTokenReadableOnce(): void
     {
         $ours = new \WP_REST_Request('GET', '/fluent-cart/store/v1/cart');
-        self::assertSame(['X-WP-Nonce', 'Cart-Token'], Cors::allowHeaders(['X-WP-Nonce', 'Cart-Token'], $ours));
+        self::assertSame(['X-WP-Nonce', 'Cart-Token', 'Customer-Token'], Cors::allowHeaders(['X-WP-Nonce', 'Cart-Token'], $ours));
         self::assertSame(['X-WP-Total', 'Cart-Token'], Cors::exposeHeaders(['X-WP-Total'], $ours));
     }
 

@@ -4,6 +4,7 @@ namespace HeadlessFluentCart;
 
 use HeadlessFluentCart\Cart\CartTokens;
 use HeadlessFluentCart\Checkout\StripePayments;
+use HeadlessFluentCart\Customer\CustomerTokens;
 use HeadlessFluentCart\Rest\Routes;
 
 /**
@@ -23,6 +24,7 @@ final class Plugin
         Settings::register();
         Cors::register();
         CartTokens::register();
+        CustomerTokens::register();
         StripePayments::register();
         Webhooks::register();
         RateLimits::register();
