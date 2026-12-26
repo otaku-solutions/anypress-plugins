@@ -18,8 +18,18 @@ class CleanAdmin
     /** Submenu titles that sell something rather than do something. */
     public const UPSELL_MENU = '/\b(upgrade|go pro|get pro|pro features|premium|pricing|licen[cs]es?|add-?ons|extensions|try [a-z]+!?|[a-z]+ sale|deals?)\b/i';
 
+    /** An included plugin's own help, support or documentation page: links to its maker's docs and support forum. */
+    public const HELP_MENU = '/^\s*(help|support|help\s*(&|&amp;|and)\s*support|get help|documentation|docs)\s*$/i';
+
     /** Plugins screen links that sell something or ask for a review. */
     public const UPSELL_LINK = '/\b(upgrade|go pro|get pro|unlock pro|pro version|premium|pricing|buy|review|rate us|rate it|add-?ons|check update)\b/i';
+
+    /**
+     * Wording of a banner or box selling an included plugin's Pro version ("Unlock more with Fluent Forms Pro",
+     * "Bookmarking tickets is a pro feature. Please upgrade ..."). Their apps draw these without a hook, so they are
+     * found by their text. A plugin's licence screen and a short "Pro" tag next to a locked option don't match.
+     */
+    public const PROMO_TEXT = '^\\s*(unlock more with [\\w ]{1,40} pro|upgrade to [\\w ]{1,40} pro\\b[^.]{0,60}\\.?|love [\\w ]{1,30}\\? upgrade to pro[^.!]{0,60}[.!]?|unlock pro features|[\\w ,]{1,60} (is|are) an? pro feature\\. please upgrade[^.]{0,80}\\.?|integrations available in [\\w ]{1,40} pro)\\s*$';
 
     /** Screens a store owner never needs. */
     public const HIDDEN_SCREENS = [
@@ -184,7 +194,7 @@ class CleanAdmin
         }
     }
 
-    /** Takes out menu items that sell something, and the screens owners have no use for. */
+    /** Takes out menu items that sell something, the included plugins' own help pages, and screens owners have no use for. */
     public function tidy_menu(): void
     {
         global $submenu;
@@ -198,7 +208,7 @@ class CleanAdmin
             $parent_plugin = self::plugin_of(self::page_callback(get_plugin_page_hookname((string) $parent, '')));
             foreach ((array) $items as $i => $item) {
                 $title = trim(wp_strip_all_tags((string) ($item[0] ?? '')));
-                if ($title === '' || !preg_match(self::UPSELL_MENU, $title)) {
+                if ($title === '' || (!preg_match(self::UPSELL_MENU, $title) && !preg_match(self::HELP_MENU, $title))) {
                     continue;
                 }
                 $plugin = self::plugin_of(self::page_callback(get_plugin_page_hookname((string) ($item[2] ?? ''), (string) $parent))) ?? $parent_plugin;
@@ -288,6 +298,27 @@ class CleanAdmin
         <script>
         (function () {
             var sell = /^\s*(upgrade( to pro| now)?|go pro|get pro|buy pro|buy now|unlock( with)? pro|unlock|leave a review|write a review|rate us|review [\w ]+ on WordPress\.org\.?|try [a-z]+!?)\s*(\(opens in a new (window|tab)\))?\s*$/i;
+            var promo = new RegExp(<?php echo wp_json_encode(self::PROMO_TEXT); ?>, 'i');
+            function size(el) {
+                return (el.textContent || '').trim().length;
+            }
+            // Whether a wrapper holds more than one Pro pitch of this length: more than a heading, a line and one
+            // button, or a wrapper next to one just like it (a card in a row of cards).
+            function more(at, cur, own) {
+                return size(at) > own + 150 || at.querySelectorAll('a, button, input, select, textarea').length > 1 || Array.prototype.some.call(at.children, function (c) {
+                    return c !== cur && c.tagName === cur.tagName && c.className === cur.className;
+                });
+            }
+            // The box a Pro pitch sits in: its widest wrapper that holds only the pitch.
+            function box(el, stop) {
+                var own = size(el), best = el, at = el.parentElement;
+                while (at && at !== stop && !more(at, best, own)) {
+                    best = at;
+                    at = at.parentElement;
+                }
+                best.dataset.anypressHidden = String(own);
+                return best;
+            }
             function tidy(root) {
                 (root.querySelectorAll ? root : document).querySelectorAll('#wpbody a, #wpbody button').forEach(function (el) {
                     if (!el.dataset.anypressSeen && sell.test(el.textContent || '')) {
@@ -295,10 +326,38 @@ class CleanAdmin
                     }
                     el.dataset.anypressSeen = '1';
                 });
+                var body = document.getElementById('wpbody-content');
+                if (!body) return;
+                // An app still filling in its screen can make a wrapper look like the pitch's box for a moment: once
+                // it holds more, show it again and look for the box afresh.
+                body.querySelectorAll('[data-anypress-hidden]').forEach(function (el) {
+                    var own = +el.dataset.anypressHidden, pitch = el.dataset.anypressPromo ? el : el.querySelector('[data-anypress-promo]'), cur = pitch, grew = false;
+                    // Every wrapper from the pitch up to the box must still hold only the pitch, as box() chose it.
+                    while (cur && cur !== el && !grew) {
+                        grew = more(cur.parentElement, cur, own);
+                        cur = cur.parentElement;
+                    }
+                    if (!pitch || grew || size(el) > own + 150 || el.querySelectorAll('a, button, input, select, textarea').length > 1) {
+                        el.style.removeProperty('display');
+                        delete el.dataset.anypressHidden;
+                        delete el.dataset.anypressPromo;
+                        el.querySelectorAll('[data-anypress-promo]').forEach(function (p) { delete p.dataset.anypressPromo; });
+                    }
+                });
+                var walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), hide = [], node;
+                while ((node = walk.nextNode())) {
+                    var el = node.parentElement;
+                    if (el && node.textContent.trim() && !el.dataset.anypressPromo && size(el) <= 200 && promo.test(el.textContent || '')) {
+                        el.dataset.anypressPromo = '1';
+                        hide.push(box(el, body));
+                    }
+                }
+                hide.forEach(function (el) { el.style.setProperty('display', 'none', 'important'); });
             }
             document.addEventListener('DOMContentLoaded', function () {
                 tidy(document);
-                var body = document.getElementById('wpbody');
+                // The whole page: some apps (FluentHub's shared workspace) move #wpbody into their own frame.
+                var body = document.body;
                 if (body && window.MutationObserver) {
                     var queued = false;
                     new MutationObserver(function () {

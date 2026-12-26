@@ -116,4 +116,40 @@ class CleanAdminTest extends TestCase
             $this->assertDoesNotMatchRegularExpression(CleanAdmin::UPSELL_MENU, $title, $title);
         }
     }
+
+    public function test_help_menu_titles(): void
+    {
+        foreach (['Help', 'Support', 'Help & Support', 'Help &amp; Support', 'Get Help', 'Documentation', 'Docs'] as $title) {
+            $this->assertMatchesRegularExpression(CleanAdmin::HELP_MENU, $title, $title);
+        }
+        // Fluent Support's own help desk screens stay.
+        foreach (['Fluent Support', 'Support Tickets', 'Tickets', 'Business Inboxes', 'Help Center', 'Settings'] as $title) {
+            $this->assertDoesNotMatchRegularExpression(CleanAdmin::HELP_MENU, $title, $title);
+        }
+    }
+
+    public function test_pro_banner_wording(): void
+    {
+        $promo = '/' . str_replace('/', '\\/', CleanAdmin::PROMO_TEXT) . '/i';
+        foreach ([
+            'Unlock more with Fluent Forms Pro',
+            'Bookmarking tickets is a pro feature. Please upgrade to Fluent Support Pro to use this feature',
+            'Upgrade to Fluent Support Pro to unlock this report.',
+            'Upgrade to FluentCRM Pro to Get Incoming Webhooks',
+            'Love Ninja Tables? Upgrade to Pro and get more exciting features!',
+            'Unlock Pro Features',
+            'Integrations available in Fluent Forms Pro',
+        ] as $text) {
+            $this->assertMatchesRegularExpression($promo, $text, $text);
+        }
+        // Licence screens, settings and the short tags next to a locked option stay.
+        foreach ([
+            'License', 'Enter your license key', 'Activate License', 'Pro', 'Available in Pro', 'Upgrade to Pro',
+            'Settings', 'Your Bookmarked Tickets', 'Fluent Forms Pro is active', 'Payment Settings',
+            // A whole screen that has a pitch somewhere in it is not the pitch.
+            'Good evening, Welcome back to Fluent SupportResetYour Bookmarked TicketsBookmarking tickets is a pro feature. Please upgrade to Fluent Support Pro to use this featureToday\'s Active Tickets By ProductsNo product data availableAgent Performance TodayNo agent performance data available',
+        ] as $text) {
+            $this->assertDoesNotMatchRegularExpression($promo, $text, $text);
+        }
+    }
 }
