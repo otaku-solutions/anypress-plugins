@@ -23,7 +23,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP, WP_ZIP, CLI } from './versions.mjs';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
@@ -107,7 +107,7 @@ const cli = await runCLI({
     // The release zip from wordpress.org, as the store template's build uses (Playground's default mirror isn't
     // reachable from every network).
     wp: WP_ZIP,
-    ...CLI,
+    ...storePhp(),
     php: PHP,
     port: PORT,
     blueprint,
@@ -200,7 +200,7 @@ function expectStatus(res, status) {
 let pageId;
 let firstRevision;
 
-await check("PHP runs with a store's limits (versions.mjs CLI)", async () => {
+await check("PHP runs with a store's limits (versions.mjs storePhp)", async () => {
     const out = await cli.playground.run({
         code: `<?php echo json_encode(array_map('ini_get', ['memory_limit' => 'memory_limit', 'upload_max_filesize' => 'upload_max_filesize', 'post_max_size' => 'post_max_size', 'max_execution_time' => 'max_execution_time']));`,
     });

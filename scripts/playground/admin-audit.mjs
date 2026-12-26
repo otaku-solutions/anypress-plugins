@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { runCLI } from '@wp-playground/cli';
-import { CLI } from './versions.mjs';
+import { storePhp } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -50,7 +50,7 @@ if (CLIENT) {
     steps.push({ step: 'activatePlugin', pluginPath: 'anypress-client/anypress-client.php' });
 }
 const cli = await runCLI({
-    command: 'server', wp: `https://wordpress.org/wordpress-${build.match(/WP_VERSION=\$\{WP_VERSION:-([0-9.]+)\}/)[1]}.zip`, php: '8.3', ...CLI, port: Number(process.env.PLAYGROUND_PORT || 9441),
+    command: 'server', wp: `https://wordpress.org/wordpress-${build.match(/WP_VERSION=\$\{WP_VERSION:-([0-9.]+)\}/)[1]}.zip`, php: '8.3', ...storePhp(process.env.SITE_TYPE), port: Number(process.env.PLAYGROUND_PORT || 9441),
     blueprint: { steps },
     mount: CLIENT ? [{ hostPath: resolve(ROOT, 'packages/anypress-client'), vfsPath: '/wordpress/wp-content/plugins/anypress-client' }] : [],
     verbosity: 'quiet',
