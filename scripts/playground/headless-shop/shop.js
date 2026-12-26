@@ -197,7 +197,11 @@ async function checkout() {
     const ratesBox = view.querySelector('[data-rates]');
     const sum = view.querySelector('[data-sum]');
     const message = view.querySelector('[data-message]');
-    ratesBox.innerHTML = rates(c.shipping);
+    // Redraws keep the lock taken while an order is placed.
+    let ratesLocked = false;
+    const lockRates = (locked) => { ratesLocked = locked; ratesBox.querySelectorAll('input').forEach((input) => { input.disabled = locked; }); };
+    const drawRates = (shipping) => { ratesBox.innerHTML = rates(shipping); lockRates(ratesLocked); };
+    drawRates(c.shipping);
     // Rate changes run one after another; checkout waits for the last one and stops when the
     // rate the cart holds could not be read back after a failed change.
     let rateChain = Promise.resolve();
@@ -206,21 +210,20 @@ async function checkout() {
         if (event.target.name !== 'rate') return;
         const rateId = event.target.value;
         rateChain = rateChain.then(() => api('/cart/select-shipping-rate', { method: 'POST', body: { rate_id: rateId } })
-            .then((updated) => { rateKnown = true; sum.innerHTML = totalsTable(updated.totals); })
+            .then((updated) => { rateKnown = true; drawRates(updated.shipping); sum.innerHTML = totalsTable(updated.totals); })
             .catch(async (error) => {
                 message.innerHTML = notice(error.message);
                 // Show the rate the cart really has.
                 const saved = await api('/cart').catch(() => null);
                 rateKnown = Boolean(saved);
-                if (saved) { ratesBox.innerHTML = rates(saved.shipping); sum.innerHTML = totalsTable(saved.totals); }
+                if (saved) { drawRates(saved.shipping); sum.innerHTML = totalsTable(saved.totals); }
             }));
     });
-    const lockRates = (locked) => { ratesBox.querySelectorAll('input').forEach((input) => { input.disabled = locked; }); };
     view.querySelector('[data-address]').addEventListener('submit', async (event) => {
         event.preventDefault();
         try {
             const updated = await api('/cart/update-customer', { method: 'POST', body: Object.fromEntries(new FormData(event.target)) });
-            ratesBox.innerHTML = rates(updated.shipping);
+            drawRates(updated.shipping);
             sum.innerHTML = totalsTable(updated.totals);
             message.innerHTML = notice('Details saved.', true);
         } catch (error) {
