@@ -1,6 +1,7 @@
 // The wordpress.org Preview of Otaku Migration for Fluent: runs packages/otaku-migration-for-fluent/.wordpress-org/blueprints/blueprint.json
 // (published to wordpress.org as assets/blueprints/blueprint.json) as the Preview button does, with the plugin from wordpress.org.
-// Only the sample course (move-demo/seed.php) and the AnyPress theme come from this checkout instead of GitHub's main, so a change
+// Only the sample course (move-demo/seed.php, from GitHub's main in the published blueprint) and the AnyPress theme (its latest release)
+// come from this checkout instead, so a change
 // to them is tested before it merges. Checks: the blueprint boots; its landing page is the Courses switch with Tutor LMS found;
 // the sample school has its course and three students; Check, Switch and Undo work on it.
 //
@@ -17,7 +18,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const BLUEPRINT = resolve(ROOT, 'packages/otaku-migration-for-fluent/.wordpress-org/blueprints/blueprint.json');
 const SEED_URL = 'https://raw.githubusercontent.com/otaku-solutions/anypress-plugins/main/scripts/playground/move-demo/seed.php';
-const THEME_URL = 'https://raw.githubusercontent.com/otaku-solutions/anypress-plugins/main/scripts/playground/preview-zips/anypress.zip';
+// The theme comes from its latest GitHub release: playground.wordpress.net fails to download the 3 MB zip from raw.githubusercontent.com
+// (503 in the browser, 2026-12-26) and fetches release downloads through its CORS proxy.
+const THEME_URL = 'https://github.com/otaku-solutions/anypress-theme/releases/latest/download/anypress.zip';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9409);
 const SERVE = process.argv.includes('--serve');
 
@@ -54,7 +57,7 @@ await check('the blueprint is what wordpress.org needs: plugin from wordpress.or
     expect(plugin?.pluginData.resource === 'wordpress.org/plugins' && plugin.options?.activate === true, 'Otaku Migration for Fluent is not installed from wordpress.org and turned on');
     expect(published.login === true || published.steps.some((s) => s.step === 'login'), 'the visitor is not signed in');
     expect(published.landingPage === '/wp-admin/tools.php?page=otaku-migration-for-fluent&switch=course', published.landingPage);
-    expect(urls.has(SEED_URL) && urls.has(THEME_URL), `the seed and theme come from main on GitHub: ${[...urls].join(', ')}`);
+    expect(urls.has(SEED_URL) && urls.has(THEME_URL), `the seed comes from main on GitHub and the theme from its latest release: ${[...urls].join(', ')}`);
     for (const url of urls) expect(url === SEED_URL || url === THEME_URL || url.startsWith('https://downloads.wordpress.org/'), `unexpected download: ${url}`);
 });
 

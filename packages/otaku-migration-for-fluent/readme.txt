@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.16.1
+Stable tag: 1.16.2
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -64,6 +64,9 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.16.2 =
+* The WordPress.org Preview now opens in every browser: it loads the AnyPress theme from its release download. Nothing in the plugin changed.
 
 = 1.16.1 =
 * The plugin page on WordPress.org can now open a Preview: a WordPress site in your browser with a sample Tutor LMS course and three students, ready to move into FluentCommunity with Check, Switch and Undo. Nothing in the plugin changed.
