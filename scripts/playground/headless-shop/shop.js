@@ -225,6 +225,7 @@ async function checkout() {
 
     let stripe;
     let card;
+    let readBack = false; // the order is placed but its payment step must be read back before paying
     let placed = null; // the order placed on the first try, so a declined card can be tried again without a second order
     const payForm = view.querySelector('[data-pay]');
     const cardBox = view.querySelector('[data-card]');
@@ -265,6 +266,11 @@ async function checkout() {
             }
             const phone = view.querySelector('#billing_phone').value;
             let order = placed;
+            if (!order && readBack) {
+                // The order exists already: fetch it again rather than placing a second one.
+                order = await api('/checkout/order');
+                readBack = false;
+            }
             if (!order) {
                 try {
                     order = await api('/checkout', { method: 'POST', body: { payment_method: method, billing_phone: phone } });
@@ -283,6 +289,7 @@ async function checkout() {
             if (order.payment_method === 'stripe' && !order.paid && order.payment?.type !== 'stripe') {
                 // Read back, but the payment step could not be fetched again: keep the cart token and let them retry.
                 placed = null;
+                readBack = true;
                 throw new Error('Your order is saved but its payment could not be continued. Try Place order again in a moment.');
             }
             if (order.payment?.type === 'stripe') {
