@@ -35,6 +35,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP } from './versions.mjs';
 import { wpCLI } from '@wp-playground/blueprints';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -43,7 +44,6 @@ const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const API = process.env.ANYPRESS_API_DIR || [resolve(ROOT, '../anypress-api'), resolve(ROOT, '../waas-provisioning-api')].find((dir) => existsSync(dir)) || resolve(ROOT, '../anypress-api');
 const BUILD = resolve(API, 'templates/anypress-store/build.sh');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WP = process.env.PLAYGROUND_WP || '7.1.4';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9416);
 const SERVE = process.argv.includes('--serve');
@@ -129,7 +129,7 @@ wp_insert_user(['user_login' => 'buyer', 'user_email' => '${BUYER}', 'user_pass'
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
     php: PHP,
     port: PORT,
     blueprint,

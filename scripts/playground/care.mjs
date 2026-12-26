@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOST = resolve(HERE, '../../packages/anypress-host');
@@ -21,7 +22,7 @@ mkdirSync(OUT, { recursive: true });
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${process.env.PLAYGROUND_WP || '7.1.4'}.zip`,
+    wp: WP_ZIP,
     php: '8.3',
     port: Number(process.env.PLAYGROUND_PORT || 9451),
     blueprint: {

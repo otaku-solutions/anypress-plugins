@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP_ZIP } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOST = resolve(HERE, '../../packages/anypress-host');
@@ -19,7 +20,7 @@ const SECRET = `whsec_${Buffer.alloc(24, 9).toString('base64')}`;
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${process.env.PLAYGROUND_WP || '7.1.5'}.zip`,
+    wp: WP_ZIP,
     php: '8.3',
     port: Number(process.env.PLAYGROUND_PORT || 9441),
     blueprint: {

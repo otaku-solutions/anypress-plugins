@@ -10,7 +10,7 @@
 //
 // Needs Node 24.18+ and packages/anypress-client/vendor (composer install in packages/anypress-client).
 // Environment:
-//   PLAYGROUND_WP, PLAYGROUND_PHP   WordPress and PHP versions (default 7.1.3 and 8.3, what the store template uses)
+//   PLAYGROUND_WP, PLAYGROUND_PHP   WordPress and PHP versions (default the WordPress in versions.mjs and PHP 8.3, what stores run)
 //   STARTER_PAGES                   local copy of anypress-patterns.php; default: the API repo's main branch
 //   PLAYGROUND_PORT                 default 9400
 //
@@ -23,10 +23,10 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9400);
 const SERVE = process.argv.includes('--serve');
@@ -106,7 +106,7 @@ const cli = await runCLI({
     command: 'server',
     // The release zip from wordpress.org, as the store template's build uses (Playground's default mirror isn't
     // reachable from every network).
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
     php: PHP,
     port: PORT,
     blueprint,

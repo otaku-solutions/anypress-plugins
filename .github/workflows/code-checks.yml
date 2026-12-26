@@ -14,6 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: otaku-solutions/anypress-api/.github/pins@main
+      - name: Playground tests take WordPress from versions.mjs
+        # One WordPress for every test, the one pin above moves. A script with its own version falls behind.
+        run: |
+          if grep -nE "env\.PLAYGROUND_WP|wordpress-[0-9]|wp: '[0-9]" scripts/playground/*.mjs | grep -v '^scripts/playground/versions.mjs:'; then
+            echo "Import WP or WP_ZIP from scripts/playground/versions.mjs instead." >&2
+            exit 1
+          fi
   coding-standards:
     # WordPress Coding Standards (security, database, translation, best practice), PSR-12 layout and
     # PHP 8.1 compatibility, from phpcs.xml.dist. Errors fail the check; warnings are listed.
