@@ -136,7 +136,7 @@ async function cart() {
             <form data-coupon class="card"><label for="coupon">Coupon</label><div class="row"><input id="coupon" name="code" value="${esc(c.coupons[0] || '')}"><button type="submit">Apply</button></div></form>
             <div class="card">${totalsTable(c.totals)}<p><a class="button" href="#/checkout">Check out</a></p></div>
         </div><div data-message></div>`;
-    const redo = (promise) => promise.then(() => cart()).catch((error) => { view.querySelector('[data-message]').innerHTML = notice(error.message); });
+    const redo = (promise) => promise.then(() => { if (!stale(gen)) cart(); }).catch((error) => { if (!stale(gen)) view.querySelector('[data-message]').innerHTML = notice(error.message); });
     view.querySelectorAll('[data-qty]').forEach((input) => input.addEventListener('change', () => redo(api('/cart/update-item', { method: 'POST', body: { id: Number(input.dataset.qty), quantity: Number(input.value) } }))));
     view.querySelectorAll('[data-remove]').forEach((button) => button.addEventListener('click', () => redo(api('/cart/remove-item', { method: 'POST', body: { id: Number(button.dataset.remove) } }))));
     view.querySelector('[data-coupon]').addEventListener('submit', (event) => {
@@ -337,7 +337,7 @@ async function account() {
                 }
                 const signed = await api('/customer/sign-in', { method: 'POST', body: data });
                 store.customer = signed.token;
-                account();
+                if (!stale(gen)) account();
             } catch (error) {
                 message.innerHTML = notice(error.message);
             }
@@ -355,11 +355,12 @@ async function account() {
         view.querySelector('[data-sign-out]').addEventListener('click', async () => {
             await api('/customer/sign-out', { method: 'POST', customer: true }).catch(() => null);
             store.customer = '';
-            account();
+            if (!stale(gen)) account();
         });
     } catch (error) {
         if (error.status === 401) {
             store.customer = '';
+            if (stale(gen)) return;
             account();
             return;
         }
