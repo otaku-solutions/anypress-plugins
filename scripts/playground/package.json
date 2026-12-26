@@ -38,6 +38,7 @@
     "lms": "node lms.mjs",
     "memberpress": "node memberpress.mjs",
     "move": "node move.mjs",
+    "move-preview": "node move-preview.mjs",
     "languages": "node languages.mjs",
     "mail-log": "node mail-log.mjs",
     "download-site": "node download-site.mjs",

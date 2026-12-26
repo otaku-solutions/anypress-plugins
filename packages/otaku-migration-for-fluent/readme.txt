@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.16.0
+Stable tag: 1.16.1
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -64,6 +64,9 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.16.1 =
+* The plugin page on WordPress.org can now open a Preview: a WordPress site in your browser with a sample Tutor LMS course and three students, ready to move into FluentCommunity with Check, Switch and Undo. Nothing in the plugin changed.
 
 = 1.16.0 =
 * bbPress: a new switch moves bbPress forums into FluentCommunity, read from what bbPress keeps in WordPress so it works with bbPress switched off. Categories become space groups and forums become spaces with the same privacy (hidden forums become secret spaces, a forum inside a private or hidden one is at least as closed, and closed forums or categories take posts only from moderators), with their moderators, their subscribers and everyone who posted in them as members. Topics become posts with their author, date and tags, sticky topics stay pinned and closed topics take no more comments; replies become comments, FluentCommunity shows one level of replies, so every reply in a thread of replies goes under the reply that started it (for A, B answering A and C answering B, both B and C sit under A), and favourites become bookmarks. Guest posts show the guest's name. Members blocked in bbPress keep their posts but aren't made members. Pending, spam and trashed posts stay in bbPress. Nothing is emailed, bbPress's data isn't changed, and Undo takes it all out again.
