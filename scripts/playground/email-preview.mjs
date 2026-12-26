@@ -7,13 +7,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP_ZIP } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REMOTE = resolve(HERE, '../test-storefront/remote');
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${process.env.PLAYGROUND_WP || '7.1.5'}.zip`,
+    wp: WP_ZIP,
     php: '8.3',
     port: Number(process.env.PLAYGROUND_PORT || 9421),
     blueprint: {

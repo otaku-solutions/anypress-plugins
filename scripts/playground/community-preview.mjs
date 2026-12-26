@@ -16,6 +16,7 @@ import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -26,7 +27,6 @@ const BLOCKS = resolve(HERE, 'preview-zips/anypress-blocks.zip');
 const EVENT = resolve(API, 'templates/anypress-store/plugins/fluent-event-1.0.1.zip');
 const SETUP = resolve(ROOT, 'scripts/community/setup.php');
 const SHOTS = resolve(HERE, 'community-shots');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9420);
 const SITE = `http://127.0.0.1:${PORT}`;
@@ -69,7 +69,7 @@ const blueprint = {
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
     php: PHP,
     port: PORT,
     blueprint,

@@ -10,7 +10,7 @@
 //   npm run export
 //
 // Needs Node 24.18+, `tar` on the PATH, and packages/anypress-export/vendor (composer install there).
-// Environment: PLAYGROUND_WP, PLAYGROUND_PHP (default 7.1.3 and 8.3), PLAYGROUND_PORT (default 9401).
+// Environment: PLAYGROUND_WP, PLAYGROUND_PHP (default the WordPress in versions.mjs and PHP 8.3), PLAYGROUND_PORT (default 9401).
 //
 // Playground keeps the database in SQLite behind WordPress's MySQL queries, so this checks the plugin's steps,
 // resuming and packing, not MariaDB itself. Final checks still belong on a real move.
@@ -23,10 +23,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const PLUGIN = resolve(ROOT, 'packages/anypress-export');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9401);
 const BIG_FILE_BYTES = 3 * 1024 * 1024;
@@ -159,7 +159,7 @@ fclose($fh);
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
     php: PHP,
     port: PORT,
     blueprint,
