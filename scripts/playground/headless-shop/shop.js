@@ -372,8 +372,9 @@ async function finishPayment(gen) {
             const result = await confirm.call(stripe, placed.payment.client_secret, { payment_method: { card } });
             if (result.error) throw new Error(result.error.message);
             await api('/checkout/confirm', { method: 'POST', body: { order: placed.id, key: placed.key, intent_id: placed.payment.intent_id } });
+            if (stale(gen)) return; // keep the cart token so the next checkout finds this order
             store.cart = '';
-            if (!stale(gen)) route();
+            route();
         } catch (error) {
             if (stale(gen)) return;
             form.querySelector('[data-message]').innerHTML = notice(error.message);
