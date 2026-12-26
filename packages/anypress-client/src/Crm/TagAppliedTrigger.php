@@ -25,7 +25,7 @@ class TagAppliedTrigger extends BaseTrigger
         return [
             'category'    => __('CRM', 'anypress-client'),
             'label'       => __('Tag Applied', 'anypress-client'),
-            'description' => __('Starts when a contact is given one of the chosen tags, from any source: a form, an import, the incoming webhook or the REST API.', 'anypress-client'),
+            'description' => __('Starts when a contact is given one of the chosen tags, from a form, a FluentCRM import, the incoming webhook or the REST API.', 'anypress-client'),
             'icon'        => 'fc-icon-tag_applied',
         ];
     }
