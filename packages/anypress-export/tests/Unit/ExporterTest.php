@@ -210,7 +210,11 @@ final class ExporterTest extends TestCase
         $api = new FakeApi(self::code());
         $exporter = new Exporter(new FakeDatabase(), "$this->dir/content");
         $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", []);
-        while (!($state['step'] === 'pack' && $state['packedBytes'] > 0)) $state = $exporter->run($state, $api, 0.001);
+        // One step per request, so the archive is caught part-way through packing.
+        for ($i = 0; !($state['step'] === 'pack' && $state['packedBytes'] > 0); $i++) {
+            $state = $exporter->run($state, $api, 0);
+            $this->assertLessThan(1000, $i, 'stuck at ' . $state['step']);
+        }
         $this->assertSame('pack', $state['step']);
         // A request that wrote part of the next step and died before its state was saved.
         file_put_contents($state['work'] . '/export.tar.gz', 'half-written garbage', FILE_APPEND);
@@ -243,20 +247,22 @@ final class ExporterTest extends TestCase
         $api->parts = true;
         $exporter = new Exporter(new FakeDatabase(), "$this->dir/content");
         $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", []);
+        // Requests with no time left do one step each, so every part is seen going up on its own. A time
+        // budget could let one request pack, upload every part and finish before the parts are ever seen.
         for ($i = 0; !isset($state['parts']); $i++) {
-            $state = $exporter->run($state, $api, 0.001);
-            $this->assertLessThan(100000, $i);
+            $state = $exporter->run($state, $api, 0);
+            $this->assertLessThan(1000, $i, 'stuck at ' . $state['step']);
         }
         $archive = (string) file_get_contents($state['work'] . '/export.tar.gz');
 
         // Part 1 goes up; then a request dies after sending part 2 but before saving that it did.
         for ($i = 0; count($api->partData) < 1; $i++) {
-            $state = json_decode(json_encode($exporter->run($state, $api, 0.001)), true);
+            $state = json_decode(json_encode($exporter->run($state, $api, 0)), true);
             $this->assertLessThan(100, $i);
         }
         $before = $state;
         for ($i = 0; count($api->partData) < 2; $i++) {
-            $state = $exporter->run($state, $api, 0.001);
+            $state = $exporter->run($state, $api, 0);
             $this->assertLessThan(100, $i);
         }
         $state = $before;
