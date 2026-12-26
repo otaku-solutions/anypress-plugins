@@ -1,7 +1,8 @@
 <?php
 /**
  * Sample Tutor LMS school for the Otaku Migration for Fluent demo: one course with two topics, five lessons and
- * three students at different points, made with Tutor LMS's own functions. Runs once, from the blueprint.
+ * three students at different points, made with Tutor LMS's own functions. Runs once, from the wordpress.org Preview
+ * blueprint (packages/otaku-migration-for-fluent/.wordpress-org/blueprints/blueprint.json), which fetches this file from main.
  */
 require_once '/wordpress/wp-load.php';
 

@@ -780,6 +780,27 @@ jobs:
         working-directory: scripts/playground
         run: npm run move
 
+  playground-move-preview:
+    # Otaku Migration for Fluent's Preview on wordpress.org: its blueprint run as the Preview button runs it, with the
+    # plugin from wordpress.org, then Check, Switch and Undo on the sample Tutor LMS course.
+    name: otaku-migration-for-fluent Preview blueprint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: Preview blueprint test
+        working-directory: scripts/playground
+        run: npm run move-preview
+
   playground-memberpress:
     # The MemberPress switch (wp anypress memberpress switch and its abilities): active members into FluentCommunity
     # spaces and courses with FluentCRM tags, on a Playground store of the community site type: checks, switches,

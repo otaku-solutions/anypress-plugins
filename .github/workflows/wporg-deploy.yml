@@ -1,7 +1,8 @@
 name: Deploy to wordpress.org
 # Puts Otaku Migration for Fluent on wordpress.org (plugins.svn.wordpress.org/otaku-migration-for-fluent): the
-# same zip "Release plugin" builds, unpacked into trunk and tags/<version>, with the icon and banners from
-# packages/otaku-migration-for-fluent/.wordpress-org. Runs when an otaku-migration-for-fluent-v<x.y.z> tag is
+# same zip "Release plugin" builds, unpacked into trunk and tags/<version>, with the icon, banners, screenshots and
+# Preview blueprint (blueprints/blueprint.json) from packages/otaku-migration-for-fluent/.wordpress-org. The deploy action
+# skips the assets when the version is already on wordpress.org, so a new asset reaches it with the next release. Runs when an otaku-migration-for-fluent-v<x.y.z> tag is
 # pushed by hand, when "Tag and release plugin" releases a stable otaku-migration-for-fluent tag (its own tag push
 # starts no workflow, so it calls this one), and by hand for a tag that already exists (dry run by default). Beta tags
 # never go to wordpress.org.
@@ -61,7 +62,7 @@ jobs:
         with:
           ref: refs/tags/${{ env.TAG }}
 
-      - name: Icon and banners from main
+      - name: Icon, banners and Preview blueprint from main
         # wordpress.org keeps one set of art for every version, so it comes from main, not from the tag.
         run: |
           git fetch -q --depth=1 origin main

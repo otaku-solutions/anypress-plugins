@@ -2,10 +2,10 @@
   "$schema": "https://playground.wordpress.net/blueprint-schema.json",
   "meta": {
     "title": "Otaku Migration for Fluent",
-    "description": "A plain WordPress with a Tutor LMS course and three students, FluentCommunity and Otaku Migration for Fluent, to move the course across with Check, Switch and Undo.",
+    "description": "A WordPress site with a Tutor LMS course and three students at different points, FluentCommunity and Otaku Migration for Fluent, open on the Courses switch: press Check, then Switch, then Undo.",
     "author": "Otaku Solutions"
   },
-  "landingPage": "/wp-admin/admin.php?page=tutor",
+  "landingPage": "/wp-admin/tools.php?page=otaku-migration-for-fluent&switch=course",
   "preferredVersions": {
     "php": "8.3",
     "wp": "latest"
@@ -55,12 +55,11 @@
     {
       "step": "installPlugin",
       "pluginData": {
-        "resource": "url",
-        "url": "https://raw.githubusercontent.com/otaku-solutions/anypress-plugins/main/scripts/playground/preview-zips/otaku-migration-for-fluent.zip"
+        "resource": "wordpress.org/plugins",
+        "slug": "otaku-migration-for-fluent"
       },
       "options": {
-        "activate": true,
-        "targetFolderName": "otaku-migration-for-fluent"
+        "activate": true
       }
     },
     {
