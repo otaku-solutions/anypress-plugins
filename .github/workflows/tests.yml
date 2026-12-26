@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [anypress-host, anypress-client, anypress-payments, anypress-updater, anypress-export]
+        package: [anypress-host, anypress-client, anypress-payments, anypress-updater, anypress-export, headless-fluentcart]
         # 8.3 is what stores and the shop run; 8.4 is next. Older PHP is checked by the job below.
         php: ["8.3", "8.4"]
     defaults:
@@ -49,6 +49,7 @@ jobs:
           - { package: anypress-payments, php: "8.3" }
           - { package: anypress-updater, php: "8.3" }
           - { package: otaku-migration-for-fluent, php: "8.1" }
+          - { package: headless-fluentcart, php: "8.1" }
           - { package: anypress-export, php: "7.4" }
     defaults:
       run:
@@ -552,6 +553,59 @@ jobs:
           name: cache-checkout
           path: scripts/playground/shots/cache-checkout/
 
+  playground-headless-fluentcart:
+    # Headless FluentCart on a Playground store of the online-store site type: its routes, the cart, Cash on Delivery
+    # and Stripe checkout through a stand-in Stripe API, webhooks, customer accounts and rate limits, then a real
+    # browser shopping on the small outside shop in scripts/playground/headless-shop.
+    name: Headless FluentCart and an outside shop on WordPress Playground (online-store)
+    # Playwright 1.63's --with-deps installs font packages ubuntu-26.04 (now ubuntu-latest on some runners) no longer has.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: |
+            templates/anypress-store/roles.json
+            templates/anypress-store/build.sh
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        run: |
+          composer install --working-dir=packages/anypress-client --no-dev --no-interaction --no-progress
+          composer install --working-dir=packages/headless-fluentcart --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground and Playwright
+        working-directory: scripts/playground
+        run: |
+          npm ci
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Headless FluentCart test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+        run: npm run headless-fluentcart
+      - name: Keep the results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: headless-fluentcart
+          path: scripts/playground/shots/headless-fluentcart/
+
   playground-offers:
     # AnyPress Client's FluentCart > Offers on a Playground store of the online-store site type: an offer page made
     # from the Offers screen, a real browser order sent to it, "No Thanks" keeping the receipt, and FluentCart's own
@@ -725,6 +779,27 @@ jobs:
       - name: Otaku Migration for Fluent test
         working-directory: scripts/playground
         run: npm run move
+
+  playground-move-preview:
+    # Otaku Migration for Fluent's Preview on wordpress.org: its blueprint run as the Preview button runs it, with the
+    # plugin from wordpress.org, then Check, Switch and Undo on the sample Tutor LMS course.
+    name: otaku-migration-for-fluent Preview blueprint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: Preview blueprint test
+        working-directory: scripts/playground
+        run: npm run move-preview
 
   playground-memberpress:
     # The MemberPress switch (wp anypress memberpress switch and its abilities): active members into FluentCommunity
@@ -1206,3 +1281,46 @@ jobs:
         env:
           FLUENT_SUPPORT: ${{ matrix.fluent-support }}
         run: npm run support
+
+  back-office:
+    # A Back Office store (scripts/playground/back-office.mjs): FluentCRM's incoming webhook moves tags by name, and
+    # AnyPress Client's free "Tag Applied" trigger starts the automation once.
+    name: anypress-client Back Office on WordPress Playground (back-office)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: anypress-api
+          sparse-checkout: |
+            templates/anypress-store/roles.json
+            templates/anypress-store/build.sh
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: Back Office test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/anypress-api
+        run: npm run back-office

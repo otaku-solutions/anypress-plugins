@@ -27,6 +27,6 @@ scripts/build-move.sh
 cd packages/otaku-migration-for-fluent && composer install
 ```
 
-`npm run move` in `scripts/playground` checks it on WordPress Playground.
+`npm run move` in `scripts/playground` checks it on WordPress Playground. `.wordpress-org/blueprints/blueprint.json` is the Preview on wordpress.org (a Tutor LMS course to move into FluentCommunity); `npm run move-preview` checks it.
 
 The wordpress.org listing's icon and banner images are in `.wordpress-org/` (they go in the plugin's SVN `assets` folder, not the zip).

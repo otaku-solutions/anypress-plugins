@@ -93,6 +93,10 @@ unzip -Z1 "$work/other-builds/otaku-migration-for-fluent.zip" | grep -qiE 'Abili
 mkdir -p "$work/migration" && unzip -q "$work/other-builds/otaku-migration-for-fluent.zip" -d "$work/migration"
 grep -rqiE 'wp_register_ability|anypress' "$work/migration/otaku-migration-for-fluent/lib" "$work/migration/otaku-migration-for-fluent/src" "$work/migration/otaku-migration-for-fluent/readme.txt" && fail "otaku-migration-for-fluent registers abilities or names AnyPress"
 ok "otaku-migration-for-fluent builds with its copy of the switches, no abilities and no AnyPress names"
+"$here/build.sh" headless-fluentcart 9.9.9 "$work/other-builds" > /dev/null
+unzip -p "$work/other-builds/headless-fluentcart.zip" headless-fluentcart/headless-fluentcart.php | grep -q "define('HEADLESS_FLUENTCART_VERSION', '9.9.9');" || fail "headless-fluentcart not stamped"
+unzip -p "$work/other-builds/headless-fluentcart.zip" headless-fluentcart/readme.txt | grep -q '^Stable tag: 9.9.9$' || fail "headless-fluentcart readme.txt not stamped"
+ok "headless-fluentcart builds and stamps too"
 "$here/build.sh" anypress-payments latest "$work/x" 2>/dev/null && fail "accepted a bad version"
 ok "a bad version is refused"
 

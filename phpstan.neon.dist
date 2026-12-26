@@ -20,6 +20,8 @@ parameters:
         - packages/otaku-migration-for-fluent/src
         - packages/otaku-migration-for-fluent/otaku-migration-for-fluent.php
         - packages/anypress-updater/src
+        - packages/headless-fluentcart/src
+        - packages/headless-fluentcart/headless-fluentcart.php
     excludePaths:
         analyse:
             - packages/*/vendor/*

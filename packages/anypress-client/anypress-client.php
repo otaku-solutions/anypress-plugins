@@ -82,6 +82,10 @@ new ConditionalConfirmations();
 // On every request (admin-ajax too), since WP Fusion reads the token wherever it sends a contact.
 new HighLevelLink();
 
+// FluentCRM's "Tag Applied" automation trigger without Pro, so tags given by the incoming webhook or REST API (a
+// Back Office store's contacts from the business's own app) start emails. On every request: the webhook is a front-end one.
+new \AnyPressClient\Crm\TagTriggers();
+
 // FluentCommunity: the community as the home page (Settings > Reading) and FluentAuth's sign-in redirects on the
 // community's own sign-in. On every request, since FluentCommunity builds its links on admin-ajax and REST too.
 new \AnyPressClient\Features\CommunityPortal();

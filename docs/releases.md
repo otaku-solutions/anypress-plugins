@@ -7,6 +7,7 @@ The plugins update from one channel only: the AnyPress API they are connected to
 | anypress-host | `anypress-host` | Storefront, from the channel. An admin clicks Update. |
 | anypress-payments | `anypress-payments` | Storefront, from the channel, with anypress-host's API credentials. |
 | anypress-client | `anypress-client` | **Never by itself.** It comes with the store's template version; a store gets a newer one by moving to a newer version (`moveTenantToAVersion`). Its release zips are for template builds. |
+| headless-fluentcart | `headless-fluentcart` | Goes on other people's FluentCart shops, so it doesn't use the channel: each stable release is also a GitHub release with `headless-fluentcart.zip` and `SHA256SUMS`, and a shop owner uploads the new zip in WordPress. |
 
 ## How a Site Updates
 
@@ -27,8 +28,8 @@ Settings in `wp-config.php`:
 
 ## Releasing
 
-1. Merge to `main`.
-2. Run the **Tag and release plugin** workflow (Actions tab, or `POST /repos/<owner>/<repo>/actions/workflows/tag-release.yml/dispatches`) with the tag, the changelog and optionally the commit (main's newest by default). It tags the commit and runs step 3 itself. Or tag the commit and push the tag yourself: `anypress-host-v2.3.0`, `anypress-payments-v0.2.0`, `anypress-client-v2.3.0`. A `-beta.N` suffix (`anypress-host-v2.4.0-beta.1`) publishes to the beta channel only. An annotated tag's message becomes the changelog.
+1. Merge to `main`. A merge that raises a plugin's version in its header releases that version by itself (**Release on merge**, which runs step 2 for it with the merge commit's message as the changelog), so steps 2 and 3 are only needed to release an older commit.
+2. Run the **Tag and release plugin** workflow (Actions tab, or `POST /repos/<owner>/<repo>/actions/workflows/tag-release.yml/dispatches`) with the tag, the changelog and optionally the commit (main's newest by default). It tags the commit and runs step 3 itself. Or tag the commit and push the tag yourself: `anypress-host-v2.3.0`, `anypress-payments-v0.2.0`, `anypress-client-v2.3.0`, `headless-fluentcart-v0.5.0`. A `-beta.N` suffix (`anypress-host-v2.4.0-beta.1`) publishes to the beta channel only. An annotated tag's message becomes the changelog.
 3. The **Release plugin** workflow builds the zip (`composer install --no-dev`, version stamped from the tag into the header and the version constant, no tests), signs it, checks the signature against the keys the plugins trust, and uploads `releases/<slug>/<version>/<slug>.zip` and `manifest.json`. Then it moves the channel forward: a stable release also moves beta, and a channel never moves back to an older release. A version that is already in the bucket is never overwritten.
 4. To give a tested beta to stable sites without rebuilding it: **Promote release** (package, version).
 

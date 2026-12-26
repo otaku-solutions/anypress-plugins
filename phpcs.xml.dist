@@ -8,6 +8,7 @@
 	<file>packages/anypress-export</file>
 	<file>packages/otaku-migration-for-fluent</file>
 	<file>packages/anypress-updater</file>
+	<file>packages/headless-fluentcart</file>
 
 	<exclude-pattern>*/vendor/*</exclude-pattern>
 	<exclude-pattern>*/tests/*</exclude-pattern>

@@ -9,7 +9,8 @@ package_info() {
     anypress-payments) SLUG=anypress-payments;    MAIN=anypress-payments.php ;;
     anypress-export) SLUG=anypress-export; MAIN=anypress-export.php ;;
     otaku-migration-for-fluent) SLUG=otaku-migration-for-fluent; MAIN=otaku-migration-for-fluent.php ;;
-    *) echo "unknown package: $PACKAGE (anypress-host, anypress-client, anypress-payments, anypress-export or otaku-migration-for-fluent)" >&2; return 1 ;;
+    headless-fluentcart) SLUG=headless-fluentcart; MAIN=headless-fluentcart.php ;;
+    *) echo "unknown package: $PACKAGE (anypress-host, anypress-client, anypress-payments, anypress-export, otaku-migration-for-fluent or headless-fluentcart)" >&2; return 1 ;;
   esac
 }
 
