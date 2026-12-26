@@ -66,7 +66,7 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 == Changelog ==
 
 = 1.16.2 =
-* The WordPress.org Preview now opens in every browser: it loads the AnyPress theme from its release download. Nothing in the plugin changed.
+* The WordPress.org Preview now opens in every browser and starts on the Courses switch. Nothing in the plugin changed.
 
 = 1.16.1 =
 * The plugin page on WordPress.org can now open a Preview: a WordPress site in your browser with a sample Tutor LMS course and three students, ready to move into FluentCommunity with Check, Switch and Undo. Nothing in the plugin changed.
