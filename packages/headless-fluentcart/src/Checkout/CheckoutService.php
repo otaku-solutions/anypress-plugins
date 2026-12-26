@@ -42,11 +42,16 @@ final class CheckoutService
             if (!in_array($route, self::SUPPORTED_METHODS, true)) {
                 continue;
             }
-            $methods[] = [
+            $method = [
                 'id'           => $route,
                 'title'        => wp_strip_all_tags((string) $gateway->getMeta('title')),
                 'instructions' => wp_strip_all_tags((string) $gateway->getMeta('instructions')),
             ];
+            if ($route === 'stripe') {
+                // The card form has to be on the page before the order is placed, so Stripe.js needs the key now.
+                $method['publishable_key'] = StripePayments::publishableKey();
+            }
+            $methods[] = $method;
         }
         return $methods;
     }

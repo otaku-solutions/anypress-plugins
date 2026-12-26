@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Headless FluentCart test shop</title>
+    <link rel="stylesheet" href="shop.css">
+</head>
+<body>
+    <header class="bar">
+        <a class="brand" href="#/">Test Shop</a>
+        <nav>
+            <a href="#/">Products</a>
+            <a href="#/account" data-account>Account</a>
+            <a href="#/cart" data-cart-link>Cart <span data-cart-count>0</span></a>
+        </nav>
+    </header>
+    <main id="view" aria-live="polite"></main>
+    <footer class="foot">A front end outside WordPress, talking to FluentCart through Headless FluentCart.</footer>
+    <script src="shop.js" type="module"></script>
+</body>
+</html>
