@@ -363,7 +363,11 @@ async function finishPayment(gen, orderId) {
     const token = store.cart;
     const placed = await api('/checkout/order').catch(() => null);
     // Only the order on this page: the saved cart token may belong to another one.
-    if (stale(gen) || String(placed?.id) !== String(orderId) || placed?.payment?.type !== 'stripe') return;
+    if (stale(gen)) return;
+    if (String(placed?.id) !== String(orderId) || placed?.payment?.type !== 'stripe') {
+        view.insertAdjacentHTML('beforeend', `<div class="card">${notice('This order can only be paid from the browser and cart it was placed with. Contact the store to pay for it.')}</div>`);
+        return;
+    }
     view.insertAdjacentHTML('beforeend', `<form data-pay-again class="card">
         <h2>Finish paying</h2><label>Card</label><div class="stripe-card" id="card"></div>
         <p><button type="submit" data-pay-button>Pay now</button></p><div data-message></div></form>`);
