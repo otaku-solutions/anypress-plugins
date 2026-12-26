@@ -221,6 +221,20 @@ final class ExporterTest extends TestCase
         $this->assertSame($big, file_get_contents("$this->dir/out/wp-content/uploads/big.bin"));
     }
 
+    public function testEveryRequestMovesForwardEvenWithNoTimeLeft(): void
+    {
+        // A slow server can spend a request's whole budget opening the archive: each request must still do
+        // one piece of work, or the export never finishes.
+        file_put_contents("$this->dir/content/uploads/big.bin", random_bytes(1048576));
+        $api = new FakeApi(self::code());
+        $exporter = new Exporter(new FakeDatabase(), "$this->dir/content");
+        $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", []);
+        for ($i = 0; $state['step'] !== 'moving'; $i++) {
+            $state = $exporter->run($state, $api, 0);
+            $this->assertLessThan(1000, $i, 'stuck at ' . $state['step']);
+        }
+    }
+
     public function testUploadsInPartsAndCarriesOnAfterDroppedPartsAndExpiredLinks(): void
     {
         $big = random_bytes(3 * 1048576 + 1234);
