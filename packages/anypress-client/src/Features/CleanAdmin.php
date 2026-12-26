@@ -18,6 +18,9 @@ class CleanAdmin
     /** Submenu titles that sell something rather than do something. */
     public const UPSELL_MENU = '/\b(upgrade|go pro|get pro|pro features|premium|pricing|licen[cs]es?|add-?ons|extensions|try [a-z]+!?|[a-z]+ sale|deals?)\b/i';
 
+    /** An included plugin's own help, support or documentation page: links to its maker's docs and support forum. */
+    public const HELP_MENU = '/^\s*(help|support|help\s*(&|&amp;|and)\s*support|get help|documentation|docs)\s*$/i';
+
     /** Plugins screen links that sell something or ask for a review. */
     public const UPSELL_LINK = '/\b(upgrade|go pro|get pro|unlock pro|pro version|premium|pricing|buy|review|rate us|rate it|add-?ons|check update)\b/i';
 
@@ -191,7 +194,7 @@ class CleanAdmin
         }
     }
 
-    /** Takes out menu items that sell something, and the screens owners have no use for. */
+    /** Takes out menu items that sell something, the included plugins' own help pages, and screens owners have no use for. */
     public function tidy_menu(): void
     {
         global $submenu;
@@ -205,7 +208,7 @@ class CleanAdmin
             $parent_plugin = self::plugin_of(self::page_callback(get_plugin_page_hookname((string) $parent, '')));
             foreach ((array) $items as $i => $item) {
                 $title = trim(wp_strip_all_tags((string) ($item[0] ?? '')));
-                if ($title === '' || !preg_match(self::UPSELL_MENU, $title)) {
+                if ($title === '' || (!preg_match(self::UPSELL_MENU, $title) && !preg_match(self::HELP_MENU, $title))) {
                     continue;
                 }
                 $plugin = self::plugin_of(self::page_callback(get_plugin_page_hookname((string) ($item[2] ?? ''), (string) $parent))) ?? $parent_plugin;

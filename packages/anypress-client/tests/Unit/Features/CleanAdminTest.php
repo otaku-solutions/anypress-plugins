@@ -117,6 +117,17 @@ class CleanAdminTest extends TestCase
         }
     }
 
+    public function test_help_menu_titles(): void
+    {
+        foreach (['Help', 'Support', 'Help & Support', 'Help &amp; Support', 'Get Help', 'Documentation', 'Docs'] as $title) {
+            $this->assertMatchesRegularExpression(CleanAdmin::HELP_MENU, $title, $title);
+        }
+        // Fluent Support's own help desk screens stay.
+        foreach (['Fluent Support', 'Support Tickets', 'Tickets', 'Business Inboxes', 'Help Center', 'Settings'] as $title) {
+            $this->assertDoesNotMatchRegularExpression(CleanAdmin::HELP_MENU, $title, $title);
+        }
+    }
+
     public function test_pro_banner_wording(): void
     {
         $promo = '/' . str_replace('/', '\\/', CleanAdmin::PROMO_TEXT) . '/i';
