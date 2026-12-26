@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP, WP_ZIP } from './versions.mjs';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
@@ -63,6 +63,7 @@ add_filter('pre_wp_mail', '__return_true');
 const cli = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...storePhp(),
     php: PHP,
     port: PORT,
     blueprint,

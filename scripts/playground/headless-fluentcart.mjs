@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP, WP_ZIP } from './versions.mjs';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -183,6 +183,7 @@ const cli = await runCLI({
     command: 'server',
     php: '8.3',
     wp: WP_ZIP,
+    ...storePhp(SITE_TYPE),
     port: 9431,
     blueprint,
     mount: [
