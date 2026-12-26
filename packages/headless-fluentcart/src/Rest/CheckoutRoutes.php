@@ -8,6 +8,7 @@ use HeadlessFluentCart\Cart\CartView;
 use HeadlessFluentCart\Checkout\CheckoutService;
 use HeadlessFluentCart\Checkout\OrderKeys;
 use HeadlessFluentCart\Checkout\OrderView;
+use HeadlessFluentCart\Checkout\PayPalPayments;
 use HeadlessFluentCart\Checkout\StripePayments;
 use HeadlessFluentCart\Plugin;
 use WP_Error;
@@ -16,7 +17,7 @@ use WP_REST_Response;
 use WP_REST_Server;
 
 /**
- * Checkout: the payment methods for a cart, placing the order, confirming a Stripe payment, and the order itself
+ * Checkout: the payment methods for a cart, placing the order, confirming a Stripe or PayPal payment, and the order itself
  * for the thank-you page.
  */
 final class CheckoutRoutes
@@ -56,7 +57,10 @@ final class CheckoutRoutes
             'callback'            => [self::class, 'confirm'],
             'permission_callback' => '__return_true',
             'args'                => self::ORDER_ARGS + [
-                'intent_id' => ['type' => 'string', 'required' => true, 'sanitize_callback' => 'sanitize_text_field'],
+                'intent_id'              => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
+                'paypal_order_id'        => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
+                'paypal_subscription_id' => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
+                'paypal_setup_token'     => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field'],
             ],
         ]);
 
@@ -104,7 +108,7 @@ final class CheckoutRoutes
         }
 
         $order = $result['order'];
-        return self::noStore(OrderView::of($order, StripePayments::nextStep($order, $result['gateway'])), 201);
+        return self::noStore(OrderView::of($order, CheckoutService::nextStep($order, $result['gateway'])), 201);
     }
 
     /**
@@ -118,7 +122,7 @@ final class CheckoutRoutes
         if (!$order) {
             return new WP_Error('headless_fluentcart_order_not_found', __('This Cart-Token has no order yet.', 'headless-fluentcart'), ['status' => 404]);
         }
-        return self::noStore(OrderView::of($order, StripePayments::resumeStep($order)));
+        return self::noStore(OrderView::of($order, CheckoutService::resumeStep($order)));
     }
 
     /**
@@ -130,7 +134,15 @@ final class CheckoutRoutes
         if (is_wp_error($order)) {
             return $order;
         }
-        $result = StripePayments::confirm($order, (string) $request['intent_id']);
+        if ($order->payment_method === 'paypal') {
+            $result = PayPalPayments::confirm($order, [
+                'paypal_order_id'        => (string) $request['paypal_order_id'],
+                'paypal_subscription_id' => (string) $request['paypal_subscription_id'],
+                'paypal_setup_token'     => (string) $request['paypal_setup_token'],
+            ]);
+        } else {
+            $result = StripePayments::confirm($order, (string) $request['intent_id']);
+        }
         return is_wp_error($result) ? $result : self::noStore(OrderView::of($result));
     }
 

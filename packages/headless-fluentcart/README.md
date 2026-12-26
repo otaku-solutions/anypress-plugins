@@ -12,19 +12,19 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 ## Set up the shop
 
 1. In WordPress, Plugins, Add New, Upload Plugin: upload `headless-fluentcart.zip` and activate it. FluentCart must be active first.
-2. Set up FluentCart as usual: products, tax, shipping, coupons, and the payment methods you want (Cash on Delivery and Stripe work through these routes so far). Everything the outside site shows comes from these settings.
+2. Set up FluentCart as usual: products, tax, shipping, coupons, and the payment methods you want (Cash on Delivery, Stripe and PayPal work through these routes so far). Everything the outside site shows comes from these settings.
 3. Settings, Headless FluentCart:
    - **Allowed Sites**: the address of every site that calls the routes from a browser, one per line, like `https://shop.example.com`. Only `https`, apart from `localhost`. A browser on any other site gets 403. Calls from a server (no `Origin` header) are not checked.
    - **Order Webhook Address**: optional. Where the shop tells your site about new, paid, refunded and cancelled orders (see Webhooks).
    - **Webhook Secret**: made when you save. Copy it to your site so it can check each webhook. Tick "Make a new secret when I save" to change it.
-4. For Stripe, keep FluentCart's own Stripe webhook set up in Stripe as FluentCart's settings show it: Stripe tells FluentCart about payments that finish later.
+4. For Stripe, keep FluentCart's own Stripe webhook set up in Stripe as FluentCart's settings show it: Stripe tells FluentCart about payments that finish later. For PayPal, connect it in FluentCart with its Smart Buttons checkout and keep FluentCart's PayPal webhook: PayPal tells FluentCart about renewals, refunds and payments it held for review.
 5. Open `/wp-json/fluent-cart/store/v1/about` on the shop: it answers the plugin and FluentCart versions when everything is on.
 
 The shop keeps working as a normal WordPress shop too: its own pages, checkout and customer portal stay as they are.
 
 ## Build a front end
 
-A browser on an allowed site, or your own server, calls the routes with `fetch`. A whole working example, in plain JavaScript with no build step, is `scripts/playground/headless-shop` in this repository: products, a cart, checkout with Cash on Delivery or Stripe, the thank-you page and a signed-in account page.
+A browser on an allowed site, or your own server, calls the routes with `fetch`. A whole working example, in plain JavaScript with no build step, is `scripts/playground/headless-shop` in this repository: products, a cart, checkout with Cash on Delivery, Stripe or PayPal, the thank-you page and a signed-in account page.
 
 ```js
 const api = 'https://wp.example.com/wp-json/fluent-cart/store/v1';
@@ -51,8 +51,9 @@ Things to get right:
 
 - Keep the `Cart-Token` in the browser (local storage) and send it on every cart and checkout call. When a cart call answers 404, the cart has become an order or expired: first ask `GET /checkout/order` with the same token, and go to that order if it answers one; only then forget the token and start a new cart.
 - Show the totals the cart answers. Don't add up prices in the front end: FluentCart works out coupons, tax and shipping.
-- After `POST /checkout`, keep the cart token until the order is paid (or, for Cash on Delivery, until you have the order). If the answer never arrives, or the shopper reloads before Stripe.js has confirmed the payment, `GET /checkout/order` with the same token gives the order back with its payment step, so a shopper is never charged twice.
+- After `POST /checkout`, keep the cart token until the order is paid (or, for Cash on Delivery, until you have the order). If the answer never arrives, or the shopper reloads before Stripe.js or PayPal has confirmed the payment, `GET /checkout/order` with the same token gives the order back with its payment step, so a shopper is never charged twice.
 - With Stripe, load Stripe.js with the `publishable_key` from `GET /checkout`, confirm the payment the order answers, then call `POST /checkout/confirm`.
+- With PayPal, place the order first, then load PayPal's JavaScript SDK from the order's `payment.sdk_url` and draw PayPal's buttons; when the buyer approves, call `POST /checkout/confirm` with the id the buttons give back. The shop takes the money itself when it confirms, so don't capture in the browser.
 - For each webhook, check its signature, save it (or queue it) where it can't be lost, and only then answer 2xx; answer an error when saving fails, so the shop tries again. Skip a `Headless-FluentCart-Delivery` you have already handled.
 
 ## Routes
@@ -70,9 +71,9 @@ Things to get right:
 | `POST /cart/apply-coupon`, `/cart/remove-coupon` | `code` |
 | `POST /cart/update-customer` | `billing_email`, `billing_full_name`, `billing_country`, `billing_address_1`... and the `shipping_` ones; tax and shipping rates are worked out again |
 | `POST /cart/select-shipping-rate` | `rate_id`, one of the cart's `shipping.rates` |
-| `GET /checkout` | The cart and the payment methods it can be paid with (`offline_payment`, `stripe`); the Stripe method carries the shop's `publishable_key` for Stripe.js |
+| `GET /checkout` | The cart and the payment methods it can be paid with (`offline_payment`, `stripe`, `paypal`); the Stripe method carries the shop's `publishable_key` for Stripe.js, and the PayPal one its `client_id` |
 | `POST /checkout` | `payment_method`, `agree_terms` (when the shop asks for it), and any customer field to change last; places the order through FluentCart's own checkout and answers the order with its `id`, `key` and `payment` step |
-| `POST /checkout/confirm` | `order`, `key`, `intent_id`: after Stripe.js confirms the payment, FluentCart asks Stripe and records it |
+| `POST /checkout/confirm` | `order`, `key`, and for Stripe `intent_id`: after Stripe.js confirms the payment, FluentCart asks Stripe and records it. For PayPal, the id PayPal's buttons gave back instead: `paypal_order_id`, `paypal_subscription_id` or `paypal_setup_token`; FluentCart asks PayPal, checks the approval belongs to this order, takes the money and records it |
 | `GET /order` | `order`, `key`: the order for the thank-you page |
 | `GET /checkout/order` | With the cart's `Cart-Token`: the order that cart became, with its `key` and `payment` step, for when the answer to `POST /checkout` never arrived |
 | `POST /customer/sign-in` | `email` and `password`, or `email` and `code`: answers `{"token", "expires_in"}`. `email` alone emails a 6-digit code (15 minutes, 5 tries) and answers 202 whether or not the address has an account. A code also signs in someone who only bought as a guest: FluentCart makes their account from their customer record |
@@ -80,12 +81,12 @@ Things to get right:
 | `GET /customer` | The signed-in customer's profile |
 | `GET /customer/orders`, `/customer/orders/{id}` | Their orders (`page`, `per_page`), and one order with its items, payments and downloads |
 | `GET /customer/subscriptions`, `/customer/subscriptions/{id}` | Their subscriptions, and one subscription |
-| `POST /customer/subscriptions/{id}/cancel` | Turns off auto-renew, in FluentCart and at Stripe |
+| `POST /customer/subscriptions/{id}/cancel` | Turns off auto-renew, in FluentCart and at Stripe or PayPal |
 | `POST /customer/subscriptions/{id}/payment-method` | `payment_method_id` (a card made with Stripe.js): checked with Stripe, then put on the subscription. When the bank wants the shopper to confirm, answers `{"status": "requires_action", "client_secret"}`: confirm it with Stripe.js (`confirmCardSetup`) and send the call again with `verified: true`. The shop asks Stripe that the confirmation succeeded before saving the card; until it has, the answer is 422 `headless_fluentcart_card_not_confirmed` |
 
 Money is in cents. Send the `Cart-Token` the first add answered on every later cart call; a token with no open cart answers 404.
 
-For Stripe, `payment` is `{"type": "stripe", "client_secret", "intent_id", "publishable_key", "intent_type"}`: confirm it with Stripe.js (`confirmPayment`, or `confirmSetup` for a free trial), then call `/checkout/confirm`. Stripe's webhook to FluentCart records the payment too. When FluentCart's Stripe is set to its hosted checkout, `payment` is `{"type": "redirect", "url"}`: send the shopper to `url`, Stripe's own payment page, which returns them to FluentCart's receipt page. For Cash on Delivery, `payment` is `{"type": "none"}` and the order waits until the shop marks it paid. Keep the order's `id` and `key` for the thank-you page; they are the only way to read it.
+For Stripe, `payment` is `{"type": "stripe", "client_secret", "intent_id", "publishable_key", "intent_type"}`: confirm it with Stripe.js (`confirmPayment`, or `confirmSetup` for a free trial), then call `/checkout/confirm`. Stripe's webhook to FluentCart records the payment too. When FluentCart's Stripe is set to its hosted checkout, `payment` is `{"type": "redirect", "url"}`: send the shopper to `url`, Stripe's own payment page, which returns them to FluentCart's receipt page. For PayPal, `payment` is `{"type": "paypal", "flow", "client_id", "sdk_url", ...}`, by `flow`: `order` carries `paypal_order_id` (return it from the buttons' `createOrder`, then confirm with `paypal_order_id: data.orderID`); `subscription` carries `plan_id`, `custom_id` and `brand_name` (call `actions.subscription.create({plan_id, custom_id})` in `createSubscription`, then confirm with `paypal_subscription_id: data.subscriptionID`); `setup`, for a free trial when FluentCart bills renewals itself, carries `setup_token_id` and `user_id_token` (load the SDK with `data-user-id-token`, return the token from `createVaultSetupToken`, then confirm with `paypal_setup_token: data.vaultSetupToken`). PayPal's webhook to FluentCart records later payments. For Cash on Delivery, `payment` is `{"type": "none"}` and the order waits until the shop marks it paid. Keep the order's `id` and `key` for the thank-you page; they are the only way to read it.
 
 ## Customer accounts
 

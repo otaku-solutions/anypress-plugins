@@ -4,7 +4,7 @@ Tags: fluentcart, headless, rest api, ecommerce, checkout
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.5.0
+Stable tag: 0.6.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -16,7 +16,7 @@ Headless FluentCart adds open REST routes to your WordPress site so a site built
 
 It follows the same pattern as WooCommerce's Store API: a cart is found by a Cart-Token header, not a WordPress login, and every cart call answers with the whole cart.
 
-Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery or Stripe, the order for your thank-you page, signed webhooks when orders change, and customer accounts (sign-in with a password or an emailed code, orders, subscriptions, turning off auto-renew and changing the card). More payment methods follow. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
+Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery, Stripe or PayPal, the order for your thank-you page, signed webhooks when orders change, and customer accounts (sign-in with a password or an emailed code, orders, subscriptions, turning off auto-renew and changing the card). More payment methods follow. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
 
 = Settings =
 
@@ -28,7 +28,7 @@ Settings, Headless FluentCart:
 == Installation ==
 
 1. Upload `headless-fluentcart.zip` in Plugins, Add New, Upload Plugin, and activate it. FluentCart must be active.
-2. Set up FluentCart as usual: products, tax, shipping, coupons and payment methods. Cash on Delivery and Stripe work through the routes so far.
+2. Set up FluentCart as usual: products, tax, shipping, coupons and payment methods. Cash on Delivery, Stripe and PayPal work through the routes so far.
 3. In Settings, Headless FluentCart, add the address of the site that will call the routes from a browser, like `https://shop.example.com`, under Allowed Sites. Add an Order Webhook Address if your site should hear about orders, and copy the Webhook Secret to it.
 4. Open `/wp-json/fluent-cart/store/v1/about` on your site: it shows the plugin and FluentCart versions when everything is on.
 
@@ -42,7 +42,7 @@ Yes. FluentCart's own pages, checkout and customer portal keep working. Headless
 
 = Which payment methods work? =
 
-Cash on Delivery and Stripe (card payments, subscriptions and free trials, and FluentCart's hosted Stripe checkout). Other payment methods are planned.
+Cash on Delivery, Stripe (card payments, subscriptions and free trials, and FluentCart's hosted Stripe checkout) and PayPal (one-time payments, PayPal subscriptions, and free trials that save the buyer's PayPal). Other payment methods are planned.
 
 = How do shoppers sign in? =
 
@@ -54,11 +54,15 @@ The routes only do what a shopper can do on FluentCart's own checkout page. Brow
 
 = External services =
 
-Headless FluentCart sends data to one place itself: the Order Webhook Address you enter, which should be your own site. It sends the order or subscription that changed (items, totals, status and the buyer's email). Nothing is sent while the address is empty. When a shopper pays with Stripe, FluentCart's own Stripe payment method talks to Stripe (https://stripe.com) with the keys you set in FluentCart, as it does on FluentCart's own checkout page: it makes the payment, and Headless FluentCart asks it to check a payment with Stripe and to cancel a payment that another one replaced. Stripe's terms: https://stripe.com/legal/ssa, privacy policy: https://stripe.com/privacy.
+Headless FluentCart sends data to one place itself: the Order Webhook Address you enter, which should be your own site. It sends the order or subscription that changed (items, totals, status and the buyer's email). Nothing is sent while the address is empty. When a shopper pays with Stripe, FluentCart's own Stripe payment method talks to Stripe (https://stripe.com) with the keys you set in FluentCart, as it does on FluentCart's own checkout page: it makes the payment, and Headless FluentCart asks it to check a payment with Stripe and to cancel a payment that another one replaced. Stripe's terms: https://stripe.com/legal/ssa, privacy policy: https://stripe.com/privacy. When a shopper pays with PayPal, FluentCart's own PayPal payment method talks to PayPal (https://www.paypal.com) with the keys you set in FluentCart in the same way, and Headless FluentCart asks it to check and take a payment the shopper approved. PayPal's terms and privacy policy are linked at the foot of https://www.paypal.com.
 
 Headless FluentCart is not made by or connected with the makers of FluentCart.
 
 == Changelog ==
+
+= 0.6.0 =
+* PayPal: a front end shows PayPal's own buttons and confirms through FluentCart's PayPal code, for one-time payments, PayPal subscriptions and free trials that save the buyer's PayPal.
+* GET /checkout gives the PayPal client id with the PayPal method.
 
 = 0.5.0 =
 * First published release, as a zip on the plugin's GitHub releases.

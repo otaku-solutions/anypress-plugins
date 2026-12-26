@@ -5,6 +5,7 @@ A small shop built outside WordPress on Headless FluentCart's routes, in plain H
 - products and a product page with its options,
 - a cart kept by the `Cart-Token` header (quantities, a coupon, the shopper's address and a shipping rate),
 - checkout with Cash on Delivery or a Stripe card (Stripe.js's card field, `confirmCardPayment` or `confirmCardSetup`, then `POST /checkout/confirm`), trying a declined card again without placing a second order,
+- PayPal: the order is placed first, then PayPal's own buttons (its JavaScript SDK from the order's `payment.sdk_url`) approve it and `POST /checkout/confirm` takes the money,
 - the thank-you page, read with the order's id and key,
 - an account page signed in with an emailed code (`Customer-Token`), listing the customer's orders.
 

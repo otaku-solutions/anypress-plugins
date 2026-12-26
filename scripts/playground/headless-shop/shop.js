@@ -1,5 +1,5 @@
 // A small shop built outside WordPress on Headless FluentCart's routes: products, a cart kept by its Cart-Token,
-// checkout with Cash on Delivery or a Stripe card, the thank-you page, and a customer account signed in with an
+// checkout with Cash on Delivery, a Stripe card or PayPal, the thank-you page, and a customer account signed in with an
 // emailed code. Plain JavaScript, no build step. The shop's address is its own; the WordPress site is the one in
 // ?api= (kept in localStorage), and it must list this shop's address under Headless FluentCart's allowed sites.
 // The cart and customer tokens are kept per WordPress site, so a token is only ever sent back to the site that gave it.
@@ -163,6 +163,51 @@ function loadStripe() {
     return stripeJs;
 }
 
+// PayPal's JavaScript SDK, loaded with the address the order's payment step gives (its currency and intent).
+const paypalJs = new Map();
+function loadPayPal(payment) {
+    if (!paypalJs.has(payment.sdk_url)) {
+        paypalJs.set(payment.sdk_url, new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = payment.sdk_url;
+            if (payment.user_id_token) script.dataset.userIdToken = payment.user_id_token;
+            script.onload = () => resolve(window.paypal);
+            script.onerror = () => {
+                paypalJs.delete(payment.sdk_url); // let the next try load it again
+                reject(new Error('PayPal could not be loaded. Check your connection and try again.'));
+            };
+            document.head.append(script);
+        }));
+    }
+    return paypalJs.get(payment.sdk_url);
+}
+
+// Draws PayPal's buttons for a placed order and resolves with the order once PayPal approved it and
+// the shop confirmed it. PayPal's buttons start what the order was given: a PayPal order to pay, a
+// subscription on the shop's plan, or (for a free trial) saving the buyer's PayPal.
+async function payWithPayPal(order, box) {
+    const paypal = await loadPayPal(order.payment);
+    const p = order.payment;
+    return new Promise((resolve, reject) => {
+        const confirm = (ids) => api('/checkout/confirm', { method: 'POST', body: { order: order.id, key: order.key, ...ids } }).then(resolve, reject);
+        const options = { onError: (error) => reject(new Error(error?.message || 'PayPal could not take the payment.')) };
+        if (p.flow === 'subscription') {
+            options.createSubscription = (data, actions) => actions.subscription.create({ plan_id: p.plan_id, custom_id: p.custom_id, application_context: { shipping_preference: 'NO_SHIPPING', ...(p.brand_name ? { brand_name: p.brand_name } : {}) } });
+            options.onApprove = (data) => confirm({ paypal_subscription_id: data.subscriptionID });
+        } else if (p.flow === 'setup') {
+            options.createVaultSetupToken = () => p.setup_token_id;
+            options.onApprove = (data) => confirm({ paypal_setup_token: data.vaultSetupToken });
+        } else {
+            // The shop takes the money itself when it confirms, so the buttons only approve.
+            options.createOrder = () => p.paypal_order_id;
+            options.onApprove = (data) => confirm({ paypal_order_id: data.orderID });
+        }
+        box.hidden = false;
+        box.innerHTML = '';
+        paypal.Buttons(options).render(box).catch(reject);
+    });
+}
+
 async function checkout() {
     const gen = routeGen;
     const c = await api('/cart');
@@ -175,7 +220,7 @@ async function checkout() {
         if (stale(gen)) return;
         if (order?.id) {
             // An unpaid card order keeps the cart token: the thank-you page finishes its payment.
-            if (order.paid || order.payment_method !== 'stripe') forgetCart(token);
+            if (order.paid || !['stripe', 'paypal'].includes(order.payment_method)) forgetCart(token);
             location.hash = `#/thanks/${encodeURIComponent(order.id)}/${encodeURIComponent(order.key)}`;
         } else {
             location.hash = '#/cart';
@@ -201,6 +246,7 @@ async function checkout() {
             ${offer.payment_methods.map((m, n) => `<label><input type="radio" name="method" value="${esc(m.id)}" ${n === 0 ? 'checked' : ''} style="width:auto"> ${esc(m.title || m.id)}</label>`).join('')}
             <div data-card hidden><label>Card</label><div class="stripe-card" id="card"></div></div>
             <p><button type="submit" data-place>Place order</button></p>
+            <div data-paypal hidden></div>
             <div data-message></div>
         </form></div>`;
 
@@ -325,6 +371,16 @@ async function checkout() {
                 readBack = true;
                 throw new Error('Your order is saved but its payment could not be continued. Try Place order again in a moment.');
             }
+            if (order.payment_method === 'paypal' && !order.paid && order.payment?.type !== 'paypal') {
+                placed = null;
+                readBack = true;
+                throw new Error('Your order is saved but its payment could not be continued. Try Place order again in a moment.');
+            }
+            if (order.payment?.type === 'paypal') {
+                // PayPal's buttons take over from the Place order button.
+                button.hidden = true;
+                order = await payWithPayPal(order, view.querySelector('[data-paypal]'));
+            }
             if (order.payment?.type === 'stripe') {
                 const confirm = order.payment.intent_type === 'setup' ? stripe.confirmCardSetup : stripe.confirmCardPayment;
                 const result = await confirm.call(stripe, order.payment.client_secret, { payment_method: { card } });
@@ -338,6 +394,7 @@ async function checkout() {
             if (stale(gen)) return;
             message.innerHTML = notice(error.message);
             button.disabled = false;
+            button.hidden = false;
             if (!placed && !readBack) lockRates(false); // once the order exists its shipping is fixed
         }
     });
@@ -354,7 +411,7 @@ async function thanks(id, key) {
         <table>${order.items.map((i) => `<tr><td>${esc(i.name)} <span class="muted">${esc(i.variation)}</span> × ${i.quantity}</td><td class="num">${money(i.total, order.totals.currency)}</td></tr>`).join('')}</table>
         ${totalsTable(order.totals)}
     </article>`;
-    if (!order.paid && order.payment_method === 'stripe' && store.cart) await finishPayment(gen, order.id);
+    if (!order.paid && ['stripe', 'paypal'].includes(order.payment_method) && store.cart) await finishPayment(gen, order.id);
 }
 
 // A card order left unpaid (the shopper went away before paying): read its payment step
@@ -364,8 +421,20 @@ async function finishPayment(gen, orderId) {
     const placed = await api('/checkout/order').catch(() => null);
     // Only the order on this page: the saved cart token may belong to another one.
     if (stale(gen)) return;
-    if (String(placed?.id) !== String(orderId) || placed?.payment?.type !== 'stripe') {
+    if (String(placed?.id) !== String(orderId) || !['stripe', 'paypal'].includes(placed?.payment?.type)) {
         view.insertAdjacentHTML('beforeend', `<div class="card">${notice('This order can only be paid from the browser and cart it was placed with. Contact the store to pay for it.')}</div>`);
+        return;
+    }
+    if (placed.payment.type === 'paypal') {
+        view.insertAdjacentHTML('beforeend', '<div class="card"><h2>Finish paying</h2><div data-paypal></div><div data-message></div></div>');
+        try {
+            await payWithPayPal(placed, view.querySelector('[data-paypal]'));
+            if (stale(gen)) return;
+            forgetCart(token);
+            route();
+        } catch (error) {
+            if (!stale(gen)) view.querySelector('[data-message]').innerHTML = notice(error.message);
+        }
         return;
     }
     view.insertAdjacentHTML('beforeend', `<form data-pay-again class="card">
