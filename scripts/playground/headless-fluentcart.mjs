@@ -154,7 +154,92 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
 }, 10, 3);
 `,
         },
-        { step: 'runPHP', code: "<?php require '/wordpress/wp-load.php'; $s = get_option('fluent_cart_store_settings', []); $s['order_mode'] = 'test'; update_option('fluent_cart_store_settings', $s); fluent_cart_update_option('fluent_cart_payment_settings_offline_payment', ['is_active' => 'yes', 'payment_mode' => 'test']); fluent_cart_update_option('fluent_cart_payment_settings_stripe', ['is_active' => 'yes', 'payment_mode' => 'test', 'checkout_mode' => 'onsite', 'test_publishable_key' => 'pk_test_playground']);" },
+        // Test only: FluentCart's PayPal in test mode with made-up keys, PayPal's REST API answered by a stand-in that
+        // keeps its objects in the paypal-fake option. Every call is logged in paypal-calls. Nothing leaves the site.
+        // A buyer's approval in PayPal's window is played by the test, which marks the object approved.
+        {
+            step: 'writeFile',
+            path: '/wordpress/wp-content/mu-plugins/0-fake-paypal.php',
+            data: `<?php
+define('FCT_PAYPAL_TEST_PUBLIC_KEY', 'pp_client_playground');
+define('FCT_PAYPAL_TEST_SECRET_KEY', 'pp_secret_playground');
+add_filter('pre_http_request', function ($pre, $args, $url) {
+    if (strpos($url, 'https://api-m.sandbox.paypal.com/') !== 0) {
+        return $pre;
+    }
+    $method = strtoupper($args['method'] ?? 'GET');
+    $path = strtok(substr($url, strlen('https://api-m.sandbox.paypal.com/')), '?');
+    $body = $args['body'] ?? [];
+    if (is_string($body)) { $body = json_decode($body, true) ?: []; }
+    $calls = (array) get_option('paypal-calls', []);
+    $calls[] = $method . ' ' . $path;
+    update_option('paypal-calls', $calls, false);
+    $objects = (array) get_option('paypal-fake', []);
+    $count = fn ($prefix) => count(array_filter(array_keys($objects), fn ($k) => strpos($k, $prefix) === 0)) + 1;
+    $answer = null;
+    $code = 200;
+    if ($path === 'v1/oauth2/token') {
+        $answer = ['access_token' => 'A21_playground', 'token_type' => 'Bearer', 'expires_in' => 32400, 'id_token' => 'id_token_playground'];
+    } elseif ($method === 'POST' && $path === 'v2/checkout/orders') {
+        $id = 'PPORDER' . $count('v2/checkout/orders/');
+        $answer = ['id' => $id, 'status' => 'CREATED', 'intent' => $body['intent'] ?? 'CAPTURE', 'purchase_units' => $body['purchase_units'] ?? [], 'links' => []];
+        $objects['v2/checkout/orders/' . $id] = $answer;
+        $code = 201;
+    } elseif ($method === 'POST' && preg_match('#^v2/checkout/orders/([A-Z0-9]+)/capture$#', $path, $m) && isset($objects['v2/checkout/orders/' . $m[1]])) {
+        $order = $objects['v2/checkout/orders/' . $m[1]];
+        if ($order['status'] === 'COMPLETED') {
+            $code = 422;
+            $answer = ['name' => 'UNPROCESSABLE_ENTITY', 'details' => [['issue' => 'ORDER_ALREADY_CAPTURED']], 'message' => 'Order already captured.'];
+        } elseif ($order['status'] !== 'APPROVED') {
+            $code = 422;
+            $answer = ['name' => 'UNPROCESSABLE_ENTITY', 'details' => [['issue' => 'ORDER_NOT_APPROVED']], 'message' => 'Payer has not yet approved the Order for payment.'];
+        } else {
+            $amount = $order['purchase_units'][0]['amount'];
+            $order['status'] = 'COMPLETED';
+            $order['payer'] = ['payer_id' => 'PAYERPLAYGROUND', 'email_address' => 'buyer@paypal.example'];
+            $order['purchase_units'][0]['payments'] = ['captures' => [['id' => 'CAPTURE' . $m[1], 'status' => 'COMPLETED', 'amount' => ['currency_code' => $amount['currency_code'], 'value' => $amount['value']]]]];
+            $objects['v2/checkout/orders/' . $m[1]] = $order;
+            $answer = $order;
+            $code = 201;
+        }
+    } elseif ($method === 'POST' && $path === 'v1/catalogs/products') {
+        $answer = array_merge($body, ['id' => $body['id'] ?? ('PROD' . $count('v1/catalogs/products/'))]);
+        $objects['v1/catalogs/products/' . $answer['id']] = $answer;
+        $code = 201;
+    } elseif ($method === 'POST' && $path === 'v1/billing/plans') {
+        $answer = array_merge($body, ['id' => 'P-PLAN' . $count('v1/billing/plans/'), 'status' => 'ACTIVE']);
+        $objects['v1/billing/plans/' . $answer['id']] = $answer;
+        $code = 201;
+    } elseif ($method === 'POST' && preg_match('#^v1/billing/subscriptions/([A-Z0-9-]+)/cancel$#', $path, $m) && isset($objects['v1/billing/subscriptions/' . $m[1]])) {
+        $objects['v1/billing/subscriptions/' . $m[1]]['status'] = 'CANCELLED';
+        $answer = [];
+        $code = 204;
+    } elseif ($method === 'POST' && $path === 'v3/vault/setup-tokens') {
+        $id = 'SETUPTOKEN' . $count('v3/vault/setup-tokens/');
+        $answer = ['id' => $id, 'status' => 'PAYER_ACTION_REQUIRED', 'payment_source' => $body['payment_source'] ?? []];
+        $objects['v3/vault/setup-tokens/' . $id] = $answer;
+    } elseif ($method === 'POST' && $path === 'v3/vault/payment-tokens') {
+        $setup = $objects['v3/vault/setup-tokens/' . ($body['payment_source']['token']['id'] ?? '')] ?? null;
+        if (!$setup || $setup['status'] !== 'APPROVED') {
+            $code = 422;
+            $answer = ['name' => 'UNPROCESSABLE_ENTITY', 'details' => [['issue' => 'TOKEN_NOT_APPROVED']], 'message' => 'The setup token has not been approved.'];
+        } else {
+            $answer = ['id' => 'PAYMENTTOKEN' . $setup['id'], 'customer' => ['id' => 'CUSTPLAYGROUND'], 'payment_source' => ['paypal' => ['email_address' => 'saver@paypal.example', 'account_id' => 'PAYERPLAYGROUND', 'name' => ['given_name' => 'Sam', 'surname' => 'Saver']]]];
+            $objects['v3/vault/payment-tokens/' . $answer['id']] = $answer;
+        }
+    } elseif ($method === 'GET' && isset($objects[$path])) {
+        $answer = $objects[$path];
+    }
+    update_option('paypal-fake', $objects, false);
+    if ($answer === null) {
+        $code = 404;
+        $answer = ['name' => 'RESOURCE_NOT_FOUND', 'message' => 'The specified resource does not exist: ' . $path, 'details' => [['issue' => 'INVALID_RESOURCE_ID']]];
+    }
+    return ['headers' => [], 'body' => $code === 204 ? '' : wp_json_encode($answer), 'response' => ['code' => $code, 'message' => 'OK'], 'cookies' => [], 'filename' => null];
+}, 10, 3);
+`,
+        },
+        { step: 'runPHP', code: "<?php require '/wordpress/wp-load.php'; $s = get_option('fluent_cart_store_settings', []); $s['order_mode'] = 'test'; update_option('fluent_cart_store_settings', $s); fluent_cart_update_option('fluent_cart_payment_settings_offline_payment', ['is_active' => 'yes', 'payment_mode' => 'test']); fluent_cart_update_option('fluent_cart_payment_settings_stripe', ['is_active' => 'yes', 'payment_mode' => 'test', 'checkout_mode' => 'onsite', 'test_publishable_key' => 'pk_test_playground']); fluent_cart_update_option('fluent_cart_payment_settings_paypal', ['is_active' => 'yes', 'provider' => 'api_keys', 'payment_mode' => 'test', 'checkout_mode' => 'paypal_pro', 'define_test_keys' => true, 'notify_method' => 'webhook']);" },
         // Test only: emails are kept in the mail-calls option instead of being sent.
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-keep-mail.php', data: "<?php add_filter('pre_wp_mail', function ($null, $atts) { $calls = (array) get_option('mail-calls', []); $calls[] = ['to' => $atts['to'], 'subject' => $atts['subject'], 'message' => $atts['message']]; update_option('mail-calls', $calls, false); return true; }, 10, 2);\n" },
         // Test only: the outside site's webhook address, answered here. The first webhook gets a 500, so it is tried
@@ -346,7 +431,7 @@ try {
     const offered = await call('/checkout', { token });
     const methodIds = asList(offered.json?.payment_methods).map((m) => m.id);
     check('checkout offers Cash on Delivery and Stripe', offered.status === 200 && methodIds.includes('offline_payment') && methodIds.includes('stripe'), `HTTP ${offered.status} ${JSON.stringify(methodIds)}`);
-    const noMethod = await call('/checkout', { method: 'POST', token, body: { payment_method: 'paypal' } });
+    const noMethod = await call('/checkout', { method: 'POST', token, body: { payment_method: 'square' } });
     check('a payment method not offered is refused', noMethod.status === 400 && noMethod.json?.code === 'headless_fluentcart_payment_method', `HTTP ${noMethod.status} ${noMethod.json?.code || ''}`);
 
     const placed = await call('/checkout', { method: 'POST', token, origin: ALLOWED, body: { payment_method: 'offline_payment', billing_phone: '5555550100' } });
@@ -464,6 +549,79 @@ try {
     check('confirming the setup intent again reads the order back as FluentCart has it', trialAgain.status === 200 && trialAgain.json?.id === trial.id && trialAgain.json?.paid === trialOk.json?.paid && trialAfter.trx === trialState.trx && trialAfter.payment === trialState.payment, `HTTP ${trialAgain.status} paid ${trialAgain.json?.paid} vs ${trialOk.json?.paid}, ${JSON.stringify(trialAfter)}`);
     const otherSetup = await call('/checkout/confirm', { method: 'POST', body: { order: trial.id, key: trial.key, intent_id: 'seti_someoneElse' } });
     check('another setup intent on the trial order is 404', otherSetup.status === 404, `HTTP ${otherSetup.status}`);
+
+    // PayPal, a one-time order: FluentCart makes the PayPal order, the buyer approves it in PayPal's buttons, and the
+    // confirm call has FluentCart take the money and record it.
+    const ppFake = (key) => php(`echo json_encode(get_option('paypal-fake', [])['${key}'] ?? null);`);
+    const ppSet = (key, fields) => php(`$o = get_option('paypal-fake', []); $o['${key}'] = array_merge($o['${key}'] ?? [], json_decode('${JSON.stringify(fields)}', true)); update_option('paypal-fake', $o, false); echo json_encode(true);`);
+    const ppOffer = asList(offered.json?.payment_methods).find((m) => m.id === 'paypal');
+    check('checkout offers PayPal with the shop\'s client id', ppOffer?.client_id === 'pp_client_playground', JSON.stringify(ppOffer));
+    const ppCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: ppCart, body: { billing_email: 'paypal@anypress.example', billing_full_name: 'Pat Pal', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '6 Main St', billing_postcode: '93701' } });
+    const ppPlaced = await call('/checkout', { method: 'POST', token: ppCart, body: { payment_method: 'paypal' } });
+    const pOrder = ppPlaced.json || {};
+    const ppId = pOrder.payment?.paypal_order_id || '';
+    check('a PayPal order answers with the PayPal order for the buttons', ppPlaced.status === 201 && pOrder.payment?.type === 'paypal' && pOrder.payment.flow === 'order' && /^PPORDER\d+$/.test(ppId) && pOrder.payment.client_id === 'pp_client_playground' && /[?&]currency=USD/.test(pOrder.payment.sdk_url || '') && /[?&]intent=capture/.test(pOrder.payment.sdk_url || ''), `HTTP ${ppPlaced.status} ${JSON.stringify(pOrder.payment || pOrder)}`);
+    const ppMade = await ppFake(`v2/checkout/orders/${ppId}`);
+    check('the PayPal order is for the order total and names its payment', ppMade?.purchase_units?.[0]?.amount?.value === '15.00' && ppMade.purchase_units[0].amount.currency_code === 'USD' && Boolean(ppMade.purchase_units[0].reference_id), JSON.stringify(ppMade?.purchase_units?.[0]?.amount));
+    const ppLost = await call('/checkout/order', { token: ppCart });
+    check('a lost PayPal checkout answer gives the same PayPal order back', ppLost.status === 200 && ppLost.json?.payment?.type === 'paypal' && ppLost.json.payment.paypal_order_id === ppId, JSON.stringify(ppLost.json?.payment));
+    const ppEarly = await call('/checkout/confirm', { method: 'POST', body: { order: pOrder.id, key: pOrder.key, paypal_order_id: ppId } });
+    check('confirming before the buyer approved in PayPal is refused', ppEarly.status === 402 && pOrder.paid === false, `HTTP ${ppEarly.status} ${ppEarly.json?.message || ''}`);
+    const ppNoId = await call('/checkout/confirm', { method: 'POST', body: { order: pOrder.id, key: pOrder.key } });
+    check('confirming a PayPal order without a PayPal id is refused', ppNoId.status === 400, `HTTP ${ppNoId.status}`);
+    await ppSet(`v2/checkout/orders/${ppId}`, { status: 'APPROVED' });
+    const ppForeign = await call('/checkout/confirm', { method: 'POST', body: { order: order.id, key: order.key, paypal_order_id: ppId } });
+    check('another order cannot use this PayPal approval', ppForeign.status !== 200 && ppForeign.json?.paid !== true, `HTTP ${ppForeign.status}`);
+    const ppOk = await call('/checkout/confirm', { method: 'POST', body: { order: pOrder.id, key: pOrder.key, paypal_order_id: ppId } });
+    const ppState = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${pOrder.id}')->first(); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('status', 'succeeded')->get(); echo json_encode(['paid' => $o->payment_status, 'charges' => $t->pluck('vendor_charge_id')->all(), 'total' => (int) $o->total_paid]);`);
+    check('after the buyer approves, confirming takes the money and marks the order paid', ppOk.status === 200 && ppOk.json?.paid === true && ppState.paid === 'paid' && ppState.charges.length === 1 && ppState.charges[0] === `CAPTURE${ppId}` && ppState.total === 1500, `HTTP ${ppOk.status} ${ppOk.json?.message || ''} ${JSON.stringify(ppState)}`);
+    const ppCaptures = asList(await php(`echo json_encode(get_option('paypal-calls', []));`)).filter((c) => c === `POST v2/checkout/orders/${ppId}/capture`);
+    const ppAgain = await call('/checkout/confirm', { method: 'POST', body: { order: pOrder.id, key: pOrder.key, paypal_order_id: ppId } });
+    const ppCount = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${pOrder.id}')->first(); echo json_encode(\\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('status', 'succeeded')->count());`);
+    check('confirming twice records the PayPal payment once', ppAgain.status === 200 && ppAgain.json?.paid === true && ppCount === 1 && ppCaptures.length === 1, `HTTP ${ppAgain.status}, ${ppCount} payments, ${ppCaptures.length} captures`);
+    const ppBad = await call('/checkout/confirm', { method: 'POST', body: { order: pOrder.id, key: pOrder.key, paypal_order_id: '<script>' } });
+    check('a PayPal id that is not one is refused', ppBad.status === 400, `HTTP ${ppBad.status}`);
+
+    // A PayPal subscription on the Bread Club's 7-day trial: FluentCart makes the PayPal plan, the buyer starts the
+    // subscription in PayPal's buttons with the order's custom_id, and confirming ties it to the order.
+    const ppSubCart = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: ppSubCart, body: { billing_email: 'palmember@anypress.example', billing_full_name: 'Pam Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '7 Main St', billing_postcode: '93701' } });
+    const ppSubPlaced = await call('/checkout', { method: 'POST', token: ppSubCart, body: { payment_method: 'paypal' } });
+    const psOrder = ppSubPlaced.json || {};
+    const plan = psOrder.payment?.plan_id || '';
+    check('a PayPal subscription answers with the plan and the custom_id for the buttons', ppSubPlaced.status === 201 && psOrder.payment?.flow === 'subscription' && /^P-PLAN\d+$/.test(plan) && /^[a-f0-9]{32}$/.test(psOrder.payment.custom_id || '') && /[?&]intent=subscription/.test(psOrder.payment.sdk_url || '') && /[?&]vault=true/.test(psOrder.payment.sdk_url || ''), `HTTP ${ppSubPlaced.status} ${JSON.stringify(psOrder.payment || psOrder)}`);
+    const ppPlan = await ppFake(`v1/billing/plans/${plan}`);
+    check('the PayPal plan has the 7-day trial and 10.00 a month', asList(ppPlan?.billing_cycles).some((c) => c.tenure_type === 'TRIAL') && asList(ppPlan?.billing_cycles).some((c) => c.tenure_type === 'REGULAR' && c.pricing_scheme?.fixed_price?.value === '10.00' && c.frequency?.interval_unit === 'MONTH'), JSON.stringify(ppPlan?.billing_cycles));
+    const ppSubLost = await call('/checkout/order', { token: ppSubCart });
+    check('a lost PayPal subscription answer gives the same plan back', ppSubLost.json?.payment?.plan_id === plan && ppSubLost.json.payment.custom_id === psOrder.payment?.custom_id, JSON.stringify(ppSubLost.json?.payment));
+    const subFields = (customId) => ({ id: 'I-PLAYGROUND1', status: 'ACTIVE', plan_id: plan, custom_id: customId, subscriber: { payer_id: 'PAYERPLAYGROUND', email_address: 'palmember@paypal.example' }, start_time: new Date().toISOString(), billing_info: { next_billing_time: new Date(Date.now() + 7 * 864e5).toISOString(), cycle_executions: [{ tenure_type: 'TRIAL', sequence: 1, cycles_completed: 0 }] } });
+    await ppSet('v1/billing/subscriptions/I-PLAYGROUND1', subFields('someone-elses-subscription'));
+    const ppSubWrong = await call('/checkout/confirm', { method: 'POST', body: { order: psOrder.id, key: psOrder.key, paypal_subscription_id: 'I-PLAYGROUND1' } });
+    check('a PayPal subscription made for another order is refused', ppSubWrong.status === 402, `HTTP ${ppSubWrong.status} ${ppSubWrong.json?.message || ''}`);
+    await ppSet('v1/billing/subscriptions/I-PLAYGROUND1', subFields(psOrder.payment?.custom_id));
+    const ppSubOk = await call('/checkout/confirm', { method: 'POST', body: { order: psOrder.id, key: psOrder.key, paypal_subscription_id: 'I-PLAYGROUND1' } });
+    const ppSubState = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${psOrder.id}')->first(); $s = \\FluentCart\\App\\Models\\Subscription::query()->where('parent_order_id', $o->id)->first(); echo json_encode(['subscription' => $s ? $s->status : null, 'paypal' => $s ? $s->vendor_subscription_id : null, 'method' => $s ? $s->current_payment_method : null]);`);
+    check('confirming the approved PayPal subscription starts the trial', ppSubOk.status === 200 && ['trialing', 'active'].includes(ppSubState.subscription) && ppSubState.paypal === 'I-PLAYGROUND1', `HTTP ${ppSubOk.status} ${ppSubOk.json?.message || ''} ${JSON.stringify(ppSubState)}`);
+
+    // A free trial where the shop bills renewals itself (FluentCart's store-managed mode with automatic charges): the
+    // buyer's PayPal is saved through a setup token, and only the token this order was given confirms it.
+    await php(`$s = get_option('fluent_cart_store_settings', []); $s['subscription_management_mode'] = 'store_managed'; $s['subscription_system_charge'] = 'yes'; update_option('fluent_cart_store_settings', $s); echo json_encode(true);`);
+    const ppSaveCart = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: ppSaveCart, body: { billing_email: 'palsaver@anypress.example', billing_full_name: 'Sam Saver', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '8 Main St', billing_postcode: '93701' } });
+    const ppSavePlaced = await call('/checkout', { method: 'POST', token: ppSaveCart, body: { payment_method: 'paypal' } });
+    const pvOrder = ppSavePlaced.json || {};
+    const setupToken = pvOrder.payment?.setup_token_id || '';
+    check('a store-billed free trial answers with a PayPal setup token and a user id token', ppSavePlaced.status === 201 && pvOrder.payment?.flow === 'setup' && /^SETUPTOKEN\d+$/.test(setupToken) && pvOrder.payment.user_id_token === 'id_token_playground', `HTTP ${ppSavePlaced.status} ${JSON.stringify(pvOrder.payment || pvOrder)}`);
+    const ppSaveEarly = await call('/checkout/confirm', { method: 'POST', body: { order: pvOrder.id, key: pvOrder.key, paypal_setup_token: setupToken } });
+    check('confirming before the buyer approved saving PayPal is refused', ppSaveEarly.status === 402, `HTTP ${ppSaveEarly.status} ${ppSaveEarly.json?.message || ''}`);
+    await ppSet(`v3/vault/setup-tokens/${setupToken}`, { status: 'APPROVED' });
+    const ppSaveOther = await call('/checkout/confirm', { method: 'POST', body: { order: pvOrder.id, key: pvOrder.key, paypal_setup_token: 'SETUPTOKEN999' } });
+    check('a setup token this order was not given is refused', ppSaveOther.status === 402, `HTTP ${ppSaveOther.status}`);
+    const ppSaveOk = await call('/checkout/confirm', { method: 'POST', body: { order: pvOrder.id, key: pvOrder.key, paypal_setup_token: setupToken } });
+    const ppSaveState = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${pvOrder.id}')->first(); $s = \\FluentCart\\App\\Models\\Subscription::query()->where('parent_order_id', $o->id)->first(); echo json_encode(['subscription' => $s ? $s->status : null, 'collection' => $s ? $s->collection_method : null, 'saved' => $s ? ($s->getMeta('active_payment_method', [])['vendor_method_id'] ?? null) : null]);`);
+    check('confirming saves the buyer\'s PayPal and starts the trial the shop bills', ppSaveOk.status === 200 && ppSaveState.collection === 'system' && ppSaveState.saved === `PAYMENTTOKEN${setupToken}` && ['trialing', 'active'].includes(ppSaveState.subscription), `HTTP ${ppSaveOk.status} ${ppSaveOk.json?.message || ''} ${JSON.stringify(ppSaveState)}`);
+    await php(`$s = get_option('fluent_cart_store_settings', []); unset($s['subscription_management_mode'], $s['subscription_system_charge']); update_option('fluent_cart_store_settings', $s); echo json_encode(true);`);
 
     // Customer accounts: a customer token from a password or an emailed code, then FluentCart's own portal answers.
     const mails = () => php(`echo json_encode(get_option('mail-calls', []));`);
@@ -590,6 +748,25 @@ try {
                     confirmCardSetup: (secret, data) => confirm('setup', secret, data),
                 };
             };` }));
+        // PayPal's JavaScript SDK is a stand-in too: its button plays the buyer approving in PayPal's window.
+        const paypalAsked = [];
+        await context.route('https://www.paypal.com/sdk/js**', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
+            window.paypal = { Buttons: (options) => ({ render: async (box) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.dataset.paypalButton = '';
+                button.textContent = 'Pay with PayPal';
+                button.addEventListener('click', async () => {
+                    const id = await options.createOrder();
+                    await window.fakePayPalApprove({ id, sdk: document.querySelector('script[src*="paypal.com/sdk"]').src });
+                    await options.onApprove({ orderID: id });
+                });
+                box.append(button);
+            } }) };` }));
+        await context.exposeFunction('fakePayPalApprove', async ({ id, sdk }) => {
+            paypalAsked.push({ id, sdk });
+            await php(`$o = get_option('paypal-fake', []); $o['v2/checkout/orders/${String(id).replace(/[^A-Z0-9]/g, '')}']['status'] = 'APPROVED'; update_option('paypal-fake', $o, false); echo json_encode(true);`);
+        });
         await context.exposeFunction('fakeStripeConfirm', async ({ kind, key, secret, number }) => {
             const id = String(secret).split('_secret')[0];
             stripeAsked.push({ kind, key, id, number });
@@ -683,6 +860,30 @@ try {
         check('its thank-you page says paid', (await page.textContent('[data-payment]').catch(() => '')) === 'paid');
         await shot('thanks-card');
 
+        step = 'the PayPal checkout';
+        await page.goto(`${shopUrl}#/product/${seed.book.slug}`);
+        await page.waitForSelector(`[data-product-page="${seed.book.slug}"]`);
+        await page.click('[data-add] button');
+        await page.waitForSelector('[data-message] .ok');
+        await page.goto(`${shopUrl}#/checkout`);
+        await page.waitForSelector('[data-address]');
+        for (const [name, value] of Object.entries(details)) await page.fill(`#${name}`, value);
+        await page.click('[data-address] button');
+        await page.waitForSelector('[data-message] .ok');
+        await page.check('[name="method"][value="paypal"]');
+        await page.click('[data-place]');
+        await page.waitForSelector('[data-paypal-button]', { timeout: 30000 });
+        check('placing a PayPal order shows PayPal\'s buttons instead of Place order', await page.isHidden('[data-place]'));
+        await shot('paypal');
+        await page.click('[data-paypal-button]');
+        await page.waitForSelector('[data-order]', { timeout: 30000 }).catch(() => null);
+        const paypalId = await page.getAttribute('[data-order]', 'data-order').catch(() => null);
+        const paypalState = paypalId && await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${paypalId}')->first(); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('status', 'succeeded')->get(); echo json_encode(['method' => $o->payment_method, 'paid' => $o->payment_status, 'charges' => $t->pluck('vendor_charge_id')->all()]);`);
+        check('the PayPal order approved in the browser is paid in FluentCart, once', paypalState?.method === 'paypal' && paypalState.paid === 'paid' && paypalState.charges.length === 1 && paypalState.charges[0] === `CAPTURE${paypalAsked[0]?.id}`, JSON.stringify(paypalState));
+        check('PayPal\'s SDK was loaded with the shop\'s client id, in dollars, to capture', paypalAsked.length === 1 && /client-id=pp_client_playground/.test(paypalAsked[0].sdk) && /currency=USD/.test(paypalAsked[0].sdk) && /intent=capture/.test(paypalAsked[0].sdk), JSON.stringify(paypalAsked));
+        check('the PayPal thank-you page says paid', (await page.textContent('[data-payment]').catch(() => '')) === 'paid');
+        await shot('thanks-paypal');
+
         step = 'the account';
         await page.click('[data-account]');
         await page.waitForSelector('[data-sign-in]');
@@ -694,7 +895,7 @@ try {
         await page.click('[data-sign-in-button]');
         await page.waitForSelector('[data-orders]', { timeout: 30000 }).catch(() => null);
         const listed = await page.locator('[data-orders] [data-order]').evaluateAll((rows) => rows.map((row) => row.dataset.order));
-        check('signed in with the emailed code, the account page lists both orders', Boolean(code) && [codId, cardId].every((id) => listed.includes(id)), JSON.stringify({ code: Boolean(code), listed }));
+        check('signed in with the emailed code, the account page lists the orders', Boolean(code) && [codId, cardId, paypalId].every((id) => listed.includes(id)), JSON.stringify({ code: Boolean(code), listed }));
         await shot('account');
         await page.click('[data-sign-out]');
         await page.waitForSelector('[data-sign-in]');
