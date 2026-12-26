@@ -54,6 +54,8 @@ async function api(path, { method = 'GET', body, customer = false } = {}) {
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Parsed in a separate document that never runs scripts; only the text is kept, nothing is put on the page.
 const text = (html) => new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '';
+// Forget a cart token only if it is still the one that was used (another tab may have started a new cart).
+const forgetCart = (token) => { if (store.cart === token) store.cart = ''; };
 const money = (cents, currency = 'USD') => new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format((cents || 0) / 100);
 
 function showCount(cart) {
@@ -168,11 +170,12 @@ async function checkout() {
     if (!c.items_count) {
         // The cart may have become an order on an earlier visit (the shopper left before the
         // thank-you page): show that order rather than an empty cart.
-        const order = store.cart ? await api('/checkout/order').catch(() => null) : null;
+        const token = store.cart;
+        const order = token ? await api('/checkout/order').catch(() => null) : null;
         if (stale(gen)) return;
         if (order?.id) {
             // An unpaid card order keeps the cart token: the thank-you page finishes its payment.
-            if (order.paid || order.payment_method !== 'stripe') store.cart = '';
+            if (order.paid || order.payment_method !== 'stripe') forgetCart(token);
             location.hash = `#/thanks/${encodeURIComponent(order.id)}/${encodeURIComponent(order.key)}`;
         } else {
             location.hash = '#/cart';
@@ -276,6 +279,7 @@ async function checkout() {
     payForm.addEventListener('submit', async (event) => {
         event.preventDefault();
         const button = view.querySelector('[data-place]');
+        const token = store.cart;
         button.disabled = true;
         message.innerHTML = '';
         try {
@@ -309,7 +313,10 @@ async function checkout() {
             if (stale(gen)) return; // the shopper left; the order stays on the cart token for their next checkout
             if (order.payment?.type === 'redirect' && order.payment.url) {
                 // Stripe's own payment page; it returns the shopper to the shop's receipt page, so keep the cart token.
-                location.href = order.payment.url;
+                // Only an http(s) address: a javascript: one would run in this page.
+                const next = new URL(order.payment.url, location.href);
+                if (next.protocol !== 'https:' && next.protocol !== 'http:') throw new Error('The payment page address was refused.');
+                location.href = next.href;
                 return;
             }
             if (order.payment_method === 'stripe' && !order.paid && order.payment?.type !== 'stripe') {
@@ -325,7 +332,7 @@ async function checkout() {
                 order = await api('/checkout/confirm', { method: 'POST', body: { order: order.id, key: order.key, intent_id: order.payment.intent_id } });
             }
             if (stale(gen)) return; // keep the cart token so the next checkout finds this order
-            store.cart = '';
+            forgetCart(token);
             location.hash = `#/thanks/${encodeURIComponent(order.id)}/${encodeURIComponent(order.key)}`;
         } catch (error) {
             if (stale(gen)) return;
@@ -347,14 +354,16 @@ async function thanks(id, key) {
         <table>${order.items.map((i) => `<tr><td>${esc(i.name)} <span class="muted">${esc(i.variation)}</span> × ${i.quantity}</td><td class="num">${money(i.total, order.totals.currency)}</td></tr>`).join('')}</table>
         ${totalsTable(order.totals)}
     </article>`;
-    if (!order.paid && order.payment_method === 'stripe' && store.cart) await finishPayment(gen);
+    if (!order.paid && order.payment_method === 'stripe' && store.cart) await finishPayment(gen, order.id);
 }
 
 // A card order left unpaid (the shopper went away before paying): read its payment step
 // back with the cart token and let them pay here.
-async function finishPayment(gen) {
+async function finishPayment(gen, orderId) {
+    const token = store.cart;
     const placed = await api('/checkout/order').catch(() => null);
-    if (stale(gen) || placed?.payment?.type !== 'stripe') return;
+    // Only the order on this page: the saved cart token may belong to another one.
+    if (stale(gen) || String(placed?.id) !== String(orderId) || placed?.payment?.type !== 'stripe') return;
     view.insertAdjacentHTML('beforeend', `<form data-pay-again class="card">
         <h2>Finish paying</h2><label>Card</label><div class="stripe-card" id="card"></div>
         <p><button type="submit" data-pay-button>Pay now</button></p><div data-message></div></form>`);
@@ -373,7 +382,7 @@ async function finishPayment(gen) {
             if (result.error) throw new Error(result.error.message);
             await api('/checkout/confirm', { method: 'POST', body: { order: placed.id, key: placed.key, intent_id: placed.payment.intent_id } });
             if (stale(gen)) return; // keep the cart token so the next checkout finds this order
-            store.cart = '';
+            forgetCart(token);
             route();
         } catch (error) {
             if (stale(gen)) return;
