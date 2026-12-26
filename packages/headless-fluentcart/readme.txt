@@ -4,7 +4,7 @@ Tags: fluentcart, headless, rest api, ecommerce, checkout
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.4.0
+Stable tag: 0.4.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -32,6 +32,9 @@ Headless FluentCart sends data to one place itself: the Order Webhook Address yo
 Headless FluentCart is not made by or connected with the makers of FluentCart.
 
 == Changelog ==
+
+= 0.4.1 =
+* GET /checkout gives the Stripe publishable key with the Stripe method, so a front end can show Stripe's card field before the order is placed.
 
 = 0.4.0 =
 * Customer accounts: sign in with a password or an emailed code for a customer token, then the customer's profile, orders and subscriptions, through FluentCart's own customer portal.

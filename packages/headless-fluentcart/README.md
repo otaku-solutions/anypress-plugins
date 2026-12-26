@@ -23,7 +23,7 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 | `POST /cart/apply-coupon`, `/cart/remove-coupon` | `code` |
 | `POST /cart/update-customer` | `billing_email`, `billing_full_name`, `billing_country`, `billing_address_1`... and the `shipping_` ones; tax and shipping rates are worked out again |
 | `POST /cart/select-shipping-rate` | `rate_id`, one of the cart's `shipping.rates` |
-| `GET /checkout` | The cart and the payment methods it can be paid with (`offline_payment`, `stripe`) |
+| `GET /checkout` | The cart and the payment methods it can be paid with (`offline_payment`, `stripe`); the Stripe method carries the shop's `publishable_key` for Stripe.js |
 | `POST /checkout` | `payment_method`, `agree_terms` (when the shop asks for it), and any customer field to change last; places the order through FluentCart's own checkout and answers the order with its `id`, `key` and `payment` step |
 | `POST /checkout/confirm` | `order`, `key`, `intent_id`: after Stripe.js confirms the payment, FluentCart asks Stripe and records it |
 | `GET /order` | `order`, `key`: the order for the thank-you page |

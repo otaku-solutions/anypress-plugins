@@ -1,0 +1,32 @@
+:root { --ink: #1d1d1f; --soft: #6b6b70; --line: #e4e4e8; --accent: #3550d8; --bg: #fafafa; font-family: system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+body { margin: 0; }
+.bar { display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.5rem; background: #fff; border-bottom: 1px solid var(--line); }
+.bar nav { display: flex; gap: 1.25rem; }
+.bar a { color: var(--ink); text-decoration: none; }
+.brand { font-weight: 700; }
+[data-cart-count] { display: inline-block; min-width: 1.4em; padding: 0 .35em; border-radius: 1em; background: var(--accent); color: #fff; text-align: center; font-size: .85em; }
+main { max-width: 960px; margin: 2rem auto; padding: 0 1.5rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1.25rem; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
+.card h2, .card h3 { margin: 0 0 .5rem; font-size: 1.1rem; }
+.card a { color: inherit; }
+.price { font-weight: 600; }
+.muted { color: var(--soft); }
+button, .button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: .65rem 1.1rem; font: inherit; cursor: pointer; }
+button.quiet { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+button:disabled { opacity: .6; cursor: wait; }
+label { display: block; margin: .6rem 0 .2rem; font-size: .9rem; color: var(--soft); }
+input, select { width: 100%; box-sizing: border-box; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+.row { display: flex; gap: .75rem; align-items: end; }
+.row > * { flex: 1; }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: .6rem .4rem; border-bottom: 1px solid var(--line); text-align: left; }
+td.num, th.num { text-align: right; }
+.totals td { border: 0; padding: .25rem .4rem; }
+.totals tr:last-child td { font-weight: 700; border-top: 1px solid var(--line); }
+.two { display: grid; grid-template-columns: 3fr 2fr; gap: 1.5rem; }
+.notice { padding: .75rem 1rem; border-radius: 8px; background: #fff4e5; border: 1px solid #ffd8a8; margin: 1rem 0; }
+.ok { background: #ebfbee; border-color: #b2f2bb; }
+.stripe-card { padding: .7rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-top: .4rem; }
+.foot { text-align: center; color: var(--soft); font-size: .85rem; padding: 2rem 1rem; }
+@media (max-width: 700px) { .two { grid-template-columns: 1fr; } .row { flex-direction: column; align-items: stretch; } }

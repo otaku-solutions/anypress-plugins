@@ -89,7 +89,7 @@ final class StripePayments
             'intent_type'     => $kind,
             'client_secret'   => $secret,
             'intent_id'       => $intentId,
-            'publishable_key' => (string) (new StripeSettingsBase())->getPublicKey(),
+            'publishable_key' => self::publishableKey(),
         ];
     }
 
@@ -130,7 +130,7 @@ final class StripePayments
             'intent_type'     => $setup ? 'setup' : 'payment',
             'client_secret'   => $secret,
             'intent_id'       => $intentId,
-            'publishable_key' => (string) (new StripeSettingsBase())->getPublicKey(),
+            'publishable_key' => self::publishableKey(),
         ];
     }
 
@@ -313,5 +313,13 @@ final class StripePayments
             return $query->where('transaction_type', Status::TRANSACTION_TYPE_CHARGE)->orderBy('id', 'DESC')->first();
         }
         return $query->where('vendor_charge_id', $intentId)->first();
+    }
+
+    /**
+     * The shop's Stripe publishable key, for Stripe.js on the outside site.
+     */
+    public static function publishableKey(): string
+    {
+        return (string) (new StripeSettingsBase())->getPublicKey();
     }
 }

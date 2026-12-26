@@ -6,19 +6,27 @@
 // against FluentCart's own sums. Then checkout: a Cash on Delivery order and its thank-you page, and Stripe orders
 // through a stand-in for Stripe's API (FluentCart's own Stripe code makes the PaymentIntent, the browser's
 // confirmation is played by the stand-in, and FluentCart's confirmation marks the order paid), plus an order paid by
-// a PaymentIntent made outside FluentCart, and the signed webhooks those orders send. Nothing leaves the site.
+// a PaymentIntent made outside FluentCart, and the signed webhooks those orders send. Last, a real browser shops on
+// the small outside shop in headless-shop/ (served at the allowed address): products, a cart with a coupon and a
+// shipping rate, a Cash on Delivery order, a Stripe card order through a stand-in for Stripe.js (a declined card
+// first), the thank-you pages, and the account page signed in with an emailed code. Nothing leaves the site.
 //
 //   npm run headless-fluentcart     # results in shots/headless-fluentcart/results.json
 //
 // Needs packages/anypress-client/vendor and packages/headless-fluentcart/vendor (composer install in each), an
-// anypress-api checkout next to this repository (or ANYPRESS_API_DIR), and network access to downloads.wordpress.org.
+// anypress-api checkout next to this repository (or ANYPRESS_API_DIR), network access to downloads.wordpress.org, and
+// Playwright with Chromium on the machine, as for the other browser tests (`npm install --no-save playwright` and
+// `npx playwright install chromium` in scripts/playground; CI does the same).
 // FluentCart is the store template's pinned version unless FLUENT_CART is set.
 
 import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -541,6 +549,166 @@ try {
     check('a new password ends the old tokens', (await asCustomer('/customer/orders', shopperToken)).status === 401);
     const customerPreflight = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/orders`, { method: 'OPTIONS', headers: { Origin: ALLOWED, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'customer-token' } });
     check('an allowed site may send Customer-Token', (customerPreflight.headers.get('access-control-allow-headers') || '').includes('Customer-Token'), customerPreflight.headers.get('access-control-allow-headers') || 'no header');
+
+    // A real browser on the outside shop. The shop's files are served at the allowed address; Stripe.js is a
+    // stand-in whose card field takes a number, and the bank's answer is played here: 4242 4242 4242 4242 pays,
+    // 4000 0000 0000 0002 is declined. The rate limits are cleared first, since the checks above used them up.
+    await php(`global $wpdb; $wpdb->query("DELETE FROM {$wpdb->options} WHERE option_name LIKE '%fct_rate_limit_%'"); wp_cache_flush(); echo json_encode(true);`);
+    const SHOP = resolve(HERE, 'headless-shop');
+    const browser = await chromium.launch();
+    // The store gets a public address too, as a real one would have (a page on a public address may not call
+    // 127.0.0.1): requests to it go on to the Playground as they are, with the browser's own Origin and preflights.
+    const STORE = 'https://store.anypress.example';
+    const shopUrl = `${ALLOWED}/?api=${encodeURIComponent(STORE)}`;
+    const stripeAsked = [];
+    let page;
+    let step = 'the product list';
+    try {
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+        await context.route(`${ALLOWED}/**`, (route) => {
+            const path = new URL(route.request().url()).pathname.replace(/^\/$/, '/index.html');
+            const file = resolve(SHOP, `.${path}`);
+            if (!file.startsWith(SHOP) || !existsSync(file)) return route.fulfill({ status: 404, body: 'Not found' });
+            const type = { html: 'text/html', js: 'text/javascript', css: 'text/css' }[file.split('.').pop()] || 'text/plain';
+            return route.fulfill({ status: 200, contentType: type, body: readFileSync(file) });
+        });
+        await context.route(`${STORE}/**`, async (route) => {
+            const url = route.request().url().replace(STORE, base);
+            route.fulfill({ response: await route.fetch({ url }) });
+        });
+        await context.route('https://js.stripe.com/v3/**', (route) => route.fulfill({ status: 200, contentType: 'text/javascript', body: `
+            window.Stripe = function (key) {
+                const confirm = async (kind, secret, data) => {
+                    const answer = await window.fakeStripeConfirm({ kind, key, secret, number: data.payment_method.card.number() });
+                    return answer.error ? { error: answer.error } : { [kind === 'payment' ? 'paymentIntent' : 'setupIntent']: { id: answer.id, status: 'succeeded' } };
+                };
+                return {
+                    elements: () => ({ create: () => { let input; return { mount(selector) { input = document.createElement('input'); input.setAttribute('aria-label', 'Card number'); input.autocomplete = 'cc-number'; document.querySelector(selector).append(input); }, number: () => (input ? input.value.replace(/\\s/g, '') : '') }; } }),
+                    confirmCardPayment: (secret, data) => confirm('payment', secret, data),
+                    confirmCardSetup: (secret, data) => confirm('setup', secret, data),
+                };
+            };` }));
+        await context.exposeFunction('fakeStripeConfirm', async ({ kind, key, secret, number }) => {
+            const id = String(secret).split('_secret')[0];
+            stripeAsked.push({ kind, key, id, number });
+            if (number !== '4242424242424242') return { error: { type: 'card_error', code: 'card_declined', message: 'Your card was declined.' } };
+            await php(`$o = get_option('stripe-fake', []); $o['payment_intents/${id}'] = array_merge($o['payment_intents/${id}'] ?? [], ['status' => 'succeeded', 'amount_received' => $o['payment_intents/${id}']['amount'] ?? 0, 'payment_method' => 'pm_browser', 'latest_charge' => ['id' => 'ch_browser', 'object' => 'charge', 'status' => 'succeeded', 'paid' => true, 'amount' => $o['payment_intents/${id}']['amount'] ?? 0, 'amount_captured' => $o['payment_intents/${id}']['amount'] ?? 0, 'currency' => 'usd', 'payment_intent' => '${id}', 'payment_method' => 'pm_browser', 'payment_method_details' => ['type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030]]]]); update_option('stripe-fake', $o, false); echo json_encode(true);`);
+            return { id };
+        });
+        page = await context.newPage();
+        const pageErrors = [];
+        page.on('pageerror', (error) => pageErrors.push(error.message));
+        const blocked = [];
+        page.on('requestfailed', (request) => blocked.push(`${request.url()} ${request.failure()?.errorText}`));
+        const shot = (name) => page.screenshot({ path: resolve(OUT, `shop-${name}.png`), fullPage: true });
+
+        await page.goto(shopUrl);
+        await page.waitForSelector('[data-product]', { timeout: 30000 }).catch(() => null);
+        const slugs = await page.locator('[data-product]').evaluateAll((items) => items.map((item) => item.dataset.product));
+        check('the outside shop lists the products in a real browser', [seed.loaf.slug, seed.book.slug].every((slug) => slugs.includes(slug)), `${JSON.stringify(slugs)} ${blocked.join('; ')}`);
+        await shot('products');
+
+        step = 'the loaf';
+        await page.click(`[data-product="${seed.loaf.slug}"] a.button`);
+        await page.waitForSelector(`[data-product-page="${seed.loaf.slug}"]`);
+        await page.selectOption('#variation', String(seed.loaf.variations[1]));
+        await page.fill('#quantity', '2');
+        await page.click('[data-add] button');
+        await page.waitForSelector('[data-message] .ok');
+        step = 'the book';
+        await page.goto(`${shopUrl}#/product/${seed.book.slug}`);
+        await page.waitForSelector(`[data-product-page="${seed.book.slug}"]`);
+        await page.click('[data-add] button');
+        await page.waitForSelector('[data-message] .ok');
+        check('items go into the cart and the count follows', (await page.textContent('[data-cart-count]')) === '3', await page.textContent('[data-cart-count]'));
+
+        step = 'the cart';
+        await page.click('[data-cart-link]');
+        await page.waitForSelector('[data-item]');
+        await page.fill('#coupon', 'SAVE10');
+        await page.click('[data-coupon] button');
+        await page.waitForSelector('[data-total="discount"]');
+        check('the coupon takes 10% off in the cart', (await page.textContent('[data-total="discount"]')).includes('3.90'), await page.textContent('[data-totals]'));
+        await shot('cart');
+
+        step = 'the cash checkout';
+        await page.click('a[href="#/checkout"]');
+        await page.waitForSelector('[data-address]');
+        const details = { billing_email: 'browser@anypress.example', billing_full_name: 'Bree Browser', billing_phone: '5555550111', billing_address_1: '9 Oak Ave', billing_city: 'Fresno', billing_state: 'CA', billing_postcode: '93701' };
+        for (const [name, value] of Object.entries(details)) await page.fill(`#${name}`, value);
+        await page.click('[data-address] button');
+        await page.waitForSelector('[name="rate"]');
+        await page.check(`[name="rate"][value="${seed.express}"]`);
+        await page.waitForFunction(() => document.querySelector('[data-total="shipping"]')?.textContent.includes('15.00'));
+        check('the shopper picks the express rate and the totals follow', (await page.textContent('[data-sum] [data-total="total"]')).includes('50.10'), await page.textContent('[data-sum]'));
+        await shot('checkout');
+        await page.check('[name="method"][value="offline_payment"]');
+        await page.click('[data-place]');
+        await page.waitForSelector('[data-order]', { timeout: 30000 }).catch(() => null);
+        const codId = await page.getAttribute('[data-order]', 'data-order').catch(() => null);
+        const codState = codId && await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${codId}')->first(); echo json_encode(['method' => $o->payment_method, 'total' => (int) $o->total_amount, 'shipping' => (int) $o->shipping_total, 'email' => $o->customer->email]);`);
+        check('a Cash on Delivery order placed in the browser lands in FluentCart', codState?.method === 'offline_payment' && codState.total === 5010 && codState.shipping === 1500 && codState.email === details.billing_email, JSON.stringify(codState));
+        check('its thank-you page says it waits for payment', (await page.textContent('[data-payment]').catch(() => '')) === 'waiting for payment');
+        await shot('thanks-cash');
+        check('the cart is empty after the order', (await page.textContent('[data-cart-count]')) === '0');
+
+        step = 'the second book';
+        await page.goto(`${shopUrl}#/product/${seed.book.slug}`);
+        await page.waitForSelector(`[data-product-page="${seed.book.slug}"]`);
+        await page.click('[data-add] button');
+        await page.waitForSelector('[data-message] .ok');
+        step = 'the card details';
+        await page.goto(`${shopUrl}#/checkout`);
+        await page.waitForSelector('[data-address]');
+        for (const [name, value] of Object.entries(details)) await page.fill(`#${name}`, value);
+        await page.click('[data-address] button');
+        await page.waitForSelector('[data-message] .ok');
+        step = 'the card checkout';
+        await page.check('[name="method"][value="stripe"]');
+        await page.waitForSelector('#card input');
+        await page.fill('#card input', '4000 0000 0000 0002');
+        await page.click('[data-place]');
+        await page.waitForSelector('[data-pay] [data-message] [role="alert"]');
+        check('a declined card shows the bank\'s answer and the order stays unpaid', (await page.textContent('[data-pay] [data-message]')).includes('declined') && await page.isEnabled('[data-place]'));
+        await shot('declined');
+        await page.fill('#card input', '4242 4242 4242 4242');
+        await page.click('[data-place]');
+        await page.waitForSelector('[data-order]', { timeout: 30000 }).catch(() => null);
+        const cardId = await page.getAttribute('[data-order]', 'data-order').catch(() => null);
+        const cardState = cardId && await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${cardId}')->first(); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->get(); echo json_encode(['method' => $o->payment_method, 'paid' => $o->payment_status, 'total' => (int) $o->total_amount, 'charges' => $t->pluck('vendor_charge_id')->all()]);`);
+        check('the card order is paid in FluentCart, with one charge', cardState?.method === 'stripe' && cardState.paid === 'paid' && cardState.total === 1500 && cardState.charges.length === 1 && cardState.charges[0] === stripeAsked[1]?.id, JSON.stringify(cardState));
+        check('Stripe.js got the shop\'s publishable key, and only one order was made for the two tries', stripeAsked.length === 2 && stripeAsked.every((a) => a.key === 'pk_test_playground') && stripeAsked[0].id === stripeAsked[1].id, JSON.stringify(stripeAsked.map((a) => [a.key, a.id])));
+        check('its thank-you page says paid', (await page.textContent('[data-payment]').catch(() => '')) === 'paid');
+        await shot('thanks-card');
+
+        step = 'the account';
+        await page.click('[data-account]');
+        await page.waitForSelector('[data-sign-in]');
+        await page.fill('#email', details.billing_email);
+        await page.click('[data-sign-in-button]');
+        await page.waitForSelector('#code:visible');
+        const code = await php(`$m = array_values(array_filter((array) get_option('mail-calls', []), fn ($x) => $x['to'] === '${details.billing_email}')); preg_match('/\\b(\\d{6})\\b/', (string) (end($m)['message'] ?? ''), $c); echo json_encode($c[1] ?? null);`);
+        await page.fill('#code', code || '');
+        await page.click('[data-sign-in-button]');
+        await page.waitForSelector('[data-orders]', { timeout: 30000 }).catch(() => null);
+        const listed = await page.locator('[data-orders] [data-order]').evaluateAll((rows) => rows.map((row) => row.dataset.order));
+        check('signed in with the emailed code, the account page lists both orders', Boolean(code) && [codId, cardId].every((id) => listed.includes(id)), JSON.stringify({ code: Boolean(code), listed }));
+        await shot('account');
+        await page.click('[data-sign-out]');
+        await page.waitForSelector('[data-sign-in]');
+        check('signing out in the shop ends the account view', (await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('hfc-customer')).length)) === 0);
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(shopUrl);
+        await page.waitForSelector('[data-product]');
+        await shot('phone');
+        check('the browser saw no script errors', pageErrors.length === 0, pageErrors.join('; '));
+    } catch (error) {
+        const shown = page ? await page.textContent('#view').catch(() => '') : '';
+        check('the browser run finished', false, `at ${step}: ${error.message.split('\n')[0]}; the page showed: ${String(shown).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
+    } finally {
+        await browser.close();
+    }
 
     // Rate limits, last so they don't get in the way: placing orders over and over is turned away for a minute.
     const burst = [];
