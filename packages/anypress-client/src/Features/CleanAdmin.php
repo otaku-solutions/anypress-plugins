@@ -371,12 +371,13 @@ class CleanAdmin
                 // it holds more, show it again and look for the box afresh.
                 body.querySelectorAll('[data-anypress-hidden]').forEach(function (el) {
                     var own = +el.dataset.anypressHidden, pitch = el.dataset.anypressPromo ? el : el.querySelector('[data-anypress-promo]'), cur = pitch, grew = false;
-                    // Every wrapper from the pitch up to the box must still hold only the pitch, as box() chose it.
+                    // The pitch must still read as one, and every wrapper from it up to the box must still hold only
+                    // the pitch, as box() chose it.
                     while (cur && cur !== el && !grew) {
                         grew = more(cur.parentElement, cur, own);
                         cur = cur.parentElement;
                     }
-                    if (!pitch || grew || size(el) > own + 150 || el.querySelectorAll('a, button, input, select, textarea').length > 1) {
+                    if (!pitch || !promo.test(pitch.textContent || '') || grew || size(el) > own + 150 || el.querySelectorAll('a, button, input, select, textarea').length > 1) {
                         el.style.removeProperty('display');
                         delete el.dataset.anypressHidden;
                         delete el.dataset.anypressPromo;
@@ -386,7 +387,7 @@ class CleanAdmin
                 var walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), hide = [], node;
                 while ((node = walk.nextNode())) {
                     var el = node.parentElement;
-                    if (el && node.textContent.trim() && !el.dataset.anypressPromo && size(el) <= 200 && promo.test(el.textContent || '')) {
+                    if (el && node.textContent.trim() && !el.dataset.anypressPromo && size(el) <= 200 && el.querySelectorAll('a, button, input, select, textarea').length < 2 && promo.test(el.textContent || '')) {
                         el.dataset.anypressPromo = '1';
                         hide.push(box(el, body));
                     }
