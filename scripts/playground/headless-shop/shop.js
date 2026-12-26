@@ -198,19 +198,24 @@ async function checkout() {
     const sum = view.querySelector('[data-sum]');
     const message = view.querySelector('[data-message]');
     ratesBox.innerHTML = rates(c.shipping);
-    let ratePending = null;
+    // Rate changes run one after another; checkout waits for the last one and stops when the
+    // rate the cart holds could not be read back after a failed change.
+    let rateChain = Promise.resolve();
+    let rateKnown = true;
     ratesBox.addEventListener('change', (event) => {
         if (event.target.name !== 'rate') return;
-        ratePending = api('/cart/select-shipping-rate', { method: 'POST', body: { rate_id: event.target.value } })
-            .then((updated) => { sum.innerHTML = totalsTable(updated.totals); })
+        const rateId = event.target.value;
+        rateChain = rateChain.then(() => api('/cart/select-shipping-rate', { method: 'POST', body: { rate_id: rateId } })
+            .then((updated) => { rateKnown = true; sum.innerHTML = totalsTable(updated.totals); })
             .catch(async (error) => {
                 message.innerHTML = notice(error.message);
                 // Show the rate the cart really has.
                 const saved = await api('/cart').catch(() => null);
+                rateKnown = Boolean(saved);
                 if (saved) { ratesBox.innerHTML = rates(saved.shipping); sum.innerHTML = totalsTable(saved.totals); }
-            })
-            .finally(() => { ratePending = null; });
+            }));
     });
+    const lockRates = (locked) => { ratesBox.querySelectorAll('input').forEach((input) => { input.disabled = locked; }); };
     view.querySelector('[data-address]').addEventListener('submit', async (event) => {
         event.preventDefault();
         try {
@@ -259,7 +264,9 @@ async function checkout() {
         button.disabled = true;
         message.innerHTML = '';
         try {
-            await ratePending; // the order is placed with the rate the cart holds, so let a change finish first
+            lockRates(true);
+            await rateChain; // the order is placed with the rate the cart holds, so let every change finish first
+            if (!rateKnown) throw new Error('The shipping choice could not be checked. Reload the page and try again.');
             const method = new FormData(payForm).get('method');
             if (method === 'stripe' && !card) {
                 await choose('stripe'); // the card form may still be loading
@@ -303,6 +310,7 @@ async function checkout() {
         } catch (error) {
             message.innerHTML = notice(error.message);
             button.disabled = false;
+            if (!placed && !readBack) lockRates(false); // once the order exists its shipping is fixed
         }
     });
 }
