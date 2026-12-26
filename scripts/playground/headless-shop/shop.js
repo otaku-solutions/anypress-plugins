@@ -163,12 +163,23 @@ function loadStripe() {
 
 async function checkout() {
     const gen = routeGen;
-    const [c, offer] = await Promise.all([api('/cart'), api('/checkout')]);
+    const c = await api('/cart');
     if (stale(gen)) return;
     if (!c.items_count) {
-        location.hash = '#/cart';
+        // The cart may have become an order on an earlier visit (the shopper left before the
+        // thank-you page): show that order rather than an empty cart.
+        const order = store.cart ? await api('/checkout/order').catch(() => null) : null;
+        if (stale(gen)) return;
+        if (order?.id) {
+            store.cart = '';
+            location.hash = `#/thanks/${encodeURIComponent(order.id)}/${encodeURIComponent(order.key)}`;
+        } else {
+            location.hash = '#/cart';
+        }
         return;
     }
+    const offer = await api('/checkout');
+    if (stale(gen)) return;
     const cu = c.customer || {};
     const field = (name, label, type = 'text') => `<label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" value="${esc(cu[name] || '')}" ${['billing_email', 'billing_full_name'].includes(name) ? 'required' : ''}>`;
     view.innerHTML = `<h1>Check out</h1><div class="two">
@@ -312,8 +323,8 @@ async function checkout() {
                 if (result.error) throw new Error(result.error.message);
                 order = await api('/checkout/confirm', { method: 'POST', body: { order: order.id, key: order.key, intent_id: order.payment.intent_id } });
             }
+            if (stale(gen)) return; // keep the cart token so the next checkout finds this order
             store.cart = '';
-            if (stale(gen)) return;
             location.hash = `#/thanks/${encodeURIComponent(order.id)}/${encodeURIComponent(order.key)}`;
         } catch (error) {
             if (stale(gen)) return;
