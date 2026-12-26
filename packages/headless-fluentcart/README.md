@@ -7,6 +7,53 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 - Routes: `/wp-json/fluent-cart/store/v1/`
 - Settings: Settings, Headless FluentCart (allowed sites, order webhook address, webhook secret)
 - Needs WordPress 6.9+, PHP 8.1+ and FluentCart
+- Download: the newest `headless-fluentcart-v*` release on this repository's Releases page (`headless-fluentcart.zip`, with `SHA256SUMS`)
+
+## Set up the shop
+
+1. In WordPress, Plugins, Add New, Upload Plugin: upload `headless-fluentcart.zip` and activate it. FluentCart must be active first.
+2. Set up FluentCart as usual: products, tax, shipping, coupons, and the payment methods you want (Cash on Delivery and Stripe work through these routes so far). Everything the outside site shows comes from these settings.
+3. Settings, Headless FluentCart:
+   - **Allowed Sites**: the address of every site that calls the routes from a browser, one per line, like `https://shop.example.com`. Only `https`, apart from `localhost`. A browser on any other site gets 403. Calls from a server (no `Origin` header) are not checked.
+   - **Order Webhook Address**: optional. Where the shop tells your site about new, paid, refunded and cancelled orders (see Webhooks).
+   - **Webhook Secret**: made when you save. Copy it to your site so it can check each webhook. Tick "Make a new secret when I save" to change it.
+4. For Stripe, keep FluentCart's own Stripe webhook set up in Stripe as FluentCart's settings show it: Stripe tells FluentCart about payments that finish later.
+5. Open `/wp-json/fluent-cart/store/v1/about` on the shop: it answers the plugin and FluentCart versions when everything is on.
+
+The shop keeps working as a normal WordPress shop too: its own pages, checkout and customer portal stay as they are.
+
+## Build a front end
+
+A browser on an allowed site, or your own server, calls the routes with `fetch`. A whole working example, in plain JavaScript with no build step, is `scripts/playground/headless-shop` in this repository: products, a cart, checkout with Cash on Delivery or Stripe, the thank-you page and a signed-in account page.
+
+```js
+const api = 'https://wp.example.com/wp-json/fluent-cart/store/v1';
+let cartToken = localStorage.getItem('cartToken');
+
+async function call(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(cartToken ? { 'Cart-Token': cartToken } : {}) };
+  const res = await fetch(api + path, { ...options, headers });
+  const token = res.headers.get('Cart-Token');
+  if (token) localStorage.setItem('cartToken', (cartToken = token));
+  if (!res.ok) throw await res.json(); // { code, message, data: { status } }
+  return res.json();
+}
+
+const products = await call('/products?per_page=12');
+const cart = await call('/cart/add-item', { method: 'POST', body: JSON.stringify({ id: products[0].variations[0].id, quantity: 1 }) });
+await call('/cart/update-customer', { method: 'POST', body: JSON.stringify({ billing_email: 'ana@example.com', billing_full_name: 'Ana Ruiz', billing_country: 'US' }) });
+const { payment_methods } = await call('/checkout');
+const order = await call('/checkout', { method: 'POST', body: JSON.stringify({ payment_method: 'offline_payment' }) });
+// Keep order.id and order.key for the thank-you page: GET /order?order=<id>&key=<key>
+```
+
+Things to get right:
+
+- Keep the `Cart-Token` in the browser (local storage) and send it on every cart and checkout call. When a cart call answers 404, the cart has become an order or expired: first ask `GET /checkout/order` with the same token, and go to that order if it answers one; only then forget the token and start a new cart.
+- Show the totals the cart answers. Don't add up prices in the front end: FluentCart works out coupons, tax and shipping.
+- After `POST /checkout`, keep the cart token until the order is paid (or, for Cash on Delivery, until you have the order). If the answer never arrives, or the shopper reloads before Stripe.js has confirmed the payment, `GET /checkout/order` with the same token gives the order back with its payment step, so a shopper is never charged twice.
+- With Stripe, load Stripe.js with the `publishable_key` from `GET /checkout`, confirm the payment the order answers, then call `POST /checkout/confirm`.
+- For each webhook, check its signature, save it (or queue it) where it can't be lost, and only then answer 2xx; answer an error when saving fails, so the shop tries again. Skip a `Headless-FluentCart-Delivery` you have already handled.
 
 ## Routes
 
