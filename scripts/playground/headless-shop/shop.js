@@ -2,18 +2,30 @@
 // checkout with Cash on Delivery or a Stripe card, the thank-you page, and a customer account signed in with an
 // emailed code. Plain JavaScript, no build step. The shop's address is its own; the WordPress site is the one in
 // ?api= (kept in localStorage), and it must list this shop's address under Headless FluentCart's allowed sites.
+// The cart and customer tokens are kept per WordPress site, so a token is only ever sent back to the site that gave it.
 
 const params = new URLSearchParams(location.search);
 if (params.get('api')) localStorage.setItem('hfc-api', params.get('api').replace(/\/$/, ''));
-const API = `${localStorage.getItem('hfc-api') || ''}/wp-json/fluent-cart/store/v1`;
+const SITE = localStorage.getItem('hfc-api') || '';
+const API = `${SITE}/wp-json/fluent-cart/store/v1`;
 const view = document.getElementById('view');
 
+const keep = (name) => ({
+    get: () => localStorage.getItem(`hfc-${name}:${SITE}`) || '',
+    set: (token) => (token ? localStorage.setItem(`hfc-${name}:${SITE}`, token) : localStorage.removeItem(`hfc-${name}:${SITE}`)),
+});
+const cartToken = keep('cart');
+const customerToken = keep('customer');
 const store = {
-    get cart() { return localStorage.getItem('hfc-cart') || ''; },
-    set cart(token) { token ? localStorage.setItem('hfc-cart', token) : localStorage.removeItem('hfc-cart'); },
-    get customer() { return localStorage.getItem('hfc-customer') || ''; },
-    set customer(token) { token ? localStorage.setItem('hfc-customer', token) : localStorage.removeItem('hfc-customer'); },
+    get cart() { return cartToken.get(); },
+    set cart(token) { cartToken.set(token); },
+    get customer() { return customerToken.get(); },
+    set customer(token) { customerToken.set(token); },
 };
+
+// Each page load gets a number; a page whose answer arrives after the shopper moved on draws nothing.
+let routeGen = 0;
+const stale = (gen) => gen !== routeGen;
 
 async function api(path, { method = 'GET', body, customer = false } = {}) {
     const headers = { Accept: 'application/json' };
@@ -23,7 +35,13 @@ async function api(path, { method = 'GET', body, customer = false } = {}) {
     const res = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const token = res.headers.get('Cart-Token');
     if (token) store.cart = token;
-    const json = await res.json().catch(() => null);
+    let json = null;
+    try {
+        json = await res.json();
+    } catch (error) {
+        // A cut-off answer to a request that worked: treat it as lost, so callers can read the result back.
+        if (res.ok) throw Object.assign(new Error('The answer from the shop was cut off.'), { status: 0 });
+    }
     if (!res.ok) {
         const error = new Error(json?.message || `The shop answered ${res.status}.`);
         error.status = res.status;
@@ -34,7 +52,8 @@ async function api(path, { method = 'GET', body, customer = false } = {}) {
 }
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const text = (html) => { const div = document.createElement('div'); div.innerHTML = html || ''; return div.textContent || ''; };
+// Parsed in a separate document that never runs scripts or loads images.
+const text = (html) => new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '';
 const money = (cents, currency = 'USD') => new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format((cents || 0) / 100);
 
 function showCount(cart) {
@@ -46,7 +65,9 @@ function notice(message, ok = false) {
 }
 
 async function products() {
+    const gen = routeGen;
     const list = await api('/products?per_page=24');
+    if (stale(gen)) return;
     view.innerHTML = `<h1>Products</h1><div class="grid">${list.map((p) => `
         <article class="card" data-product="${esc(p.slug)}">
             <h2><a href="#/product/${esc(p.slug)}">${esc(p.name)}</a></h2>
@@ -57,7 +78,9 @@ async function products() {
 }
 
 async function product(slug) {
+    const gen = routeGen;
     const p = await api(`/products/${encodeURIComponent(slug)}`);
+    if (stale(gen)) return;
     view.innerHTML = `<article class="card" data-product-page="${esc(p.slug)}">
         <h1>${esc(p.name)}</h1>
         <p class="muted">${esc(text(p.description || p.short_description))}</p>
@@ -73,12 +96,17 @@ async function product(slug) {
     view.querySelector('[data-add]').addEventListener('submit', async (event) => {
         event.preventDefault();
         const form = new FormData(event.target);
+        // One add at a time: the first add makes the cart, and a second one sent alongside would make another.
+        const button = event.target.querySelector('button');
+        button.disabled = true;
         try {
             const cart = await api('/cart/add-item', { method: 'POST', body: { id: Number(form.get('variation')), quantity: Number(form.get('quantity')) } });
             showCount(cart);
             view.querySelector('[data-message]').innerHTML = notice(`Added to your cart.`, true);
         } catch (error) {
             view.querySelector('[data-message]').innerHTML = notice(error.message);
+        } finally {
+            button.disabled = false;
         }
     });
 }
@@ -89,7 +117,9 @@ function totalsTable(t) {
 }
 
 async function cart() {
+    const gen = routeGen;
     const c = await api('/cart');
+    if (stale(gen)) return;
     showCount(c);
     if (!c.items_count) {
         view.innerHTML = `<h1>Your cart</h1><p>Your cart is empty. <a href="#/">See the products</a>.</p>`;
@@ -121,14 +151,20 @@ function loadStripe() {
         const script = document.createElement('script');
         script.src = 'https://js.stripe.com/v3/';
         script.onload = () => resolve(window.Stripe);
-        script.onerror = () => reject(new Error('Stripe.js did not load.'));
+        script.onerror = () => {
+            stripeJs = null; // let the next try load it again
+            script.remove();
+            reject(new Error('The card form did not load. Check your connection and choose Card again.'));
+        };
         document.head.append(script);
     });
     return stripeJs;
 }
 
 async function checkout() {
+    const gen = routeGen;
     const [c, offer] = await Promise.all([api('/cart'), api('/checkout')]);
+    if (stale(gen)) return;
     if (!c.items_count) {
         location.hash = '#/cart';
         return;
@@ -162,10 +198,18 @@ async function checkout() {
     const sum = view.querySelector('[data-sum]');
     const message = view.querySelector('[data-message]');
     ratesBox.innerHTML = rates(c.shipping);
-    ratesBox.addEventListener('change', async (event) => {
+    let ratePending = null;
+    ratesBox.addEventListener('change', (event) => {
         if (event.target.name !== 'rate') return;
-        const updated = await api('/cart/select-shipping-rate', { method: 'POST', body: { rate_id: event.target.value } });
-        sum.innerHTML = totalsTable(updated.totals);
+        ratePending = api('/cart/select-shipping-rate', { method: 'POST', body: { rate_id: event.target.value } })
+            .then((updated) => { sum.innerHTML = totalsTable(updated.totals); })
+            .catch(async (error) => {
+                message.innerHTML = notice(error.message);
+                // Show the rate the cart really has.
+                const saved = await api('/cart').catch(() => null);
+                if (saved) { ratesBox.innerHTML = rates(saved.shipping); sum.innerHTML = totalsTable(saved.totals); }
+            })
+            .finally(() => { ratePending = null; });
     });
     view.querySelector('[data-address]').addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -184,13 +228,18 @@ async function checkout() {
     let placed = null; // the order placed on the first try, so a declined card can be tried again without a second order
     const payForm = view.querySelector('[data-pay]');
     const cardBox = view.querySelector('[data-card]');
+    let cardReady = null;
     const choose = async (method) => {
         cardBox.hidden = method !== 'stripe';
         if (method === 'stripe' && !card) {
-            const key = offer.payment_methods.find((m) => m.id === 'stripe')?.publishable_key;
-            stripe = (await loadStripe())(key);
-            card = stripe.elements().create('card');
-            card.mount('#card');
+            // One card form however often this is asked for while Stripe.js loads.
+            cardReady ??= (async () => {
+                const key = offer.payment_methods.find((m) => m.id === 'stripe')?.publishable_key;
+                stripe = (await loadStripe())(key);
+                card = stripe.elements().create('card');
+                card.mount('#card');
+            })().catch((error) => { cardReady = null; throw error; });
+            await cardReady;
         }
     };
     payForm.addEventListener('change', (event) => {
@@ -209,7 +258,11 @@ async function checkout() {
         button.disabled = true;
         message.innerHTML = '';
         try {
+            await ratePending; // the order is placed with the rate the cart holds, so let a change finish first
             const method = new FormData(payForm).get('method');
+            if (method === 'stripe' && !card) {
+                await choose('stripe'); // the card form may still be loading
+            }
             const phone = view.querySelector('#billing_phone').value;
             let order = placed;
             if (!order) {
@@ -221,6 +274,16 @@ async function checkout() {
                     else throw error;
                 }
                 placed = order;
+            }
+            if (order.payment?.type === 'redirect' && order.payment.url) {
+                // Stripe's own payment page; it returns the shopper to the shop's receipt page, so keep the cart token.
+                location.href = order.payment.url;
+                return;
+            }
+            if (order.payment_method === 'stripe' && !order.paid && order.payment?.type !== 'stripe') {
+                // Read back, but the payment step could not be fetched again: keep the cart token and let them retry.
+                placed = null;
+                throw new Error('Your order is saved but its payment could not be continued. Try Place order again in a moment.');
             }
             if (order.payment?.type === 'stripe') {
                 const confirm = order.payment.intent_type === 'setup' ? stripe.confirmCardSetup : stripe.confirmCardPayment;
@@ -238,7 +301,9 @@ async function checkout() {
 }
 
 async function thanks(id, key) {
+    const gen = routeGen;
     const order = await api(`/order?order=${encodeURIComponent(id)}&key=${encodeURIComponent(key)}`);
+    if (stale(gen)) return;
     showCount(null);
     view.innerHTML = `<article class="card" data-order="${esc(order.id)}">
         <h1>Thank you!</h1>
@@ -249,6 +314,7 @@ async function thanks(id, key) {
 }
 
 async function account() {
+    const gen = routeGen;
     if (!store.customer) {
         view.innerHTML = `<form data-sign-in class="card" style="max-width:420px">
             <h1>Sign in</h1>
@@ -280,6 +346,7 @@ async function account() {
     }
     try {
         const answer = await api('/customer/orders', { customer: true });
+        if (stale(gen)) return;
         const orders = answer?.orders?.data || [];
         view.innerHTML = `<h1>Your orders</h1>
             <table data-orders><thead><tr><th>Order</th><th>Status</th><th class="num">Total</th></tr></thead><tbody>
@@ -301,6 +368,7 @@ async function account() {
 }
 
 async function route() {
+    const gen = ++routeGen;
     const [, page, ...rest] = location.hash.replace(/^#/, '').split('/');
     try {
         if (page === 'product') await product(decodeURIComponent(rest[0]));
@@ -310,7 +378,7 @@ async function route() {
         else if (page === 'account') await account();
         else await products();
     } catch (error) {
-        view.innerHTML = notice(`Something went wrong: ${error.message}`);
+        if (!stale(gen)) view.innerHTML = notice(`Something went wrong: ${error.message}`);
     }
 }
 

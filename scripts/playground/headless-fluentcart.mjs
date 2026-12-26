@@ -14,7 +14,9 @@
 //   npm run headless-fluentcart     # results in shots/headless-fluentcart/results.json
 //
 // Needs packages/anypress-client/vendor and packages/headless-fluentcart/vendor (composer install in each), an
-// anypress-api checkout next to this repository (or ANYPRESS_API_DIR), and network access to downloads.wordpress.org.
+// anypress-api checkout next to this repository (or ANYPRESS_API_DIR), network access to downloads.wordpress.org, and
+// Playwright with Chromium on the machine, as for the other browser tests (`npm install --no-save playwright` and
+// `npx playwright install chromium` in scripts/playground; CI does the same).
 // FluentCart is the store template's pinned version unless FLUENT_CART is set.
 
 import { randomBytes } from 'node:crypto';
@@ -694,7 +696,7 @@ try {
         await shot('account');
         await page.click('[data-sign-out]');
         await page.waitForSelector('[data-sign-in]');
-        check('signing out in the shop ends the account view', (await page.evaluate(() => localStorage.getItem('hfc-customer'))) === null);
+        check('signing out in the shop ends the account view', (await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('hfc-customer')).length)) === 0);
 
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(shopUrl);
