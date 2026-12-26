@@ -55,6 +55,6 @@
     "headless-fluentcart": "node headless-fluentcart.mjs"
   },
   "dependencies": {
-    "@wp-playground/cli": "3.1.68"
+    "@wp-playground/cli": "3.1.72"
   }
 }

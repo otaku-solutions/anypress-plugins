@@ -18,13 +18,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const API = process.env.ANYPRESS_API_DIR || resolve(ROOT, '../waas-provisioning-api');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9412);
 const SITE = `http://127.0.0.1:${PORT}`;
@@ -54,7 +54,7 @@ const blueprint = {
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
     php: PHP,
     port: PORT,
     blueprint,
