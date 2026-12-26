@@ -432,9 +432,12 @@ async function account() {
             ${orders.map((o) => `<tr data-order="${esc(o.uuid)}"><td>${esc(o.invoice_no || o.receipt_number || o.uuid)}</td><td>${esc(o.payment_status || o.status)}</td><td class="num">${money(o.total_amount, o.currency)}</td></tr>`).join('') || '<tr><td colspan="3">No orders yet.</td></tr>'}
             </tbody></table><p><button class="quiet" data-sign-out>Sign out</button></p>`;
         view.querySelector('[data-sign-out]').addEventListener('click', async () => {
-            await api('/customer/sign-out', { method: 'POST', customer: true }).catch(() => null);
+            const told = await api('/customer/sign-out', { method: 'POST', customer: true }).then(() => true, () => false);
             store.customer = '';
-            if (!stale(gen)) account();
+            if (stale(gen)) return;
+            await account();
+            // Signed out here either way; say so when the store could not end the sign-in itself.
+            if (!told && !stale(gen)) view.querySelector('[data-message]').innerHTML = notice('Signed out on this device. The store could not be reached, so its sign-in ends when it expires.');
         });
     } catch (error) {
         if (error.status === 401) {
