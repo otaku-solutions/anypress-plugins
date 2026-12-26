@@ -171,7 +171,8 @@ async function checkout() {
         const order = store.cart ? await api('/checkout/order').catch(() => null) : null;
         if (stale(gen)) return;
         if (order?.id) {
-            store.cart = '';
+            // An unpaid card order keeps the cart token: the thank-you page finishes its payment.
+            if (order.paid || order.payment_method !== 'stripe') store.cart = '';
             location.hash = `#/thanks/${encodeURIComponent(order.id)}/${encodeURIComponent(order.key)}`;
         } else {
             location.hash = '#/cart';
@@ -346,6 +347,39 @@ async function thanks(id, key) {
         <table>${order.items.map((i) => `<tr><td>${esc(i.name)} <span class="muted">${esc(i.variation)}</span> × ${i.quantity}</td><td class="num">${money(i.total, order.totals.currency)}</td></tr>`).join('')}</table>
         ${totalsTable(order.totals)}
     </article>`;
+    if (!order.paid && order.payment_method === 'stripe' && store.cart) await finishPayment(gen);
+}
+
+// A card order left unpaid (the shopper went away before paying): read its payment step
+// back with the cart token and let them pay here.
+async function finishPayment(gen) {
+    const placed = await api('/checkout/order').catch(() => null);
+    if (stale(gen) || placed?.payment?.type !== 'stripe') return;
+    view.insertAdjacentHTML('beforeend', `<form data-pay-again class="card">
+        <h2>Finish paying</h2><label>Card</label><div class="stripe-card" id="card"></div>
+        <p><button type="submit" data-pay-button>Pay now</button></p><div data-message></div></form>`);
+    const stripe = (await loadStripe())(placed.payment.publishable_key);
+    if (stale(gen)) return;
+    const card = stripe.elements().create('card');
+    card.mount('#card');
+    const form = view.querySelector('[data-pay-again]');
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = form.querySelector('button');
+        button.disabled = true;
+        try {
+            const confirm = placed.payment.intent_type === 'setup' ? stripe.confirmCardSetup : stripe.confirmCardPayment;
+            const result = await confirm.call(stripe, placed.payment.client_secret, { payment_method: { card } });
+            if (result.error) throw new Error(result.error.message);
+            await api('/checkout/confirm', { method: 'POST', body: { order: placed.id, key: placed.key, intent_id: placed.payment.intent_id } });
+            store.cart = '';
+            if (!stale(gen)) route();
+        } catch (error) {
+            if (stale(gen)) return;
+            form.querySelector('[data-message]').innerHTML = notice(error.message);
+            button.disabled = false;
+        }
+    });
 }
 
 async function account() {
