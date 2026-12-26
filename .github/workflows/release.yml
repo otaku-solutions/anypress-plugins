@@ -31,10 +31,6 @@ on:
         description: 'Publish the tag (it must already exist on main); false is a dry run'
         type: boolean
         default: false
-    outputs:
-      version:
-        description: 'The version released, like 0.5.0'
-        value: ${{ jobs.release.outputs.version }}
 
 permissions:
   contents: read
@@ -48,8 +44,9 @@ jobs:
   release:
     name: ${{ inputs.tag || github.ref_name }}${{ github.event_name != 'push' && !inputs.publish && ' (dry run)' || '' }}
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.tag.outputs.version }}
+    permissions:
+      # The GitHub release for Headless FluentCart.
+      contents: write
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       DRY_RUN: ${{ github.event_name != 'push' && !inputs.publish }}
@@ -144,3 +141,15 @@ jobs:
           AWS_REQUEST_CHECKSUM_CALCULATION: when_required
           AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
         run: scripts/release/publish.sh ${{ steps.tag.outputs.package }} dist
+
+      - name: GitHub release
+        # Headless FluentCart goes on other people's shops and has no update channel: a stable release is also a
+        # GitHub release with the zip, from a pushed tag or from "Tag and release plugin" alike.
+        if: env.DRY_RUN != 'true' && steps.tag.outputs.package == 'headless-fluentcart' && !contains(steps.tag.outputs.version, '-beta')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          (cd dist && sha256sum headless-fluentcart.zip > SHA256SUMS)
+          gh release create "$TAG" dist/headless-fluentcart.zip dist/SHA256SUMS -R "$GITHUB_REPOSITORY" \
+            --title "Headless FluentCart $VERSION" --notes-file "$RUNNER_TEMP/changelog" --verify-tag

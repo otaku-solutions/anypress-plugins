@@ -79,26 +79,3 @@ jobs:
       tag: ${{ inputs.tag }}
       dry-run: false
     secrets: inherit
-
-  github-release:
-    # Headless FluentCart goes on other people's shops: stable releases are also a GitHub release with the zip.
-    needs: release
-    if: startsWith(inputs.tag, 'headless-fluentcart-v') && !contains(inputs.tag, '-beta')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Get the build
-        uses: actions/download-artifact@v8
-        with:
-          name: headless-fluentcart-${{ needs.release.outputs.version }}
-          path: dist
-
-      - name: Create the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          NOTES: ${{ inputs.notes }}
-          VERSION: ${{ needs.release.outputs.version }}
-        run: |
-          (cd dist && sha256sum headless-fluentcart.zip > SHA256SUMS)
-          gh release create "$TAG" dist/headless-fluentcart.zip dist/SHA256SUMS -R "$GITHUB_REPOSITORY" \
-            --title "Headless FluentCart $VERSION" --notes "$NOTES" --verify-tag

@@ -49,11 +49,11 @@ const order = await call('/checkout', { method: 'POST', body: JSON.stringify({ p
 
 Things to get right:
 
-- Keep the `Cart-Token` in the browser (local storage) and send it on every cart and checkout call. When a call answers 404 for the cart, it has become an order or expired: forget the token and start a new cart.
+- Keep the `Cart-Token` in the browser (local storage) and send it on every cart and checkout call. When a cart call answers 404, the cart has become an order or expired: first ask `GET /checkout/order` with the same token, and go to that order if it answers one; only then forget the token and start a new cart.
 - Show the totals the cart answers. Don't add up prices in the front end: FluentCart works out coupons, tax and shipping.
-- After `POST /checkout`, forget the cart token only once you have the order. If the answer never arrives, `GET /checkout/order` with the same token gives the order back, so a shopper is never charged twice.
+- After `POST /checkout`, keep the cart token until the order is paid (or, for Cash on Delivery, until you have the order). If the answer never arrives, or the shopper reloads before Stripe.js has confirmed the payment, `GET /checkout/order` with the same token gives the order back with its payment step, so a shopper is never charged twice.
 - With Stripe, load Stripe.js with the `publishable_key` from `GET /checkout`, confirm the payment the order answers, then call `POST /checkout/confirm`.
-- Answer every webhook with 2xx quickly, check its signature, and skip a `Headless-FluentCart-Delivery` you have already handled.
+- For each webhook, check its signature, save it (or queue it) where it can't be lost, and only then answer 2xx; answer an error when saving fails, so the shop tries again. Skip a `Headless-FluentCart-Delivery` you have already handled.
 
 ## Routes
 
