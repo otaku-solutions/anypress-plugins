@@ -109,12 +109,40 @@ class CleanAdminTest extends TestCase
 
     public function test_menu_titles_that_sell(): void
     {
-        foreach (['Upgrade to Pro', 'Try GamiPress! New', 'Licenses', 'Add-ons', 'Addons', 'Go Pro'] as $title) {
+        foreach (['Upgrade to Pro', 'Try GamiPress! New', 'Add-ons', 'Addons', 'Go Pro'] as $title) {
             $this->assertMatchesRegularExpression(CleanAdmin::UPSELL_MENU, $title, $title);
         }
-        foreach (['Settings', 'Integrations', 'Automations', 'Reports', 'Tools', 'Entries'] as $title) {
+        // Owners add their own Pro licences, so a Licenses page stays.
+        foreach (['Settings', 'Integrations', 'Automations', 'Reports', 'Tools', 'Entries', 'Licenses', 'License'] as $title) {
             $this->assertDoesNotMatchRegularExpression(CleanAdmin::UPSELL_MENU, $title, $title);
         }
+    }
+
+    public function test_fluentcrm_tutorials_and_review_box_are_off(): void
+    {
+        (new CleanAdmin())->hooks();
+        $this->assertNotFalse(has_filter('fluent_crm/show_docs', '__return_false'));
+        $this->assertNotFalse(has_filter('fluent_crm/show_review_widget', '__return_false'));
+    }
+
+    public function test_fluenthub_sidebar_loses_addons_and_help(): void
+    {
+        $apps = (new CleanAdmin())->tidy_hub_apps([
+            'fluentcrm-admin' => ['title' => 'CRM', 'items' => [
+                'dashboard' => ['title' => 'Dashboard', 'url' => '#/'],
+                'settings' => ['title' => 'Settings', 'url' => '#/settings', 'sub_menu' => [
+                    'general' => ['title' => 'General', 'url' => '#/settings'],
+                    'license' => ['title' => 'License', 'url' => '#/settings/license'],
+                    'docs' => ['title' => 'Documentation', 'url' => '#/documentation'],
+                ]],
+                'add-ons' => ['title' => 'Addons', 'url' => '#/add-ons'],
+                'help' => ['title' => 'Help', 'url' => '#/documentation'],
+            ]],
+            'fluent-toolkit-settings' => ['disabled' => true, 'title' => 'FluentHub'],
+        ]);
+        $this->assertSame(['dashboard', 'settings'], array_keys($apps['fluentcrm-admin']['items']));
+        $this->assertSame(['general', 'license'], array_keys($apps['fluentcrm-admin']['items']['settings']['sub_menu']));
+        $this->assertSame(['disabled' => true, 'title' => 'FluentHub'], $apps['fluent-toolkit-settings']);
     }
 
     public function test_help_menu_titles(): void

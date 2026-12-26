@@ -16,7 +16,7 @@ namespace AnyPressClient\Features;
 class CleanAdmin
 {
     /** Submenu titles that sell something rather than do something. */
-    public const UPSELL_MENU = '/\b(upgrade|go pro|get pro|pro features|premium|pricing|licen[cs]es?|add-?ons|extensions|try [a-z]+!?|[a-z]+ sale|deals?)\b/i';
+    public const UPSELL_MENU = '/\b(upgrade|go pro|get pro|pro features|premium|pricing|add-?ons|extensions|try [a-z]+!?|[a-z]+ sale|deals?)\b/i';
 
     /** An included plugin's own help, support or documentation page: links to its maker's docs and support forum. */
     public const HELP_MENU = '/^\s*(help|support|help\s*(&|&amp;|and)\s*support|get help|documentation|docs)\s*$/i';
@@ -77,6 +77,45 @@ class CleanAdmin
         add_filter('show_advanced_plugins', [$this, 'hide_platform_plugins'], PHP_INT_MAX, 2);
         add_filter('update_footer', '__return_empty_string', PHP_INT_MAX);
         add_action('admin_head', [$this, 'hide_in_page_upsells']);
+        // FluentCRM's own switches for a host with its own help: its Tutorial buttons, docs links and review box.
+        add_filter('fluent_crm/show_docs', '__return_false');
+        add_filter('fluent_crm/show_review_widget', '__return_false');
+        // FluentHub draws its own sidebar from the Fluent plugins' menus, so tidy that one too.
+        add_filter('fluent_toolkit/unified_apps', [$this, 'tidy_hub_apps'], PHP_INT_MAX);
+    }
+
+    /**
+     * FluentHub's sidebar: each Fluent app's items and sub-items lose the ones that sell something or are the
+     * plugin's own help pages, as in the WordPress menu.
+     *
+     * @param mixed $apps
+     * @return mixed
+     */
+    public function tidy_hub_apps($apps)
+    {
+        if (!is_array($apps)) {
+            return $apps;
+        }
+        $drop = static function ($items) use (&$drop) {
+            if (!is_array($items)) {
+                return $items;
+            }
+            foreach ($items as $key => $item) {
+                $title = trim(wp_strip_all_tags((string) ($item['title'] ?? '')));
+                if ($title !== '' && (preg_match(self::UPSELL_MENU, $title) || preg_match(self::HELP_MENU, $title))) {
+                    unset($items[$key]);
+                } elseif (isset($item['sub_menu'])) {
+                    $items[$key]['sub_menu'] = $drop($item['sub_menu']);
+                }
+            }
+            return $items;
+        };
+        foreach ($apps as $slug => $app) {
+            if (is_array($app) && isset($app['items'])) {
+                $apps[$slug]['items'] = $drop($app['items']);
+            }
+        }
+        return $apps;
     }
 
     /** The folders of the plugins any site type turns on (and the MCP Adapter). */
