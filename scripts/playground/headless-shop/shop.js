@@ -52,7 +52,7 @@ async function api(path, { method = 'GET', body, customer = false } = {}) {
 }
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-// Parsed in a separate document that never runs scripts or loads images.
+// Parsed in a separate document that never runs scripts; only the text is kept, nothing is put on the page.
 const text = (html) => new DOMParser().parseFromString(html || '', 'text/html').body.textContent || '';
 const money = (cents, currency = 'USD') => new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD' }).format((cents || 0) / 100);
 
@@ -102,9 +102,9 @@ async function product(slug) {
         try {
             const cart = await api('/cart/add-item', { method: 'POST', body: { id: Number(form.get('variation')), quantity: Number(form.get('quantity')) } });
             showCount(cart);
-            view.querySelector('[data-message]').innerHTML = notice(`Added to your cart.`, true);
+            if (!stale(gen)) view.querySelector('[data-message]').innerHTML = notice(`Added to your cart.`, true);
         } catch (error) {
-            view.querySelector('[data-message]').innerHTML = notice(error.message);
+            if (!stale(gen)) view.querySelector('[data-message]').innerHTML = notice(error.message);
         } finally {
             button.disabled = false;
         }
@@ -277,17 +277,21 @@ async function checkout() {
                 // The order exists already: fetch it again rather than placing a second one.
                 order = await api('/checkout/order');
                 readBack = false;
+                placed = order;
             }
             if (!order) {
                 try {
                     order = await api('/checkout', { method: 'POST', body: { payment_method: method, billing_phone: phone } });
                 } catch (error) {
-                    // The answer was lost on the way: read the order back with the cart token.
-                    if (!error.status || error.status >= 500) order = await api('/checkout/order');
-                    else throw error;
+                    // The answer was lost on the way, or the cart became an order on an earlier visit
+                    // to this page (404): read the order back with the cart token.
+                    if (!error.status || error.status >= 500 || error.status === 404) {
+                        order = await api('/checkout/order').catch(() => { throw error; });
+                    } else throw error;
                 }
                 placed = order;
             }
+            if (stale(gen)) return; // the shopper left; the order stays on the cart token for their next checkout
             if (order.payment?.type === 'redirect' && order.payment.url) {
                 // Stripe's own payment page; it returns the shopper to the shop's receipt page, so keep the cart token.
                 location.href = order.payment.url;
@@ -306,8 +310,10 @@ async function checkout() {
                 order = await api('/checkout/confirm', { method: 'POST', body: { order: order.id, key: order.key, intent_id: order.payment.intent_id } });
             }
             store.cart = '';
+            if (stale(gen)) return;
             location.hash = `#/thanks/${encodeURIComponent(order.id)}/${encodeURIComponent(order.key)}`;
         } catch (error) {
+            if (stale(gen)) return;
             message.innerHTML = notice(error.message);
             button.disabled = false;
             if (!placed && !readBack) lockRates(false); // once the order exists its shipping is fixed
