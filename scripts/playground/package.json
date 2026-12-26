@@ -53,7 +53,8 @@
     "back-office": "node back-office.mjs",
     "staging-api": "node staging-api.mjs",
     "bbpress": "node bbpress.mjs",
-    "headless-fluentcart": "node headless-fluentcart.mjs"
+    "headless-fluentcart": "node headless-fluentcart.mjs",
+    "headless-fluentcart-stripe": "node headless-fluentcart-stripe.mjs"
   },
   "dependencies": {
     "@wp-playground/cli": "3.1.68"
