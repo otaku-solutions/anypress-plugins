@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP_ZIP } from './versions.mjs';
+import { WP, WP_ZIP } from './versions.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -124,7 +124,7 @@ const cli = await runCLI({
     verbosity: 'quiet',
 });
 const base = cli.serverUrl.replace(/\/$/, '');
-console.log(`Playground at ${base}, site type ${SITE_TYPE}, WordPress 7.1.4, PHP 8.3, FluentCart ${FLUENT_CART}`);
+console.log(`Playground at ${base}, site type ${SITE_TYPE}, WordPress ${WP}, PHP 8.3, FluentCart ${FLUENT_CART}`);
 
 // The shop: a loaf in two sizes (physical) and a recipe book (digital), a 10% coupon, US standard and express rates.
 const seed = await php(`

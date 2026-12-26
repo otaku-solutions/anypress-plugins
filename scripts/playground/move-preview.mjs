@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP_ZIP } from './versions.mjs';
+import { WP_OVERRIDE } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -60,7 +60,7 @@ await check('the blueprint is what wordpress.org needs: plugin from wordpress.or
     expect(published.steps.some((s) => s.step === 'runPHP' && s.code.includes('EnrollmentModel::do_enroll')), 'the sample course is made in the blueprint');
 });
 
-const cli = await runCLI({ command: 'server', port: PORT, blueprint, verbosity: 'quiet', wp: WP_ZIP });
+const cli = await runCLI({ command: 'server', port: PORT, blueprint, verbosity: 'quiet', ...(WP_OVERRIDE ? { wp: WP_OVERRIDE } : {}) });
 const base = cli.serverUrl.replace(/\/$/, '');
 
 async function php(code) {

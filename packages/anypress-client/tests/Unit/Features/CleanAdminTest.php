@@ -109,11 +109,75 @@ class CleanAdminTest extends TestCase
 
     public function test_menu_titles_that_sell(): void
     {
-        foreach (['Upgrade to Pro', 'Try GamiPress! New', 'Licenses', 'Add-ons', 'Addons', 'Go Pro'] as $title) {
+        foreach (['Upgrade to Pro', 'Try GamiPress! New', 'Add-ons', 'Addons', 'Go Pro'] as $title) {
             $this->assertMatchesRegularExpression(CleanAdmin::UPSELL_MENU, $title, $title);
         }
-        foreach (['Settings', 'Integrations', 'Automations', 'Reports', 'Tools', 'Entries'] as $title) {
+        // Owners add their own Pro licences, so a Licenses page stays.
+        foreach (['Settings', 'Integrations', 'Automations', 'Reports', 'Tools', 'Entries', 'Licenses', 'License'] as $title) {
             $this->assertDoesNotMatchRegularExpression(CleanAdmin::UPSELL_MENU, $title, $title);
+        }
+    }
+
+    public function test_fluentcrm_tutorials_and_review_box_are_off(): void
+    {
+        (new CleanAdmin())->hooks();
+        $this->assertNotFalse(has_filter('fluent_crm/show_docs', '__return_false'));
+        $this->assertNotFalse(has_filter('fluent_crm/show_review_widget', '__return_false'));
+    }
+
+    public function test_fluenthub_sidebar_loses_addons_and_help(): void
+    {
+        $apps = (new CleanAdmin())->tidy_hub_apps([
+            'fluentcrm-admin' => ['title' => 'CRM', 'items' => [
+                'dashboard' => ['title' => 'Dashboard', 'url' => '#/'],
+                'settings' => ['title' => 'Settings', 'url' => '#/settings', 'sub_menu' => [
+                    'general' => ['title' => 'General', 'url' => '#/settings'],
+                    'license' => ['title' => 'License', 'url' => '#/settings/license'],
+                    'docs' => ['title' => 'Documentation', 'url' => '#/documentation'],
+                ]],
+                'add-ons' => ['title' => 'Addons', 'url' => '#/add-ons'],
+                'help' => ['title' => 'Help', 'url' => '#/documentation'],
+            ]],
+            'fluent-toolkit-settings' => ['disabled' => true, 'title' => 'FluentHub'],
+        ]);
+        $this->assertSame(['dashboard', 'settings'], array_keys($apps['fluentcrm-admin']['items']));
+        $this->assertSame(['general', 'license'], array_keys($apps['fluentcrm-admin']['items']['settings']['sub_menu']));
+        $this->assertSame(['disabled' => true, 'title' => 'FluentHub'], $apps['fluent-toolkit-settings']);
+    }
+
+    public function test_help_menu_titles(): void
+    {
+        foreach (['Help', 'Support', 'Help & Support', 'Help &amp; Support', 'Get Help', 'Documentation', 'Docs'] as $title) {
+            $this->assertMatchesRegularExpression(CleanAdmin::HELP_MENU, $title, $title);
+        }
+        // Fluent Support's own help desk screens stay.
+        foreach (['Fluent Support', 'Support Tickets', 'Tickets', 'Business Inboxes', 'Help Center', 'Settings'] as $title) {
+            $this->assertDoesNotMatchRegularExpression(CleanAdmin::HELP_MENU, $title, $title);
+        }
+    }
+
+    public function test_pro_banner_wording(): void
+    {
+        $promo = '/' . str_replace('/', '\\/', CleanAdmin::PROMO_TEXT) . '/i';
+        foreach ([
+            'Unlock more with Fluent Forms Pro',
+            'Bookmarking tickets is a pro feature. Please upgrade to Fluent Support Pro to use this feature',
+            'Upgrade to Fluent Support Pro to unlock this report.',
+            'Upgrade to FluentCRM Pro to Get Incoming Webhooks',
+            'Love Ninja Tables? Upgrade to Pro and get more exciting features!',
+            'Unlock Pro Features',
+            'Integrations available in Fluent Forms Pro',
+        ] as $text) {
+            $this->assertMatchesRegularExpression($promo, $text, $text);
+        }
+        // Licence screens, settings and the short tags next to a locked option stay.
+        foreach ([
+            'License', 'Enter your license key', 'Activate License', 'Pro', 'Available in Pro', 'Upgrade to Pro',
+            'Settings', 'Your Bookmarked Tickets', 'Fluent Forms Pro is active', 'Payment Settings',
+            // A whole screen that has a pitch somewhere in it is not the pitch.
+            'Good evening, Welcome back to Fluent SupportResetYour Bookmarked TicketsBookmarking tickets is a pro feature. Please upgrade to Fluent Support Pro to use this featureToday\'s Active Tickets By ProductsNo product data availableAgent Performance TodayNo agent performance data available',
+        ] as $text) {
+            $this->assertDoesNotMatchRegularExpression($promo, $text, $text);
         }
     }
 }
