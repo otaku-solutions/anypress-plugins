@@ -1266,6 +1266,8 @@ jobs:
     # AnyPress Client's free "Tag Applied" trigger starts the automation once.
     name: anypress-client Back Office on WordPress Playground (back-office)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
