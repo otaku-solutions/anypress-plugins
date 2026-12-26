@@ -24,7 +24,7 @@ import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP, WP_ZIP } from './versions.mjs';
+import { WP, WP_ZIP, CLI } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -74,6 +74,7 @@ const blueprint = {
 const cli = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...CLI,
     php: PHP,
     port: PORT,
     blueprint,

@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP_ZIP } from './versions.mjs';
+import { WP_ZIP, CLI } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const API = resolve(process.env.API || resolve(HERE, '../../../waas-provisioning-api'));
@@ -48,6 +48,7 @@ const literal = (file, name) => ({ resource: 'literal', name, contents: readFile
 const cli = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...CLI,
     php: '8.3',
     port: PORT,
     blueprint: {

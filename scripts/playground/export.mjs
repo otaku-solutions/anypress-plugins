@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP, WP_ZIP } from './versions.mjs';
+import { WP, WP_ZIP, CLI } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const PLUGIN = resolve(ROOT, 'packages/anypress-export');
@@ -160,6 +160,7 @@ fclose($fh);
 const cli = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...CLI,
     php: PHP,
     port: PORT,
     blueprint,

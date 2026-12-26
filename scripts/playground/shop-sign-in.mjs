@@ -17,7 +17,7 @@ import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP_ZIP } from './versions.mjs';
+import { WP_ZIP, CLI } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -46,6 +46,7 @@ const theme = { step: 'installTheme', themeData: literal(resolve(HERE, 'preview-
 const shop = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...CLI,
     php: '8.3',
     port: SHOP_PORT,
     blueprint: {
@@ -68,6 +69,7 @@ const shop = await runCLI({
 const community = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...CLI,
     php: '8.3',
     port: COMMUNITY_PORT,
     blueprint: {

@@ -23,7 +23,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP, WP_ZIP } from './versions.mjs';
+import { WP, WP_ZIP, CLI } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
@@ -107,6 +107,7 @@ const cli = await runCLI({
     // The release zip from wordpress.org, as the store template's build uses (Playground's default mirror isn't
     // reachable from every network).
     wp: WP_ZIP,
+    ...CLI,
     php: PHP,
     port: PORT,
     blueprint,
@@ -198,6 +199,16 @@ function expectStatus(res, status) {
 
 let pageId;
 let firstRevision;
+
+await check("PHP runs with a store's limits (versions.mjs CLI)", async () => {
+    const out = await cli.playground.run({
+        code: `<?php echo json_encode(array_map('ini_get', ['memory_limit' => 'memory_limit', 'upload_max_filesize' => 'upload_max_filesize', 'post_max_size' => 'post_max_size', 'max_execution_time' => 'max_execution_time']));`,
+    });
+    const ini = JSON.parse(out.text);
+    // A store's values (anypress-api src/provisioner/coolify/compose.ts), not Playground's 2000M and no time limit.
+    const store = { memory_limit: '256M', upload_max_filesize: '64M', post_max_size: '64M', max_execution_time: '120' };
+    expect(JSON.stringify(ini) === JSON.stringify(store), `php.ini: ${out.text}`);
+});
 
 await check('unsigned requests are refused', async () => {
     const res = await site('GET', '', undefined, { sign: false });

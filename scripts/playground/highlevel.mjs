@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP_ZIP } from './versions.mjs';
+import { WP_ZIP, CLI } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -27,6 +27,7 @@ const SITE_KEY = randomBytes(24).toString('hex');
 const cli = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...CLI,
     php: '8.3',
     port: Number(process.env.PLAYGROUND_PORT || 9431),
     blueprint: {

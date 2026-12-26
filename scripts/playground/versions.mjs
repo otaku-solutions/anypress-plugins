@@ -3,3 +3,19 @@
 export const WP = process.env.PLAYGROUND_WP || '7.1.5';
 // From wordpress.org: Playground's own download host for a bare version isn't reachable everywhere.
 export const WP_ZIP = `https://wordpress.org/wordpress-${WP}.zip`;
+
+// PHP as a store runs it (anypress-api src/provisioner/coolify/compose.ts, phpIni): Playground's own php.ini takes
+// 2 GB uploads and has no time limit, so a move or import that only works past a store's limits would pass here.
+// Spread into every runCLI. PLAYGROUND_PROFILE=<folder> also turns on Xdebug's profiler and leaves a cachegrind file
+// per request in that folder (open it in KCachegrind, QCachegrind or PhpStorm).
+const PROFILE = process.env.PLAYGROUND_PROFILE;
+export const CLI = {
+    'php-ini': {
+        memory_limit: '256M',
+        upload_max_filesize: '64M',
+        post_max_size: '64M',
+        max_execution_time: '120',
+        ...(PROFILE ? { 'xdebug.mode': 'profile', 'xdebug.start_with_request': 'yes', 'xdebug.output_dir': '/profiles', 'xdebug.profiler_output_name': 'cachegrind.out.%t.%R' } : {}),
+    },
+    ...(PROFILE ? { xdebug: true, 'mount-before-install': [{ hostPath: PROFILE, vfsPath: '/profiles' }] } : {}),
+};
