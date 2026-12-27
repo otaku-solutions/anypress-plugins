@@ -155,6 +155,7 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
         $this->stubDnsOptions([]);
         $this->api->allows('get_mail_domain')->andThrow(new \Exception('Failed: 404 - {}'));
         $this->api->allows('domain_connect')->andThrow(new \Exception('Failed: 404 - {}'));
+        $this->api->allows('domain_setup')->andThrow(new \Exception('Failed: 400 - {}'));
         Functions\when('esc_attr')->alias(fn ($v) => htmlspecialchars($v, ENT_QUOTES));
         Functions\expect('wp_nonce_field')
             ->once()
@@ -276,9 +277,13 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
         ])));
         $this->api->allows('domain_connect')->with('ext-123', 'mail.example.com', 'email')
             ->andReturn((object) ['dnsProvider' => 'Example DNS', 'supported' => true, 'url' => 'https://connect.dns.example/apply?domain=example.com']);
+        $this->api->allows('domain_setup')->with('ext-123', 'mail.example.com')
+            ->andReturn($this->domainSetup(['dnsHost' => ['name' => 'Wix', 'nameservers' => ['ns1.wix.com', 'ns2.wix.com']]]));
         $this->stubMailRender();
 
         $html = $this->renderMailSender();
+
+        $this->assertStringContainsString('Wix runs the DNS for this domain.', $html);
 
         $this->assertStringContainsString('href="https://connect.dns.example/apply?domain=example.com"', $html);
         $this->assertStringContainsString('Connect automatically at Example DNS', $html);
@@ -332,6 +337,103 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
         $this->assertStringContainsString('One-click setup is off for this domain.', $html);
         $this->assertStringContainsString('already has a different email signing (DKIM) key. Replace it &lt;by hand&gt;.', $html);
         $this->assertStringNotContainsString('<a ', $html);
+    }
+
+    public function test_card_names_the_dns_host_and_lists_records_to_delete_and_add(): void
+    {
+        // Bought at one registrar, DNS at Wix, still pointing at the old site.
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->with('ext-123', 'example.org')->andReturn($this->domainSetup([
+            'currentAddresses' => ['185.230.63.107', '203.0.113.10'],
+            'dnsHost' => ['name' => 'Wix', 'nameservers' => ['ns1.wix.com', 'ns2.wix.com']],
+        ]));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('Not connected yet', $html);
+        $this->assertStringContainsString('Wix runs the DNS for this domain (nameservers ns1.wix.com, ns2.wix.com)', $html);
+        $this->assertStringContainsString('Delete these records.', $html);
+        $this->assertStringContainsString('<b>A</b><span>Name</span><code>@</code><span>Value</span><code>185.230.63.107</code>', $html);
+        $this->assertStringContainsString('Add these records:', $html);
+        $this->assertSame(1, substr_count($html, '<code>203.0.113.10</code>'), 'the store address is to add, not to delete');
+        $this->assertStringNotContainsString('Connected</span>', $html);
+    }
+
+    public function test_card_says_connected_once_the_domain_points_here(): void
+    {
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup(['currentAddresses' => ['203.0.113.10'], 'pointsHere' => true]));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('<span class="anypress-acct-status is-ready"><i></i>Connected</span> example.org points to your website.', $html);
+        $this->assertStringNotContainsString('Add these records', $html);
+        $this->assertStringNotContainsString('Choose Use this domain', $html);
+    }
+
+    public function test_check_shows_a_new_domain_without_moving_the_website(): void
+    {
+        $_POST = ['domain_name' => 'New.Example.org', 'domain_action' => 'check', 'anypress_domain_nonce' => 'good'];
+        $this->api->shouldNotReceive('add_tenant_domain');
+        $this->api->allows('domain_setup')->with('ext-123', 'new.example.org')->andReturn($this->domainSetup([
+            'dnsHost' => null,
+            'connect' => ['dnsProvider' => 'Cloudflare', 'supported' => true, 'url' => 'https://dash.cloudflare.example/apply'],
+        ]));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertDomainUnchanged();
+        $this->assertStringContainsString('Open the DNS settings for new.example.org where its DNS is managed.', $html);
+        $this->assertStringContainsString('href="https://dash.cloudflare.example/apply"', $html);
+        $this->assertStringNotContainsString('Delete these records', $html);
+        $this->assertStringContainsString('value="new.example.org"', $html);
+    }
+
+    public function test_a_domain_that_cannot_be_used_shows_the_api_reason(): void
+    {
+        $_POST = ['domain_name' => 'taken.example.org', 'domain_action' => 'check', 'anypress_domain_nonce' => 'good'];
+        $this->api->allows('domain_setup')->andThrow(new \Exception('Failed: 400 - {"statusCode":400,"message":"taken.example.org is used by another store"}'));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('taken.example.org is used by another store', $html);
+        $this->assertStringContainsString('For a domain like example.com', $html);
+    }
+
+    public function test_card_falls_back_to_the_general_records_when_the_api_is_down(): void
+    {
+        $this->api->allows('domain_setup')->andThrow(new \Exception('Failed: 503 - down'));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('For a domain like example.com', $html);
+        $this->assertStringContainsString('<code>203.0.113.10</code>', $html);
+    }
+
+    private function renderDomainCard(): string
+    {
+        $this->stubDnsOptions(['anypress_dns_a_records' => '203.0.113.10']);
+        $this->api->allows('get_mail_domain')->andThrow(new \Exception('Failed: 404 - {}'));
+        Functions\when('esc_attr')->alias(fn ($v) => htmlspecialchars($v, ENT_QUOTES));
+        Functions\when('esc_url')->alias(fn ($v) => htmlspecialchars($v, ENT_QUOTES));
+        Functions\when('sanitize_key')->alias(fn ($v) => strtolower(preg_replace('/[^a-z0-9_\-]/i', '', $v)));
+        Functions\when('wp_nonce_field')->justReturn('');
+        ob_start();
+        $this->settings->render_edit_domain(self::SUBSCRIPTION_ID);
+        return ob_get_clean();
+    }
+
+    /** An API domain-setup answer for example.org pointing nowhere yet, with $over replacing its fields. */
+    private function domainSetup(array $over): object
+    {
+        return json_decode(json_encode(array_merge([
+            'domainName' => 'example.org',
+            'records' => [['type' => 'A', 'name' => '@', 'host' => 'example.org', 'value' => '203.0.113.10']],
+            'currentAddresses' => [],
+            'pointsHere' => false,
+            'connect' => null,
+            'dnsHost' => ['name' => 'Example DNS', 'nameservers' => ['ns1.dns.example']],
+        ], $over)));
     }
 
     private function stubMailRender(): void

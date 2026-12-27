@@ -20,6 +20,18 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
         ]];
     } elseif ($path === '/v1/tenants/domains/buy') {
         $body = ['domainName' => 'mybakery.com', 'status' => 'registering', 'paidBy' => 'storefront'];
+    } elseif ($path === '/v1/tenants/domain-setup') {
+        // mybakery.org: DNS at Wix, still pointing at the old site. ready.example: already pointing here.
+        parse_str((string) wp_parse_url($url, PHP_URL_QUERY), $query);
+        $ready = ($query['domainName'] ?? '') === 'ready.example';
+        $body = [
+            'domainName' => $query['domainName'] ?? '',
+            'records' => [['type' => 'A', 'name' => '@', 'host' => $query['domainName'] ?? '', 'value' => '203.0.113.10']],
+            'currentAddresses' => $ready ? ['203.0.113.10'] : ['185.230.63.107'],
+            'pointsHere' => $ready,
+            'connect' => null,
+            'dnsHost' => ['name' => 'Wix', 'nameservers' => ['ns1.wix.com', 'ns2.wix.com']],
+        ];
     } elseif ($path === '/v1/tenants/domains/bought/renew') {
         $body = ['domainName' => 'mybakery.com', 'status' => 'active'];
     }
