@@ -23,9 +23,9 @@ use WP_Error;
 final class CheckoutService
 {
     /**
-     * Payment methods an outside site can finish without FluentCart's checkout page. Others come later.
+     * Payment methods an outside site can finish without FluentCart's checkout page. Others are added on request.
      */
-    public const SUPPORTED_METHODS = ['offline_payment', 'stripe', 'paypal'];
+    public const SUPPORTED_METHODS = ['offline_payment', 'stripe', 'paypal', ManagedPayments::METHOD];
 
     /**
      * The payment methods FluentCart offers for this cart that work headless.
@@ -122,6 +122,9 @@ final class CheckoutService
         if ($order->payment_method === 'paypal' && !in_array($order->payment_status, [Status::PAYMENT_PAID, Status::PAYMENT_AUTHORIZED], true)) {
             return PayPalPayments::nextStep($order, $gateway);
         }
+        if ($order->payment_method === ManagedPayments::METHOD) {
+            return ManagedPayments::nextStep($order, $gateway);
+        }
         return StripePayments::nextStep($order, $gateway);
     }
 
@@ -132,6 +135,9 @@ final class CheckoutService
      */
     public static function resumeStep(Order $order): array
     {
+        if ($order->payment_method === ManagedPayments::METHOD) {
+            return ManagedPayments::resumeStep($order);
+        }
         return $order->payment_method === 'paypal' ? PayPalPayments::resumeStep($order) : StripePayments::resumeStep($order);
     }
 
