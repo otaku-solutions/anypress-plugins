@@ -26,6 +26,10 @@ if (!$keys && $slug === 'headless-fluentcart') {
     // Headless FluentCart checks its updates itself, against its own copy of the keys.
     require dirname(__DIR__, 2) . '/packages/headless-fluentcart/src/Updates.php';
     $keys = \HeadlessFluentCart\Updates::PUBLIC_KEYS;
+    if (!$keys) {
+        fwrite(STDERR, "Updates::PUBLIC_KEYS is empty: add the release public key to packages/headless-fluentcart/src/Updates.php first.\n");
+        exit(1);
+    }
 }
 if (!$keys) {
     $keys = Updater::PUBLIC_KEYS;
