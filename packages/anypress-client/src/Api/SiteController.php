@@ -29,6 +29,7 @@ class SiteController
     use SiteLibraryRoutes;
     use SiteLanguageRoutes;
     use SiteUserRoutes;
+    use SiteRedirectRoutes;
 
     public const ROUTE = '/site';
     private const ID = '(?P<id>\d+)';
@@ -76,6 +77,8 @@ class SiteController
             ['/business', WP_REST_Server::EDITABLE, 'update_business'],
             ['/business/undo', WP_REST_Server::CREATABLE, 'undo_business'],
             ['/users', WP_REST_Server::CREATABLE, 'invite_user'],
+            ['/redirects', WP_REST_Server::READABLE, 'list_redirects'],
+            ['/redirects', WP_REST_Server::CREATABLE, 'add_redirects'],
         ];
         foreach ($routes as [$path, $methods, $callback]) {
             register_rest_route(PluginBootstrap::API_V1_NAMESPACE, self::ROUTE . $path, [

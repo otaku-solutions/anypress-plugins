@@ -39,6 +39,8 @@ const BLOCKS = resolve(ROOT, 'scripts/playground/preview-zips/anypress-blocks.zi
 const MCP_ADAPTER = 'https://downloads.wordpress.org/plugin/mcp-adapter.0.7.4.zip';
 // AutomatorWP, on every site type: its abilities (create an automation, run actions) are tools of the site's MCP server too.
 const AUTOMATORWP = 'https://downloads.wordpress.org/plugin/automatorwp.6.1.9.zip';
+// Rank Math, on every site type: its Redirections keep a rebuilt site's old addresses working (Api\SiteRedirectRoutes).
+const RANK_MATH = 'https://downloads.wordpress.org/plugin/seo-by-rank-math.1.0.285.zip';
 const STARTER_PAGES_URL =
     'https://raw.githubusercontent.com/otaku-solutions/anypress-api/main/templates/anypress-store/mu-plugins/anypress-patterns.php';
 // A throwaway key for this test site only; real stores get theirs from the API as ANYPRESS_SITE_KEY.
@@ -66,6 +68,9 @@ const blueprint = {
         { step: 'installPlugin', pluginData: { resource: 'literal', name: 'anypress-blocks.zip', contents: readFileSync(BLOCKS) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: MCP_ADAPTER }, options: { activate: false } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: AUTOMATORWP }, options: { activate: true } },
+        { step: 'installPlugin', pluginData: { resource: 'url', url: RANK_MATH }, options: { activate: true } },
+        // As the store template's presets.php: account step skipped and wizard marked done, or Rank Math loads no modules.
+        { step: 'setSiteOptions', options: { rank_math_registration_skip: 1, rank_math_is_configured: 1 } },
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/anypress-patterns.php', data: starterPages },
         // The business details a purchase leaves on a store, with the checkout's optional "what does your business do".
         {
@@ -715,6 +720,48 @@ reset_password($u, 'Sourdough-42-rye');
 $in = wp_authenticate(${JSON.stringify(link[2])}, 'Sourdough-42-rye');
 echo json_encode(is_wp_error($in) ? ['error' => $in->get_error_code()] : ['login' => $in->user_login, 'roles' => $in->roles, 'name' => $in->display_name]);`));
     expect(signedIn.login === 'ana' && signedIn.roles.includes('editor') && signedIn.name === 'Ana Reyes', `sign-in: ${JSON.stringify(signedIn)}`);
+});
+
+await check('redirects: old addresses of a rebuilt site answer 301 to their new pages through Rank Math', async () => {
+    const php = async (code) => {
+        const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; ${code}` });
+        return out.text.slice(out.text.search(/[[{]/));
+    };
+    // Rank Math is on in every store; on Playground it is off by this point (the blueprint's activation doesn't stay), so turn it on.
+    const on = await php(`require_once ABSPATH . 'wp-admin/includes/plugin.php'; $r = activate_plugin('seo-by-rank-math/rank-math.php'); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_message() : null]);`);
+    expect(JSON.parse(on).error === null, `Rank Math on: ${on}`);
+    const made = JSON.parse(await php(`
+\\RankMath\\Helper::update_modules(['redirections' => 'off']);
+$about = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'About', 'post_name' => 'about']);
+$draft = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Team']);
+echo json_encode(['about' => $about, 'draft' => $draft, 'link' => get_permalink($about)]);`));
+    expectStatus(await site('GET', '/redirects', undefined, { sign: false }), 401);
+    expectStatus(await site('GET', '/redirects'), 409);
+    expectStatus(await site('POST', '/redirects', { redirects: [] }), 400);
+    const added = await site('POST', '/redirects', {
+        redirects: [
+            { from: 'https://old-site.example/about-us/', to: made.about },
+            { from: 'services.html?ref=menu', to: '/about/' },
+            { from: '/', to: made.about },
+            { from: '/about', to: made.about },
+            { from: '/team', to: made.draft },
+            { from: '/gone', to: 'https://elsewhere.example/' },
+            { from: '/loop', to: '/loop' },
+        ],
+    });
+    expectStatus(added, 201);
+    expect(added.data.added.map((a) => a.from).join() === '/about-us,/services.html', `added: ${JSON.stringify(added.data)}`);
+    expect(added.data.skipped.length === 5, `skipped: ${JSON.stringify(added.data.skipped)}`);
+    const again = await site('POST', '/redirects', { redirects: [{ from: '/about-us', to: made.about }] });
+    expectStatus(again, 200);
+    expect(/already redirects/.test(again.data.skipped[0]?.reason ?? ''), `again: ${JSON.stringify(again.data)}`);
+    const list = await site('GET', '/redirects');
+    expectStatus(list, 200);
+    expect(list.data.redirects.some((r) => r.from === '/about-us' && r.to === made.link && r.code === 301), `list: ${JSON.stringify(list.data)}`);
+    for (const old of ['/about-us', '/about-us/', '/services.html']) {
+        const res = await fetch(`${base}${old}`, { redirect: 'manual' });
+        expect(res.status === 301 && new URL(res.headers.get('location'), base).pathname === '/about/', `${old}: HTTP ${res.status} to ${res.headers.get('location')}`);
+    }
 });
 
 await check("brand: AnyPress Client by default, the reseller's brand once anypress_brand_name is set", async () => {

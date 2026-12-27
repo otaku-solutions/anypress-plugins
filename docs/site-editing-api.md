@@ -53,6 +53,8 @@ A signature is accepted within 5 minutes of `t`, and each `n` only once. Signed 
 | GET | `/site/products` | The shop's FluentCart products, newest first: id, title, status, link and the address each was added from |
 | POST | `/site/products` | Adds 1 to 20 products `{ products: [{ title, description?, excerpt?, url?, status?, images?, categories?, variants?: [{ title?, sku?, price, compareAtPrice?, available? }] }] }` to FluentCart, as drafts unless `status` is `publish`. Prices are amounts such as `"19.99"`. Up to 10 https photos go into the media library and the product's gallery. A product whose `url` was added before is left as it is. Each result has `status` (`created`, `exists` or `failed` with a `reason`), the product's `id`, `link` and `productStatus` (`draft` or `publish`), and how many `images` came in |
 | POST | `/site/users` | `{ name, email, role }` with role `editor` or `administrator`: a WordPress login for the person (username from the email's name part, at most 60 characters, a number added when taken) and WordPress's own email with a link to set their password. 201 with `id`, `login`, `name`, `email`, `role` and `emailed` (false when WordPress could not send the email); 409 when the email already has a login. The API calls it only from `POST /v1/tenants/invite` (the owner's account page on the shop) and refuses it on its general site route |
+| GET | `/site/redirects` | Rank Math's redirects: `redirects` (`id`, `from` (a path on this site), `match`, `to`, `code`, `hits`) and `count`. 409 when Rank Math or its Redirections module is off |
+| POST | `/site/redirects` | `{ redirects: [{ from, to }] }`, at most 200: `from` is an old page's address (a path, or a full link whose path is used), `to` a published page's id or a path on this site. Each is saved as a 301 through Rank Math's own Redirections (turned on if it is off), so it shows and can be changed or deleted under Rank Math > Redirections. 201 with `added` (`id`, `from`, `to`) and `skipped` (`from`, `reason`): the home page, an address a published page already has, one that already redirects, a page that isn't published, an address outside the site, or a redirect to itself. 200 when nothing was added |
 
 The product routes need FluentCart on the site, and use FluentCart's own importer from its FluentCart Migrator add-on, which stores ship installed but switched off: the add-on's code is loaded for the request only and the add-on stays off.
 
@@ -61,7 +63,7 @@ A section is a top-level block of a page (the whitespace between blocks doesn't 
 ## Safety
 
 - Content goes through WordPress's post HTML filter (`wp_kses_post`), so scripts and event attributes are removed, as for an author without `unfiltered_html`. Style changes go through `WP_Theme_JSON::remove_insecure_properties`.
-- No route runs code, installs plugins or themes, or changes settings outside design and content. The one exception, `/site/users`, adds a person the owner invited.
+- No route runs code, installs plugins or themes, or changes settings outside design and content. The exceptions: `/site/users` adds a person the owner invited, and `/site/redirects` adds redirects in Rank Math.
 - WordPress keeps a revision of every page, header, footer, menu and style change. Before the first change to one that has no revision yet (a page from the template or a new draft), its current state is saved as a revision too, so that first change can be undone.
 
 ## Sign In With Your Website
