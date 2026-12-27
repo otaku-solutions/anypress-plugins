@@ -70,7 +70,8 @@ trait SiteUserRoutes
         $login = $base;
         $n = 2;
         while (username_exists($login)) {
-            $login = $base . $n++;
+            $login = $base . $n;
+            $n++;
         }
 
         return $login;
