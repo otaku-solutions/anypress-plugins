@@ -387,6 +387,19 @@ class ProvisioningApi
             . '&domainName=' . rawurlencode($domain_name) . '&service=' . rawurlencode($service));
     }
 
+    /**
+     * What a domain needs to point at the store ({domainName, records, currentAddresses, pointsHere, connect,
+     * dnsHost}): the records to add, the addresses it has now, whether it already points only here, and who runs
+     * its DNS. Works for a domain the store has or one it may add.
+     *
+     * @throws \Exception
+     */
+    public function domain_setup($external_id, $domain_name)
+    {
+        return $this->httpService->get('/v1/tenants/domain-setup?externalId=' . rawurlencode($external_id)
+            . '&domainName=' . rawurlencode($domain_name));
+    }
+
     public function domain_available($domain)
     {
         $url = '/v1/tenants/domains/available?domain=' . $domain;

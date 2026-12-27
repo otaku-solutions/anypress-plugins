@@ -19,6 +19,8 @@ class UserAccountSubscriptionsSettings
     private ConfigService $config;
     private WebsiteSettings $website_settings;
     private string $domain_error = '';
+    /** The domain the customer last checked or tried to use on this page, to show what it needs. */
+    private string $checked_domain = '';
     private string $mail_error = '';
 
     public function __construct(ProvisioningApi $provisioningApi, ?ConfigService $config = null)
@@ -48,34 +50,47 @@ class UserAccountSubscriptionsSettings
         $nonce_field = wp_nonce_field(self::DOMAIN_NONCE_ACTION . $subscription_id, self::DOMAIN_NONCE_FIELD, true, false);
 
         AccountStyles::print_once();
-        echo '<details class="anypress-acct-panel"' . ($this->domain_error !== '' ? ' open' : '') . '>';
+        echo '<details class="anypress-acct-panel"' . ($this->domain_error !== '' || $this->checked_domain !== '' ? ' open' : '') . '>';
         echo '<summary>' . esc_html__('Use your own domain', 'anypress-host') . ($current !== '' ? ' <small>' . esc_html(sprintf(
             /* translators: %s: the website's current address */
             __('Now: %s', 'anypress-host'),
             $current
         )) . '</small>' : '') . '</summary>';
         echo '<div class="anypress-acct-panel-body">';
-        $has_records = $this->config->get_dns_a_records() || $this->config->get_dns_cname_target() !== '';
-        if ($has_records) {
-            echo '<p class="anypress-acct-step"><b>1.</b> ' . esc_html__('Add these records where you bought your domain (look for its DNS settings).', 'anypress-host') . '</p>';
-        }
-        $this->render_dns_instructions();
         $custom_domain = (string) $commerce->get_subscription_meta($subscription_id, Tenant::DOMAIN_NAME_META);
-        if ($custom_domain !== '') {
-            $this->render_connect_button($subscription_id, $custom_domain, 'website');
+        // After a name that wasn't a domain, show the error, not the website's current domain.
+        $setup_domain = $this->checked_domain !== '' ? $this->checked_domain : ($this->domain_error === '' ? $custom_domain : '');
+        $setup = null;
+        if ($setup_domain !== '') {
+            try {
+                $setup = $this->website_settings->domain_setup($subscription_id, $setup_domain);
+            } catch (WebsiteSettingsError $e) {
+                if ($this->checked_domain !== '' && $this->domain_error === '') {
+                    $this->domain_error = $e->getMessage();
+                }
+            }
         }
-        if ($has_records) {
-            echo '<p class="anypress-acct-step"><b>2.</b> ' . esc_html__('Then type the domain here. New records can take up to an hour to work; if it says they are missing, try again later.', 'anypress-host') . '</p>';
+
+        if ($setup !== null) {
+            $this->render_domain_setup($setup, $setup['domain'] === $custom_domain);
+        } else {
+            $has_records = $this->config->get_dns_a_records() || $this->config->get_dns_cname_target() !== '';
+            if ($has_records) {
+                echo '<p class="anypress-acct-step">' . esc_html__('Type your domain and choose Check it: you will see who runs its DNS and exactly which records to change there.', 'anypress-host') . '</p>';
+            }
+            $this->render_dns_instructions();
         }
         if ($this->domain_error !== '') {
             echo '<p class="woocommerce-error anypress-acct-error">' . esc_html($this->domain_error) . '</p>';
         }
+        $value = $this->checked_domain !== '' ? $this->checked_domain : $current;
         echo '<form method="post" action="" class="anypress-acct-form">'
             . $nonce_field // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() markup.
             . '<label for="domain_name">' . esc_html__('Your domain', 'anypress-host')
-            . ' <input type="text" placeholder="example.com" class="input-text" name="domain_name" id="domain_name" value="' . esc_attr($current) . '">'
+            . ' <input type="text" placeholder="example.com" class="input-text" name="domain_name" id="domain_name" value="' . esc_attr($value) . '">'
             . '</label>'
-            . '<button class="button anypress-acct-btn is-primary fct-btn fct-btn-primary" type="submit">' . esc_html__('Use this domain', 'anypress-host') . '</button>'
+            . '<button class="button anypress-acct-btn fct-btn fct-btn-secondary" type="submit" name="domain_action" value="check">' . esc_html__('Check it', 'anypress-host') . '</button>'
+            . '<button class="button anypress-acct-btn is-primary fct-btn fct-btn-primary" type="submit" name="domain_action" value="use">' . esc_html__('Use this domain', 'anypress-host') . '</button>'
             . '</form>';
         echo '</div></details>';
 
@@ -147,7 +162,17 @@ class UserAccountSubscriptionsSettings
             return;
         }
         if ($status === 'pending') {
-            echo '<p>' . esc_html__('Add these records where you bought your domain (in its DNS settings). They are checked every 10 minutes and your store switches over on its own once they are found. Until then it sends from our address.', 'anypress-host') . '</p>';
+            $dns_host = $this->dns_host_name($subscription_id, (string) $mail_domain->domainName);
+            if ($dns_host !== null) {
+                echo '<p>' . esc_html(sprintf(
+                    /* translators: %s: the domain's DNS host, such as Wix */
+                    __('%s runs the DNS for this domain. Sign in there, open its DNS settings and add these records, even if you bought the domain somewhere else.', 'anypress-host'),
+                    $dns_host
+                )) . '</p>';
+            } else {
+                echo '<p>' . esc_html__('Add these records where the domain\'s DNS is managed.', 'anypress-host') . '</p>';
+            }
+            echo '<p>' . esc_html__('They are checked every 10 minutes and your store switches over on its own once they are found. Until then it sends from our address.', 'anypress-host') . '</p>';
             $this->render_connect_button($subscription_id, (string) $mail_domain->domainName, 'email');
         }
         $records = $mail_domain->records ?? null;
@@ -270,6 +295,9 @@ class UserAccountSubscriptionsSettings
 
     public function handle_update_subscription_domain($subscription_id)
     {
+        // One object renders every website's card on the page: start each card clean.
+        $this->checked_domain = '';
+        $this->domain_error = '';
         if (!isset($_POST['domain_name'])) {
             return;
         }
@@ -286,14 +314,113 @@ class UserAccountSubscriptionsSettings
             return;
         }
 
+        $domain = WebsiteSettings::normalize_domain(sanitize_text_field(wp_unslash($_POST['domain_name'])));
+        $action = isset($_POST['domain_action']) ? sanitize_key(wp_unslash($_POST['domain_action'])) : 'use';
+        if ($action === 'check') {
+            if (!self::is_valid_hostname($domain)) {
+                $this->domain_error = WebsiteSettings::INVALID_DOMAIN_MESSAGE;
+                return;
+            }
+            $this->checked_domain = $domain;
+            return;
+        }
         try {
-            $this->website_settings->change_address($subscription_id, sanitize_text_field(wp_unslash($_POST['domain_name'])));
+            $this->website_settings->change_address($subscription_id, $domain);
         } catch (WebsiteSettingsError $e) {
-            // The form has only ever shown input errors; a failed API call leaves the address as it was.
-            if ($e->is_invalid_input()) {
+            // The address stays as it was. Say why when the customer can fix it (bad input, or the API's own
+            // reason); a failed API call shows nothing, as before.
+            if ($e->is_invalid_input() || $e->get_status() === 400) {
                 $this->domain_error = $e->getMessage();
             }
+            // Show what the domain still needs, unless the name itself was not a domain.
+            if (self::is_valid_hostname($domain)) {
+                $this->checked_domain = $domain;
+            }
         }
+    }
+
+    /**
+     * What one domain needs, from the API: who runs its DNS, the records to delete and to add there (with the
+     * one-click link when the DNS host has one), or that it already points at the website.
+     *
+     * @param array{domain: string, dns_host: string|null, nameservers: string[], points_here: bool, remove: array, add: array, connect_url: string|null, conflict: string|null} $setup
+     * @param bool $in_use whether the website already uses this domain
+     */
+    public function render_domain_setup(array $setup, bool $in_use): void
+    {
+        $domain = $setup['domain'];
+        echo '<div class="anypress-domain-setup">';
+        if ($setup['points_here']) {
+            echo '<p><span class="anypress-acct-status is-ready"><i></i>' . esc_html__('Connected', 'anypress-host') . '</span> ' . esc_html(sprintf(
+                /* translators: %s: the customer's domain */
+                __('%s points to your website.', 'anypress-host'),
+                $domain
+            )) . ($in_use ? '' : ' ' . esc_html__('Choose Use this domain to switch your website to it.', 'anypress-host')) . '</p>';
+            echo '</div>';
+            return;
+        }
+
+        echo '<p><span class="anypress-acct-status is-attention"><i></i>' . esc_html__('Not connected yet', 'anypress-host') . '</span> ' . esc_html(sprintf(
+            /* translators: %s: the customer's domain */
+            __('%s does not point to your website yet.', 'anypress-host'),
+            $domain
+        )) . '</p>';
+        if ($setup['dns_host'] !== null) {
+            echo '<p class="anypress-acct-step"><b>1.</b> ' . esc_html(sprintf(
+                /* translators: 1: the domain's DNS host, such as Wix; 2: its nameservers; 3: the customer's domain */
+                __('%1$s runs the DNS for this domain (nameservers %2$s). Sign in to %1$s and open the DNS settings for %3$s. Make the changes there, even if you bought the domain somewhere else.', 'anypress-host'),
+                $setup['dns_host'],
+                implode(', ', $setup['nameservers']),
+                $domain
+            )) . '</p>';
+        } else {
+            echo '<p class="anypress-acct-step"><b>1.</b> ' . esc_html(sprintf(
+                /* translators: %s: the customer's domain */
+                __('Open the DNS settings for %s where its DNS is managed.', 'anypress-host'),
+                $domain
+            )) . '</p>';
+        }
+        if ($setup['remove']) {
+            echo '<p class="anypress-acct-step"><b>2.</b> ' . esc_html__('Delete these records. They point the domain somewhere else:', 'anypress-host') . '</p>';
+            $this->render_records($setup['remove']);
+        }
+        echo '<p class="anypress-acct-step"><b>' . ($setup['remove'] ? '3.' : '2.') . '</b> ' . esc_html__('Add these records:', 'anypress-host') . '</p>';
+        $this->render_records($setup['add']);
+        if ($setup['conflict'] !== null) {
+            echo '<p class="anypress-dns-conflict"><strong>' . esc_html__('One-click setup is off for this domain.', 'anypress-host') . '</strong> '
+                . esc_html($setup['conflict']) . '</p>';
+        } elseif ($setup['connect_url'] !== null) {
+            echo '<p><a class="button" href="' . esc_url($setup['connect_url']) . '" target="_blank" rel="noopener">'
+                . esc_html(sprintf(
+                    /* translators: %s: the domain's DNS host, such as Cloudflare */
+                    __('Connect automatically at %s', 'anypress-host'),
+                    $setup['dns_host'] ?? __('your DNS host', 'anypress-host')
+                )) . '</a> ' . esc_html__('or make the changes by hand.', 'anypress-host') . '</p>';
+        }
+        echo '<p class="anypress-acct-note">' . esc_html__('Changes can take up to an hour to show. Choose Check it again to see if it is connected.', 'anypress-host') . '</p>';
+        echo '</div>';
+    }
+
+    /** Who runs $domain's DNS, read by the API from its nameservers; null when it can't say. */
+    private function dns_host_name($subscription_id, string $domain): ?string
+    {
+        try {
+            return $this->website_settings->domain_setup($subscription_id, $domain)['dns_host'];
+        } catch (WebsiteSettingsError $e) {
+            return null;
+        }
+    }
+
+    /** @param list<array{type: string, name: string, value: string}> $records */
+    private function render_records(array $records): void
+    {
+        echo '<div class="anypress-acct-records">';
+        foreach ($records as $record) {
+            echo '<div class="anypress-acct-record"><b>' . esc_html($record['type']) . '</b>'
+                . '<span>' . esc_html__('Name', 'anypress-host') . '</span><code>' . esc_html($record['name']) . '</code>'
+                . '<span>' . esc_html__('Value', 'anypress-host') . '</span><code>' . esc_html($record['value']) . '</code></div>';
+        }
+        echo '</div>';
     }
 
     public static function is_valid_hostname(string $domain): bool
