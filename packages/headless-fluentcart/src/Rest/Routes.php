@@ -25,6 +25,7 @@ final class Routes
         CartRoutes::register();
         CheckoutRoutes::register();
         CustomerRoutes::register();
+        ReviewRoutes::register();
     }
 
     /**

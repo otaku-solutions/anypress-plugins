@@ -692,6 +692,52 @@ try {
     const profile = await asCustomer('/customer', buyerToken);
     check('the profile is the signed-in customer', profile.status === 200 && JSON.stringify(profile.json).includes('buyer@anypress.example'), `HTTP ${profile.status}`);
 
+    // The rest of FluentCart's portal: downloads, the profile, saved addresses and product reviews.
+    const asWrite = (path, token, body = {}) => fetch(`${base}/wp-json/fluent-cart/store/v1${path}`, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(token ? { 'Customer-Token': token } : {}) }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, headers: r.headers, json: await r.json().catch(() => null) }));
+    await php(`\\FluentCart\\App\\Models\\ProductDownload::query()->create(['post_id' => ${seed.book.id}, 'product_variation_id' => [], 'download_identifier' => wp_generate_uuid4(), 'title' => 'Recipe Book PDF', 'type' => 'pdf', 'driver' => 'local', 'file_name' => 'recipe-book.pdf', 'file_path' => 'recipe-book.pdf', 'file_url' => '', 'file_size' => 2048, 'settings' => [], 'serial' => 1]); echo json_encode(true);`);
+    const downloads = await asCustomer('/customer/downloads', buyerToken);
+    const downloadsText = JSON.stringify(downloads.json || {});
+    check('the customer\'s downloads list the file they bought, with a signed link', downloads.status === 200 && downloadsText.includes('Recipe Book PDF') && /fluent-cart=download/.test(downloadsText.replace(/\\\//g, '/')), `HTTP ${downloads.status} ${downloadsText.slice(0, 300)}`);
+    const noDownloads = await asCustomer('/customer/downloads');
+    check('downloads need a customer token', noDownloads.status === 401, `HTTP ${noDownloads.status}`);
+
+    const renamed = await asWrite('/customer', buyerToken, { first_name: 'Bonnie', last_name: 'Buyer', email: 'someone-else@anypress.example' });
+    const renamedRow = await php(`$c = \\FluentCart\\App\\Models\\Customer::query()->where('email', 'buyer@anypress.example')->first(); echo json_encode(['first' => $c ? $c->first_name : null, 'last' => $c ? $c->last_name : null, 'moved' => (bool) \\FluentCart\\App\\Models\\Customer::query()->where('email', 'someone-else@anypress.example')->first()]);`);
+    check('the profile takes a new name but keeps the account\'s email', renamed.status === 200 && renamedRow.first === 'Bonnie' && renamedRow.last === 'Buyer' && renamedRow.moved === false, `HTTP ${renamed.status} ${JSON.stringify(renamed.json)} ${JSON.stringify(renamedRow)}`);
+    const address = { type: 'shipping', label: 'Home', name: 'Bonnie Buyer', address_1: '9 Oak Ave', city: 'Fresno', state: 'CA', postcode: '93702', country: 'US' };
+    const addedAddress = await asWrite('/customer/addresses', buyerToken, address);
+    const addressIds = async () => php(`$c = \\FluentCart\\App\\Models\\Customer::query()->where('email', 'buyer@anypress.example')->first(); echo json_encode(\\FluentCart\\App\\Models\\CustomerAddresses::query()->where('customer_id', $c->id)->where('type', 'shipping')->get(['id', 'address_1', 'is_primary', 'label'])->toArray());`);
+    const saved = (await addressIds()).find((a) => a.address_1 === '9 Oak Ave');
+    check('a new shipping address is saved to the customer', addedAddress.status === 200 && !!saved, `HTTP ${addedAddress.status} ${JSON.stringify(addedAddress.json)}`);
+    const edited = await asWrite(`/customer/addresses/${saved?.id}`, buyerToken, { ...address, address_1: '10 Oak Ave' });
+    check('an address can be changed', edited.status === 200 && (await addressIds()).some((a) => a.id === saved?.id && a.address_1 === '10 Oak Ave'), `HTTP ${edited.status} ${JSON.stringify(edited.json)}`);
+    const second = await asWrite('/customer/addresses', buyerToken, { ...address, label: 'Work', address_1: '1 Work Rd' });
+    const work = (await addressIds()).find((a) => a.address_1 === '1 Work Rd');
+    const primary = await asWrite(`/customer/addresses/${work?.id}/primary`, buyerToken, { type: 'shipping' });
+    check('another address can be made the primary one', second.status === 200 && primary.status === 200 && (await addressIds()).some((a) => a.id === work?.id && Number(a.is_primary) === 1), `HTTP ${second.status}/${primary.status} ${JSON.stringify(primary.json)}`);
+    const strangerEdit = await asWrite(`/customer/addresses/${saved?.id}`, '', { ...address, address_1: 'Hijacked' });
+    check('changing an address needs a customer token', strangerEdit.status === 401 && !(await addressIds()).some((a) => a.address_1 === 'Hijacked'), `HTTP ${strangerEdit.status}`);
+    const removed = await asWrite(`/customer/addresses/${saved?.id}/delete`, buyerToken);
+    check('an address can be deleted', removed.status === 200 && !(await addressIds()).some((a) => a.id === saved?.id), `HTTP ${removed.status} ${JSON.stringify(removed.json)}`);
+
+    const guestReview = await asWrite(`/products/${seed.book.slug}/reviews`, '', { rating: 5, content: 'Never bought it.', reviewer_name: 'Guest', reviewer_email: 'guest@anypress.example' });
+    check('with FluentCart\'s default "verified buyers" setting, a guest may not review', guestReview.status === 403, `HTTP ${guestReview.status} ${JSON.stringify(guestReview.json)}`);
+    const review = await asWrite(`/products/${seed.book.slug}/reviews`, buyerToken, { rating: 4, title: 'Good bread', content: 'The sourdough starter page is the best part.' });
+    const reviewRow = await php(`$r = \\FluentCart\\App\\Models\\ProductReview::query()->where('post_id', ${seed.book.id})->latest('id')->first(); if ($r) { $r->status = 'approved'; $r->save(); } echo json_encode($r ? ['rating' => (int) $r->rating, 'verified' => (int) $r->is_verified, 'email' => $r->reviewer_email, 'user' => (int) $r->user_id] : null);`);
+    check('a customer who bought it reviews it as a verified buyer', review.status === 200 && reviewRow?.rating === 4 && reviewRow?.verified === 1, `HTTP ${review.status} ${JSON.stringify(review.json)} ${JSON.stringify(reviewRow)}`);
+    const reviews = await call(`/products/${seed.book.id}/reviews`);
+    // FluentCart keeps each product's rating summary in its product details and fills it in with MySQL's
+    // JSON_MERGE_PATCH, which Playground's SQLite does not have. Show that answer, then write the summary as
+    // FluentCart would on MySQL and read it through the route.
+    const unseeded = await call(`/products/${seed.book.slug}/reviews/summary`);
+    console.log(`  (on SQLite, FluentCart's own summary update answers HTTP ${unseeded.status}: ${String(unseeded.json?.message || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300)})`);
+    await php(`$d = \\FluentCart\\App\\Models\\ProductDetail::query()->where('post_id', ${seed.book.id})->first(); $info = (array) ($d->other_info ?: []); $info['rating_breakdown'] = [5 => 0, 4 => 1, 3 => 0, 2 => 0, 1 => 0]; $info['review_count'] = 1; $info['average_rating'] = 4; $d->other_info = $info; $d->save(); echo json_encode(true);`);
+    const summary = await call(`/products/${seed.book.slug}/reviews/summary`);
+    check('reviews read back as data, without FluentCart\'s page HTML', reviews.status === 200 && JSON.stringify(reviews.json).includes('sourdough starter') && !('reviews_html' in (reviews.json || {})), `HTTP ${reviews.status} ${JSON.stringify(Object.keys(reviews.json || {}))}`);
+    check('the rating summary counts the review', summary.status === 200 && summary.json?.summary?.total === 1 && Number(summary.json?.summary?.average) === 4 && !('stars_html' in (summary.json || {})), `HTTP ${summary.status} ${JSON.stringify(summary.json).slice(0, 300)}`);
+    const noProduct = await call('/products/no-such-product/reviews');
+    check('reviews of a product that is not there are 404', noProduct.status === 404 && noProduct.json?.code === 'headless_fluentcart_product_not_found', `HTTP ${noProduct.status}`);
+
     const codeSent = await signIn({ email: 'shopper@anypress.example' });
     const shopperCode = await codeFor('shopper@anypress.example');
     check('email alone sends a 6-digit code to a guest buyer', codeSent.status === 202 && codeSent.json?.sent === true && /^\d{6}$/.test(shopperCode), `HTTP ${codeSent.status} code ${shopperCode ? 'sent' : 'missing'}`);
@@ -722,6 +768,20 @@ try {
     check('one subscription reads by its id', oneSub.status === 200 && JSON.stringify(oneSub.json).includes(sub.uuid || 'none'), `HTTP ${oneSub.status}`);
     const otherSub = await asCustomer(`/customer/subscriptions/${sub.uuid}`, buyerToken);
     check('another customer cannot read it', otherSub.status !== 200 || !JSON.stringify(otherSub.json).includes(sub.uuid || 'none'), `HTTP ${otherSub.status}`);
+
+    // Pause and resume, through FluentCart's own rules: Stripe bills this one, and FluentCart's Stripe can't pause,
+    // so it says so; a subscription the shop bills itself pauses and resumes.
+    const stripePause = await asWrite(`/customer/subscriptions/${sub.uuid}/pause`, memberToken);
+    check('a Stripe-billed subscription is not paused, and FluentCart says why', stripePause.status >= 400 && stripePause.status < 500 && (await php(`echo json_encode(\\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${sub.uuid}')->value('status'));`)) === 'trialing', `HTTP ${stripePause.status} ${JSON.stringify(stripePause.json)}`);
+    const storeBilled = await php(`$s = \\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${sub.uuid}')->first(); $copy = $s->replicate(); $copy->uuid = md5(wp_generate_uuid4()); $copy->collection_method = 'manual'; $copy->status = 'active'; $copy->vendor_subscription_id = ''; $copy->next_billing_date = gmdate('Y-m-d H:i:s', time() + 20 * DAY_IN_SECONDS); $copy->save(); echo json_encode($copy->uuid);`);
+    const strangerPause = await asWrite(`/customer/subscriptions/${storeBilled}/pause`, shopperToken);
+    const paused = await asWrite(`/customer/subscriptions/${storeBilled}/pause`, memberToken);
+    const statusOf = (uuid) => php(`echo json_encode(\\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${uuid}')->value('status'));`);
+    check('another customer cannot pause it', strangerPause.status >= 400 && strangerPause.status !== 429, `HTTP ${strangerPause.status}`);
+    check('the member pauses a subscription the shop bills itself', paused.status === 200 && (await statusOf(storeBilled)) === 'paused', `HTTP ${paused.status} ${JSON.stringify(paused.json)}`);
+    const resumed = await asWrite(`/customer/subscriptions/${storeBilled}/resume`, memberToken);
+    check('and resumes it', resumed.status === 200 && (await statusOf(storeBilled)) === 'active', `HTTP ${resumed.status} ${JSON.stringify(resumed.json)}`);
+    await php(`\\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${storeBilled}')->delete(); echo json_encode(true);`);
 
     // Subscription changes: a new card (checked with Stripe first, or confirmed by the shopper when the bank asks),
     // then turning off auto-renew, through FluentCart's own subscription code.

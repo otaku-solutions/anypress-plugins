@@ -16,6 +16,12 @@ if (!function_exists('wp_parse_url')) {
 }
 
 // Stand-ins for the WordPress cleaners the unit tests touch.
+if (!function_exists('esc_url_raw')) {
+    function esc_url_raw($value)
+    {
+        return (string) $value;
+    }
+}
 if (!function_exists('sanitize_text_field')) {
     function sanitize_text_field($value)
     {

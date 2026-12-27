@@ -7,7 +7,7 @@ The plugins update from one channel only: the AnyPress API they are connected to
 | anypress-host | `anypress-host` | Storefront, from the channel. An admin clicks Update. |
 | anypress-payments | `anypress-payments` | Storefront, from the channel, with anypress-host's API credentials. |
 | anypress-client | `anypress-client` | **Never by itself.** It comes with the store's template version; a store gets a newer one by moving to a newer version (`moveTenantToAVersion`). Its release zips are for template builds. |
-| headless-fluentcart | `headless-fluentcart` | Goes on other people's FluentCart shops, so it doesn't use the channel: each stable release is also a GitHub release with `headless-fluentcart.zip` and `SHA256SUMS`, and a shop owner uploads the new zip in WordPress. |
+| headless-fluentcart | `headless-fluentcart` | Goes on other people's FluentCart shops, so it doesn't use the channel: each stable release is also a GitHub release with `headless-fluentcart.zip`, `SHA256SUMS` and `headless-fluentcart.zip.sig` (the release signature). Shops get it through WordPress's own update screens: the plugin's `Update URI` points at this repository, and it installs a release only when the zip matches its checksum and signature. |
 
 ## How a Site Updates
 

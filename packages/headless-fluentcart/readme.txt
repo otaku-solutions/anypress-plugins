@@ -4,7 +4,7 @@ Tags: fluentcart, headless, rest api, ecommerce, checkout
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.7.0
+Stable tag: 0.8.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -16,7 +16,7 @@ Headless FluentCart adds open REST routes to your WordPress site so a site built
 
 It follows the same pattern as WooCommerce's Store API: a cart is found by a Cart-Token header, not a WordPress login, and every cart call answers with the whole cart.
 
-Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery, Stripe, PayPal or Stripe Managed Payments, the order for your thank-you page, signed webhooks when orders change, and customer accounts (sign-in with a password or an emailed code, orders, subscriptions, turning off auto-renew and changing the card). Other payment methods are added on request. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
+Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery, Stripe, PayPal or Stripe Managed Payments, the order for your thank-you page, signed webhooks when orders change, customer accounts (sign-in with a password or an emailed code, orders, downloads, the customer's name and saved addresses, subscriptions with pausing, resuming, turning off auto-renew and changing the card), and product reviews. Other payment methods are added on request. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
 
 = Settings =
 
@@ -48,17 +48,26 @@ Cash on Delivery, Stripe (card payments, subscriptions and free trials, and Flue
 
 With their FluentCart account's password, or with a 6-digit code emailed to them. A code also works for someone who has only bought as a guest. The front end keeps the customer token it gets back and sends it in a `Customer-Token` header.
 
+= How does it update? =
+
+WordPress offers each new release on its Plugins and Updates screens, from this plugin's GitHub releases. An update is installed only when the download matches its published checksum and signature.
+
 = Is it safe to open these routes? =
 
 The routes only do what a shopper can do on FluentCart's own checkout page. Browsers on sites you have not allowed are turned away, a cart is only reachable with its token, an order only with its key, and placing orders, signing in and the other writes are rate limited per visitor.
 
 = External services =
 
-Headless FluentCart sends data to one place itself: the Order Webhook Address you enter, which should be your own site. It sends the order or subscription that changed (items, totals, status and the buyer's email). Nothing is sent while the address is empty. When a shopper pays with Stripe, FluentCart's own Stripe payment method talks to Stripe (https://stripe.com) with the keys you set in FluentCart, as it does on FluentCart's own checkout page: it makes the payment, and Headless FluentCart asks it to check a payment with Stripe and to cancel a payment that another one replaced. Stripe's terms: https://stripe.com/legal/ssa, privacy policy: https://stripe.com/privacy. When a shopper pays with PayPal, FluentCart's own PayPal payment method talks to PayPal (https://www.paypal.com) with the keys you set in FluentCart in the same way, and Headless FluentCart asks it to check and take a payment the shopper approved. PayPal's terms and privacy policy are linked at the foot of https://www.paypal.com. With FluentCart's Stripe Managed Payments add-on, that add-on talks to Stripe with its own keys, and Headless FluentCart asks it to check the shopper's Stripe checkout.
+Headless FluentCart sends data to two places itself. For updates, WordPress's own update check (about twice a day) and the Plugins screen ask GitHub (https://github.com) for this plugin's public releases at https://api.github.com/repos/otaku-solutions/anypress-plugins/releases, and an update downloads its files from github.com; no shop or shopper data is sent, only the request itself. GitHub's terms: https://docs.github.com/site-policy/github-terms/github-terms-of-service, privacy statement: https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement. The other is the Order Webhook Address you enter, which should be your own site. It sends the order or subscription that changed (items, totals, status and the buyer's email). Nothing is sent while the address is empty. When a shopper pays with Stripe, FluentCart's own Stripe payment method talks to Stripe (https://stripe.com) with the keys you set in FluentCart, as it does on FluentCart's own checkout page: it makes the payment, and Headless FluentCart asks it to check a payment with Stripe and to cancel a payment that another one replaced. Stripe's terms: https://stripe.com/legal/ssa, privacy policy: https://stripe.com/privacy. When a shopper pays with PayPal, FluentCart's own PayPal payment method talks to PayPal (https://www.paypal.com) with the keys you set in FluentCart in the same way, and Headless FluentCart asks it to check and take a payment the shopper approved. PayPal's terms and privacy policy are linked at the foot of https://www.paypal.com. With FluentCart's Stripe Managed Payments add-on, that add-on talks to Stripe with its own keys, and Headless FluentCart asks it to check the shopper's Stripe checkout.
 
 Headless FluentCart is not made by or connected with the makers of FluentCart.
 
 == Changelog ==
+
+= 0.8.0 =
+* Customer accounts: downloads with signed links, name changes, saved addresses (add, change, make primary, delete), and pausing and resuming subscriptions where FluentCart allows it.
+* Product reviews: read a product's reviews and rating summary, and write one as a signed-in customer or a guest, under FluentCart's own review settings.
+* Updates: WordPress offers new releases from GitHub on its Plugins screen, and installs one only when its checksum and signature are good.
 
 = 0.7.0 =
 * Stripe Managed Payments: with FluentCart's free add-on, a front end sends the shopper to Stripe's own checkout page, and the add-on records the payment.

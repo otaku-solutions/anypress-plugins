@@ -25,6 +25,12 @@ final class RateLimitsTest extends TestCase
         yield 'the customer' => ['GET', '/fluent-cart/store/v1/customer', 'account'];
         yield 'signing out' => ['POST', '/fluent-cart/store/v1/customer/sign-out', ''];
         yield 'cancelling a subscription' => ['POST', '/fluent-cart/store/v1/customer/subscriptions/abc/cancel', 'account_write'];
+        yield 'adding an address' => ['POST', '/fluent-cart/store/v1/customer/addresses', 'account_write'];
+        yield 'changing the profile' => ['POST', '/fluent-cart/store/v1/customer', 'account_write'];
+        yield 'pausing a subscription' => ['POST', '/fluent-cart/store/v1/customer/subscriptions/abc/pause', 'account_write'];
+        yield 'the customer\'s downloads' => ['GET', '/fluent-cart/store/v1/customer/downloads', 'account'];
+        yield 'writing a review' => ['POST', '/fluent-cart/store/v1/products/42/reviews', 'account_write'];
+        yield 'reading reviews' => ['GET', '/fluent-cart/store/v1/products/42/reviews', ''];
         yield 'reading the cart' => ['GET', '/fluent-cart/store/v1/cart', ''];
         yield 'reading products' => ['GET', '/fluent-cart/store/v1/products', ''];
         yield 'the checkout page' => ['GET', '/fluent-cart/store/v1/checkout', ''];

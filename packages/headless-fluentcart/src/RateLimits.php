@@ -67,7 +67,7 @@ final class RateLimits
         if (($method === 'GET' || $method === 'HEAD') && ($path === 'customer' || strpos($path, 'customer/') === 0)) {
             return 'account';
         }
-        if ($method === 'POST' && strpos($path, 'customer/subscriptions/') === 0) {
+        if ($method === 'POST' && $path !== 'customer/sign-out' && ($path === 'customer' || strpos($path, 'customer/') === 0 || preg_match('#^products/[^/]+/reviews$#', $path))) {
             return 'account_write';
         }
         if ($method !== 'GET' && $method !== 'HEAD' && $method !== 'OPTIONS' && strpos($path, 'cart') === 0) {

@@ -8,6 +8,7 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
 - Settings: Settings, Headless FluentCart (allowed sites, order webhook address, webhook secret)
 - Needs WordPress 6.9+, PHP 8.1+ and FluentCart
 - Download: the newest `headless-fluentcart-v*` release on this repository's Releases page (`headless-fluentcart.zip`, with `SHA256SUMS`)
+- Updates: WordPress offers new releases on its Plugins and Updates screens, like any other plugin (see Updates)
 
 ## Set up the shop
 
@@ -65,6 +66,9 @@ Things to get right:
 | `GET /products` | Published products with their variations (`page`, `per_page`, `search`, `category`, `orderby`, `order`; total in `X-WP-Total`) |
 | `GET /products/{id or slug}` | One product, with its description, images and categories |
 | `GET /categories` | Product categories |
+| `GET /products/{id or slug}/reviews` | The product's approved reviews (`page`, `per_page`, `rating`, `verified`, `sort_by` `created_at` or `rating`, `sort_order`) |
+| `GET /products/{id or slug}/reviews/summary` | Its average rating, the count of each star, and whether the visitor (or the customer of a `Customer-Token`) may review it |
+| `POST /products/{id or slug}/reviews` | `content`, `rating`, `title`; send the `Customer-Token` for a signed-in customer, or `reviewer_name` and `reviewer_email` for a guest. FluentCart's review settings decide who may review (by default, customers who bought it) and whether a review waits for approval |
 | `GET /cart` | The cart for the `Cart-Token` header (an empty cart without one) |
 | `POST /cart/add-item` | `id` (a variation id), `quantity`; starts a cart and answers its `Cart-Token` when there is none |
 | `POST /cart/update-item` | `id`, `quantity` (0 takes it out) |
@@ -80,8 +84,16 @@ Things to get right:
 | `POST /customer/sign-in` | `email` and `password`, or `email` and `code`: answers `{"token", "expires_in"}`. `email` alone emails a 6-digit code (15 minutes, 5 tries) and answers 202 whether or not the address has an account. A code also signs in someone who only bought as a guest: FluentCart makes their account from their customer record |
 | `POST /customer/sign-out` | Ends the `Customer-Token` sent with it |
 | `GET /customer` | The signed-in customer's profile |
+| `POST /customer` | `first_name`, `last_name`: changes the customer's name (the email stays the account's) |
+| `POST /customer/addresses` | `type` (`billing` or `shipping`), `name`, `address_1`, `address_2`, `city`, `state`, `postcode`, `country`, `label`, `company_name`, `vat_number`: saves an address |
+| `POST /customer/addresses/{id}` | The same fields: changes a saved address |
+| `POST /customer/addresses/{id}/primary` | `type`: makes it the primary billing or shipping address |
+| `POST /customer/addresses/{id}/delete` | Deletes a saved address |
+| `GET /customer/downloads` | Files from the customer's paid orders (`page`, `per_page`, `search`), each with a signed download link that works for an hour |
 | `GET /customer/orders`, `/customer/orders/{id}` | Their orders (`page`, `per_page`), and one order with its items, payments and downloads |
 | `GET /customer/subscriptions`, `/customer/subscriptions/{id}` | Their subscriptions, and one subscription |
+| `GET /customer/reviews` | The customer's reviews; `type=pending` lists what they bought and have not reviewed yet |
+| `POST /customer/subscriptions/{id}/pause`, `/resume` | Pauses and resumes a subscription, where FluentCart allows it: subscriptions the shop bills itself, or a payment method that can pause; otherwise FluentCart's reason comes back as an error |
 | `POST /customer/subscriptions/{id}/cancel` | Turns off auto-renew, in FluentCart and at Stripe or PayPal |
 | `POST /customer/subscriptions/{id}/payment-method` | `payment_method_id` (a card made with Stripe.js): checked with Stripe, then put on the subscription. When the bank wants the shopper to confirm, answers `{"status": "requires_action", "client_secret"}`: confirm it with Stripe.js (`confirmCardSetup`) and send the call again with `verified: true`. The shop asks Stripe that the confirmation succeeded before saving the card; until it has, the answer is 422 `headless_fluentcart_card_not_confirmed` |
 
@@ -93,15 +105,21 @@ For Stripe, `payment` is `{"type": "stripe", "client_secret", "intent_id", "publ
 
 The `/customer` routes need a `Customer-Token` header with the token from `/customer/sign-in`. A token lasts 30 days (the `headless_fluentcart_customer_token_ttl` filter changes it), ends on sign-out, and every token of an account ends when its password changes, however it is changed. The account routes are FluentCart's own customer portal routes run as that customer, so they answer what FluentCart's portal shows, in the same shape; an account whose email is not confirmed yet gets 403 `headless_fluentcart_confirm_email` until it signs in with a code.
 
+Early renewal and plan upgrades are FluentCart Pro features, so they are not routes here yet.
+
 ## Rate limits
 
-Each visitor (by IP address, and by account when signed in) may place 10 orders, confirm 20 payments, look up 30 orders, change carts 120 times, sign in 10 times, read their account 60 times and change subscriptions 20 times a minute; more answers 429 `headless_fluentcart_too_many_requests` with `Retry-After: 60`. Reading products and carts is not limited. The limits use FluentCart's own rate limiter; change them with the `headless_fluentcart_rate_limits` filter (`place_order`, `confirm`, `order_lookup`, `cart_write`, `sign_in`, `account`, `account_write`; 0 turns one off).
+Each visitor (by IP address, and by account when signed in) may place 10 orders, confirm 20 payments, look up 30 orders, change carts 120 times, sign in 10 times, read their account 60 times and change their account, subscriptions or reviews 20 times a minute; more answers 429 `headless_fluentcart_too_many_requests` with `Retry-After: 60`. Reading products and carts is not limited. The limits use FluentCart's own rate limiter; change them with the `headless_fluentcart_rate_limits` filter (`place_order`, `confirm`, `order_lookup`, `cart_write`, `sign_in`, `account`, `account_write`; 0 turns one off).
 
 ## Webhooks
 
 With an Order Webhook Address set, the shop POSTs JSON to it when FluentCart creates, marks paid, refunds or cancels an order (`order.created`, `order.paid`, `order.refunded`, `order.canceled`) and when a subscription changes (`subscription.updated`). The body is `{"id", "type", "created", "data": {"order": ...}}` (subscriptions add `data.subscription`), with the same order shape as `GET /order`. Check the `Headless-FluentCart-Signature` header, `t=<unix time>,v1=<hex>`: `v1` is the HMAC-SHA256 of `"<t>.<raw body>"` with the Webhook Secret; refuse old times. Answer 2xx; anything else is tried again after 1, 5 and 30 minutes, 2 hours and 6 hours. `Headless-FluentCart-Delivery` stays the same across tries, so you can skip one you already have.
 
 Other plugins can run the same cart steps in PHP through `HeadlessFluentCart\Cart\CartService` (find a cart with `CartTokens::find()`) and place orders through `HeadlessFluentCart\Checkout\CheckoutService`. To mark an order paid by a Stripe PaymentIntent made outside FluentCart's checkout (one that succeeded on the shop's Stripe account for exactly the order total and pays no other order), call `apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, 'pi_...')`; it answers the order, or a `WP_Error` saying why not, and cancels the intent FluentCart made for the order.
+
+## Updates
+
+The plugin's header names this repository as its update source (`Update URI`), so WordPress asks it, not wordpress.org, about new versions. Twice a day WordPress reads the repository's public releases, and when a newer `headless-fluentcart-v*` release is there, the Plugins and Updates screens offer it as usual, auto-updates included. Before installing, the plugin downloads the release's `headless-fluentcart.zip`, `SHA256SUMS` and `headless-fluentcart.zip.sig`, and installs it only when the zip matches its checksum and the signature is good for that exact version and file; otherwise the update stops with an error and the plugin stays as it was.
 
 ## Develop
 
