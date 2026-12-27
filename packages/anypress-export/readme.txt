@@ -23,7 +23,7 @@ From WP-CLI: `wp anypress-export send <code>` and `wp anypress-export status --w
 
 = What it sends, and where =
 
-The plugin sends this site's database and its `wp-content` folder (plugins, themes, must-use plugins, uploads, languages; caches and backup archives are left out) to the AnyPress address inside the import code you paste, and nowhere else. Nothing is sent until you paste a code and start. AnyPress: https://anypress.io
+The plugin sends this site's database, its `wp-content` folder (plugins, themes, must-use plugins, uploads, languages; caches and backup archives are left out), and the files search engines and ad networks read beside WordPress (robots.txt, ads.txt, app-ads.txt, llms.txt and the Google, Bing, Yandex, Baidu and Pinterest ownership files) to the AnyPress address inside the import code you paste, and nowhere else. Nothing is sent until you paste a code and start. AnyPress: https://anypress.io
 
 == Changelog ==
 
