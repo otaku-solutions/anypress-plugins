@@ -47,6 +47,9 @@ class ARMemberImport extends NativeImport
 
     /** @var array|null Worked out once per request. */
     private ?array $members = null;
+    private ?ARMemberAddresses $addresses = null;
+    /** @var array<int, int> ARMember plan id => the FluentCart variation its members go into, from the "map" input. */
+    private array $map = [];
 
     public function key(): string
     {
@@ -68,9 +71,111 @@ class ARMemberImport extends NativeImport
         return defined('FLUENTCART_VERSION') && class_exists(Subscription::class) ? (string) FLUENTCART_VERSION : '';
     }
 
+    public function inputs(): array
+    {
+        return ['map' => [
+            'type' => 'object',
+            'additionalProperties' => ['type' => 'integer'],
+            'default' => (object) [],
+            'description' => 'Which FluentCart variation each ARMember plan\'s members go into: ARMember plan id => FluentCart variation id, for a product you made yourself (several plans into one product\'s variations, say). The check lists both. A plan left out becomes a draft product of its own.',
+        ]];
+    }
+
     public function configure(array $input): void
     {
         $this->members = null;
+        $this->addresses = null;
+        $this->map = [];
+        foreach ((array) ($input['map'] ?? []) as $plan => $variation) {
+            if ((int) $plan > 0 && (int) $variation > 0) {
+                $this->map[(int) $plan] = (int) $variation;
+            }
+        }
+    }
+
+    /**
+     * The FluentCart variation a plan is mapped to, as ['product', 'variation', 'title'], or null when it isn't mapped
+     * or the map can't be used (the check says why: see map_problem()).
+     */
+    private function target(int $plan): ?array
+    {
+        if (empty($this->map[$plan]) || $this->map_problem($plan) !== '') {
+            return null;
+        }
+        $variation = \FluentCart\App\Models\ProductVariation::find($this->map[$plan]);
+
+        return ['product' => (int) $variation->post_id, 'variation' => (int) $variation->id, 'title' => self::variation_title($variation)];
+    }
+
+    /** "Individual Annual › Print newsletter", or the product's title alone when the variation has no title of its own. */
+    private static function variation_title($variation): string
+    {
+        $product = wp_strip_all_tags((string) get_the_title((int) $variation->post_id));
+        $title = wp_strip_all_tags((string) $variation->variation_title);
+
+        return $title !== '' && strcasecmp($title, $product) !== 0 ? $product . ' › ' . $title : $product;
+    }
+
+    /** Why a plan's map can't be used, or '' when it can (or the plan isn't mapped). */
+    private function map_problem(int $plan): string
+    {
+        if (empty($this->map[$plan]) || $this->target_version() === '') {
+            return '';
+        }
+        $row = null;
+        foreach (self::plans(true) as $candidate) {
+            if ((int) $candidate->arm_subscription_plan_id === $plan) {
+                $row = $candidate;
+            }
+        }
+        $variation = \FluentCart\App\Models\ProductVariation::find($this->map[$plan]);
+        if (!$row) {
+            /* translators: %d: an ARMember plan id. */
+            return sprintf(__('ARMember has no paid plan %d. Check the map.', 'anypress-client'), $plan);
+        }
+        $name = wp_strip_all_tags(stripslashes((string) $row->arm_subscription_plan_name));
+        if (!$variation || !get_post((int) $variation->post_id)) {
+            /* translators: 1: a FluentCart variation id, 2: an ARMember plan name. */
+            return sprintf(__('FluentCart has no variation %1$d, which "%2$s" is mapped to. Check the map.', 'anypress-client'), $this->map[$plan], $name);
+        }
+        $info = (array) $variation->other_info;
+        $type = (string) ($info['payment_type'] ?? 'onetime');
+        if (!self::recurring($row)) {
+            return $type === 'subscription'
+                /* translators: 1: an ARMember plan name, 2: a FluentCart product and variation. */
+                ? sprintf(__('"%1$s" is paid once, but %2$s is a subscription. Map it to a one-time variation.', 'anypress-client'), $name, self::variation_title($variation))
+                : '';
+        }
+        $cycles = array_values(array_filter(self::cycles($row), fn ($cycle) => $cycle['interval'] !== ''));
+        if (count($cycles) !== 1) {
+            /* translators: %s: an ARMember plan name. */
+            return sprintf(__('"%s" has more than one payment cycle, so its members can\'t all go into one variation. Leave it out of the map.', 'anypress-client'), $name);
+        }
+        if ($type !== 'subscription' || (string) ($info['repeat_interval'] ?? '') !== $cycles[0]['interval']) {
+            /* translators: 1: an ARMember plan name, 2: a billing period such as yearly, 3: a FluentCart product and variation. */
+            return sprintf(__('"%1$s" bills %2$s, but %3$s doesn\'t. Map it to a subscription variation billed %2$s.', 'anypress-client'), $name, str_replace('_', ' ', $cycles[0]['interval']), self::variation_title($variation));
+        }
+
+        return '';
+    }
+
+    /** Where members' postal addresses are read from: ARMember's profile fields. */
+    private function addresses(): ARMemberAddresses
+    {
+        return $this->addresses ??= new ARMemberAddresses();
+    }
+
+    /**
+     * Gives a customer the switch brought across the member's address from their ARMember profile, once per run, and
+     * remembers the addresses made so undo takes them out.
+     */
+    private function address(int $customer, int $user_id, array &$state): void
+    {
+        if (!$customer || isset($state['addressed'][$customer])) {
+            return;
+        }
+        $state['addressed'][$customer] = true;
+        $state['addresses'] = array_merge($state['addresses'], $this->addresses()->give($customer, $user_id));
     }
 
     protected function sources(): array
@@ -80,7 +185,7 @@ class ARMemberImport extends NativeImport
             return ['armember' => ['name' => 'ARMember', 'found' => false, 'counts' => []]];
         }
         $counts = [
-            'products' => count(array_filter(self::plans(true), [self::class, 'movable'])),
+            'products' => count(array_filter(self::plans(true), fn ($plan) => self::movable($plan) && !$this->target((int) $plan->arm_subscription_plan_id))),
             'customers' => count($this->people()),
             'orders' => count(self::payments()),
             'subscriptions' => count(array_filter($this->subscriptions(), fn ($item) => $item['how'] !== '')),
@@ -115,6 +220,13 @@ class ARMemberImport extends NativeImport
 
     protected function target_blocker(array $counts): string
     {
+        foreach (array_keys($this->map) as $plan) {
+            $problem = $this->map_problem($plan);
+            if ($problem !== '') {
+                return $problem;
+            }
+        }
+
         return '';
     }
 
@@ -136,11 +248,52 @@ class ARMemberImport extends NativeImport
                 $warnings[] = __('FluentCart is in test mode. ARMember\'s payments were real, so they come across as live orders, and FluentCart only asks for the next payment of a live subscription while the store is in live mode: set FluentCart > Settings > Store to live before the first renewal date.', 'anypress-client');
             }
         }
+        $warnings = array_merge($warnings, $this->map_notes());
+        $fields = $this->addresses()->labels();
+        $warnings[] = $fields
+            /* translators: %s: a list of ARMember profile fields. */
+            ? sprintf(__('Members\' billing and shipping addresses come from these ARMember profile fields: %s. A customer who already has an address in FluentCart keeps it.', 'anypress-client'), implode(', ', $fields))
+            : __('No ARMember profile field for a street address or city was found, so members come across without an address.', 'anypress-client');
         if (!empty($how[''])) {
             $warnings[] = __('Some subscriptions stay in ARMember (listed after the switch): ones charged automatically by PayPal or another gateway that only reports to ARMember, and ones billed on a period FluentCart doesn\'t have. While any are left, keep ARMember on so it goes on recording them; only the reminders for plans that moved (and its Stripe, unless Stripe subscriptions stay) should go off. Those members subscribe again through FluentCart when their ARMember subscription ends.', 'anypress-client');
         }
 
         return $warnings;
+    }
+
+    /**
+     * What the map does, or how to make one: each mapped plan and its variation; else, when FluentCart already has
+     * subscription or one-time variations, the ARMember plans and those variations with their ids.
+     */
+    private function map_notes(): array
+    {
+        $notes = [];
+        foreach (self::plans(true) as $plan) {
+            $target = $this->target((int) $plan->arm_subscription_plan_id);
+            if ($target) {
+                /* translators: 1: an ARMember plan name, 2: a FluentCart product and variation. */
+                $notes[] = sprintf(__('Members of "%1$s" go into %2$s, keeping their own price and dates. No product is made for that plan.', 'anypress-client'), wp_strip_all_tags(stripslashes((string) $plan->arm_subscription_plan_name)), $target['title']);
+            }
+        }
+        if ($notes || !self::present() || $this->target_version() === '') {
+            return $notes;
+        }
+        $made = array_map('intval', (array) ($this->state()['products'] ?? []));
+        $variations = \FluentCart\App\Models\ProductVariation::query()->whereNotIn('post_id', $made ?: [0])->orderBy('post_id')->orderBy('serial_index')->limit(50)->get()->all();
+        $variations = array_filter($variations, fn ($variation) => get_post((int) $variation->post_id) !== null);
+        if (!$variations) {
+            return [];
+        }
+        $plans = array_map(fn ($plan) => (int) $plan->arm_subscription_plan_id . ' ' . wp_strip_all_tags(stripslashes((string) $plan->arm_subscription_plan_name)), array_values(array_filter(self::plans(true), [self::class, 'movable'])));
+        $targets = array_map(function ($variation) {
+            $info = (array) $variation->other_info;
+            $interval = ($info['payment_type'] ?? '') === 'subscription' ? str_replace('_', ' ', (string) ($info['repeat_interval'] ?? '')) : __('one payment', 'anypress-client');
+
+            return (int) $variation->id . ' ' . self::variation_title($variation) . ' (' . $interval . ')';
+        }, array_values($variations));
+
+        /* translators: 1: a list of ARMember plans with their ids, 2: a list of FluentCart variations with their ids. */
+        return [sprintf(__('To put a plan\'s members into a product you made instead of a new one, map plan id to variation id (such as 12:41). ARMember plans: %1$s. FluentCart variations: %2$s.', 'anypress-client'), implode(', ', $plans), implode(', ', $targets))];
     }
 
     protected function compare_keys(): array
@@ -161,7 +314,8 @@ class ARMemberImport extends NativeImport
     protected function import(string $source, array $before): array
     {
         $state = $this->state();
-        $state += ['mode' => 'live', 'products' => [], 'variations' => [], 'customers' => [], 'orders' => [], 'records' => [], 'subscriptions' => []];
+        $state += ['mode' => 'live', 'products' => [], 'variations' => [], 'customers' => [], 'orders' => [], 'records' => [], 'subscriptions' => [], 'addresses' => [], 'targets' => []];
+        $state['addressed'] = [];
         $save = function () use (&$state) {
             update_option($this->option(), $state, false);
         };
@@ -187,8 +341,21 @@ class ARMemberImport extends NativeImport
             }
         }
 
+        $state['targets'] = [];
         foreach (array_filter(self::plans(true), [self::class, 'movable']) as $plan) {
             $id = (int) $plan->arm_subscription_plan_id;
+            // A mapped plan's members go into the chosen variation, every cycle of it (it has one) and a one-time plan's
+            // payments alike. Its product isn't the switch's, so it isn't remembered for undo.
+            $target = $this->target($id);
+            if ($target) {
+                $state['targets'][$id] = $target['product'];
+                foreach (array_keys(self::cycles($plan)) as $index) {
+                    $state['variations'][$id . ':' . $index] = $target['variation'];
+                }
+                $state['variations'][$id . ':once'] = $target['variation'];
+                $save();
+                continue;
+            }
             $made = self::product($plan, (int) ($reuse[$id] ?? 0));
             if (!$made) {
                 $skipped++;
@@ -207,6 +374,7 @@ class ARMemberImport extends NativeImport
                 continue;
             }
             $customer = self::customer((int) $log->arm_user_id, $state);
+            $this->address($customer, (int) $log->arm_user_id, $state);
             $save();
             if (!$customer) {
                 $skipped++;
@@ -225,6 +393,7 @@ class ARMemberImport extends NativeImport
                 continue;
             }
             $customer = self::customer($item['user'], $state);
+            $this->address($customer, (int) $item['user'], $state);
             $save();
             if (!$customer) {
                 $skipped++;
@@ -277,7 +446,12 @@ class ARMemberImport extends NativeImport
             }
         }
 
-        return ['mode' => 'live', 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'records' => $state['records'], 'subscriptions' => $state['subscriptions'], 'skipped' => $skipped, 'fixed' => $fixed];
+        if ($state['addresses']) {
+            /* translators: 1: a number of addresses, 2: a list of ARMember profile fields. */
+            $fixed[] = sprintf(__('%1$d billing and shipping addresses came across from the members\' ARMember profile fields (%2$s).', 'anypress-client'), count($state['addresses']), implode(', ', $this->addresses()->labels()));
+        }
+
+        return ['mode' => 'live', 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'records' => $state['records'], 'subscriptions' => $state['subscriptions'], 'addresses' => $state['addresses'], 'targets' => $state['targets'], 'skipped' => $skipped, 'fixed' => $fixed];
     }
 
     protected function remove(array $state, bool $dry_run): array
@@ -286,7 +460,15 @@ class ARMemberImport extends NativeImport
             return ['products' => 0, 'customers' => 0, 'orders' => 0, 'subscriptions' => 0, 'kept' => 0];
         }
 
-        return SureCartBilling::remove($state, $dry_run, $this->kept_option(), 'armember_subscription_key');
+        $addresses = array_map('intval', (array) ($state['addresses'] ?? []));
+        $removed = SureCartBilling::remove($state, $dry_run, $this->kept_option(), 'armember_subscription_key');
+        // The addresses the switch added go too, except those of a customer kept with a subscription undo kept.
+        if ($addresses && !$dry_run) {
+            $kept = array_map('intval', Subscription::whereIn('id', array_map('intval', array_values((array) get_option($this->kept_option(), []))) ?: [0])->pluck('customer_id')->all());
+            \FluentCart\App\Models\CustomerAddresses::whereIn('id', $addresses)->whereNotIn('customer_id', $kept ?: [0])->delete();
+        }
+
+        return $removed;
     }
 
     /** Up to 25 members and plans, comma-separated. */
@@ -682,6 +864,20 @@ class ARMemberImport extends NativeImport
         return (int) $made->id;
     }
 
+    /**
+     * The name an order item or subscription shows: the product's title, with the variation's for a product the admin
+     * made (the products the switch makes are named after the plan already), or ''.
+     */
+    private static function item_title(int $product, int $variation): string
+    {
+        if (!$product) {
+            return '';
+        }
+        $row = !get_post_meta($product, '_armember_plan_id', true) ? \FluentCart\App\Models\ProductVariation::find($variation) : null;
+
+        return $row ? self::variation_title($row) : (string) get_the_title($product);
+    }
+
     /** Which FluentCart payment method an ARMember gateway's payments are shown under. */
     private static function method(string $gateway): array
     {
@@ -699,8 +895,8 @@ class ARMemberImport extends NativeImport
         $date = self::paid_at($log);
         [$method, $title] = self::method((string) $log->arm_payment_gateway);
         $currency = strtoupper((string) $log->arm_currency) ?: self::currency();
-        $product = (int) ($state['products'][$plan] ?? 0);
-        $name = $product ? get_the_title($product) : 'ARMember plan ' . $plan;
+        $product = (int) ($state['products'][$plan] ?? ($state['targets'][$plan] ?? 0));
+        $name = self::item_title($product, $variation) ?: 'ARMember plan ' . $plan;
         $made = Order::create([
             'status' => 'completed',
             'type' => $recurring ? 'subscription' : 'payment',
@@ -811,9 +1007,9 @@ class ARMemberImport extends NativeImport
         $meta = $item['meta'];
         $cycle = $item['cycle_data'];
         $stripe = $item['how'] === 'stripe';
-        $product = (int) ($state['products'][$item['plan']] ?? 0);
+        $product = (int) ($state['products'][$item['plan']] ?? ($state['targets'][$item['plan']] ?? 0));
         $variation = (int) ($state['variations'][$item['plan'] . ':' . $item['cycle']] ?? ($state['variations'][$item['plan'] . ':0'] ?? 0));
-        $title = $product ? get_the_title($product) : wp_strip_all_tags(stripslashes((string) ($item['detail']->arm_subscription_plan_name ?? 'ARMember plan')));
+        $title = self::item_title($product, $variation) ?: wp_strip_all_tags(stripslashes((string) ($item['detail']->arm_subscription_plan_name ?? 'ARMember plan')));
         $started = self::local_time($meta['arm_start_plan'] ?? '') ?: gmdate('Y-m-d H:i:s');
         $currency = self::currency();
         $first = $bills[0] ?? ($trials[0] ?? 0);

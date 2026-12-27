@@ -15,10 +15,12 @@ use WP_REST_Server;
  * colours and fonts, the header and footer, menus, revisions and images. Only the AnyPress API can call it: every
  * request must carry a signature made with the store's site key (Core\SignedRequest), and runs as the store's
  * first administrator. Content goes through WordPress's block parser and post HTML filter; nothing here runs code,
- * installs anything or changes settings outside design and content. WordPress saves a revision of every change.
+ * installs anything or changes settings outside design and content, except inviting a person to edit (below). WordPress
+ * saves a revision of every change.
  * The design routes (patterns, styles, header and footer, menus, images) are in the SiteDesignRoutes trait, and the
  * shop's products (FluentCart, written by its own importer) in SiteProductRoutes. SiteLanguageRoutes turns the
- * website's languages on or off and makes a page's copy in another language.
+ * website's languages on or off and makes a page's copy in another language. SiteUserRoutes invites a person to edit
+ * the website, for the owner's account page on the shop.
  */
 class SiteController
 {
@@ -26,6 +28,7 @@ class SiteController
     use SiteProductRoutes;
     use SiteLibraryRoutes;
     use SiteLanguageRoutes;
+    use SiteUserRoutes;
 
     public const ROUTE = '/site';
     private const ID = '(?P<id>\d+)';
@@ -72,6 +75,7 @@ class SiteController
             ['/business', WP_REST_Server::READABLE, 'get_business'],
             ['/business', WP_REST_Server::EDITABLE, 'update_business'],
             ['/business/undo', WP_REST_Server::CREATABLE, 'undo_business'],
+            ['/users', WP_REST_Server::CREATABLE, 'invite_user'],
         ];
         foreach ($routes as [$path, $methods, $callback]) {
             register_rest_route(PluginBootstrap::API_V1_NAMESPACE, self::ROUTE . $path, [
