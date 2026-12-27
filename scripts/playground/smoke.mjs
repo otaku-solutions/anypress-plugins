@@ -767,7 +767,7 @@ echo json_encode(['about' => $about, 'draft' => $draft, 'link' => get_permalink(
     }
 });
 
-await check("seo: a rebuilt site keeps its search engines' site checks and each page's search title and description in Rank Math", async () => {
+await check("seo: a rebuilt site keeps its search engines' site checks, each page's search title and description in Rank Math, and its linked documents", async () => {
     const php = async (code) => {
         const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; require_once ABSPATH . 'wp-admin/includes/plugin.php'; ${code}` });
         return out.text.slice(out.text.search(/[[{]/));
@@ -798,6 +798,24 @@ await check("seo: a rebuilt site keeps its search engines' site checks and each 
     expect(home.includes('<meta name="google-site-verification" content="abc-DEF_123"') && home.includes('<meta name="msvalidate.01" content="0123ABCD"'), 'home page site checks');
     const page = await (await fetch(`${read.data.link}${read.data.link.includes('?') ? '&' : '?'}seo=${Date.now()}`)).text();
     expect(/<title>Our Services \| Old Bakery<\/title>/.test(page) && page.includes('<meta name="description" content="Fresh bread every morning."'), `page head: ${page.slice(0, 1500)}`);
+
+    // A document the old site linked to goes into the media library, so its old address can redirect to it.
+    await php(`file_put_contents(WPMU_PLUGIN_DIR . '/fake-pdf.php', <<<'PHP'
+<?php
+add_filter('pre_http_request', function ($pre, $args, $url) {
+    if ($url !== 'https://www.w3.org/old-site/price-list.pdf') {
+        return $pre;
+    }
+    file_put_contents($args['filename'], "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+
+    return ['headers' => ['content-type' => 'application/pdf'], 'body' => '', 'response' => ['code' => 200, 'message' => 'OK'], 'cookies' => [], 'filename' => $args['filename']];
+}, 10, 3);
+PHP); echo '{}';`);
+    const pdf = await site('POST', '/media', { url: 'https://www.w3.org/old-site/price-list.pdf' });
+    expectStatus(pdf, 200);
+    expect(/price-list\.pdf$/.test(pdf.data.url), `document: ${JSON.stringify(pdf.data)}`);
+    expect(JSON.parse(await php(`echo json_encode(['mime' => get_post_mime_type(${pdf.data.id})]);`)).mime === 'application/pdf', 'saved as a PDF');
+    await php(`unlink(WPMU_PLUGIN_DIR . '/fake-pdf.php'); echo '{}';`);
 
     // "" hands the description back to Rank Math.
     const cleared = await site('PUT', `/pages/${made.data.id}`, { seo: { description: '' } });
