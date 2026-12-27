@@ -380,6 +380,7 @@ try {
     const managedBrowser = await chromium.launch(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1,localhost' } } : {});
     let managedPage;
     let managedStep = 'the shop';
+    const managedSessions = new Set();
     try {
         const SHOP = resolve(HERE, 'headless-shop');
         const STORE = 'https://store.anypress.example';
@@ -417,6 +418,9 @@ try {
             await page.check('[name="method"][value="stripe_managed_payments"]');
             await page.click('[data-place]');
             await page.waitForURL(/^https:\/\/checkout\.stripe\.com\//, { timeout: 60000 });
+            // Kept so any subscription the page starts is cancelled at the end, even if FluentCart never records it.
+            const sessionId = /\/(cs_test_[A-Za-z0-9]+)/.exec(page.url())?.[1];
+            if (sessionId) managedSessions.add(sessionId);
             return offered;
         }
         // Stripe's checkout page: the card, the billing address Stripe works the tax out from, then Pay (or Start trial).
@@ -463,11 +467,12 @@ try {
         check('Place order sends the shopper to Stripe\'s own checkout page', /^https:\/\/checkout\.stripe\.com\//.test(page.url()), page.url().slice(0, 60));
         await payOnStripe();
         const landed = page.url();
+        const receiptShown = await page.locator('[class*="fct-thank-you"]').first().isVisible({ timeout: 15000 }).catch(() => false);
         await shot('returned');
         const one = await orderOf('managed@anypress.example');
         const oneState = one && await managedState(one.id);
         const session = oneState?.session ? await php(`$r = (new \\StripeManagedPaymentsFluentCart\\MOR\\API())->getObject('checkout/sessions/${oneState.session}', 'test', ['expand' => ['payment_intent']]); echo json_encode(is_wp_error($r) ? ['error' => $r->get_error_message()] : $r);`) : {};
-        check('Stripe sends the shopper back to the shop, and the order is paid in FluentCart once', landed.startsWith(base) && oneState?.paid === 'paid' && oneState.method === 'stripe_managed_payments' && oneState.mode === 'test' && oneState.charges.length === 1, `${landed.slice(0, 80)} ${JSON.stringify(oneState)}`);
+        check('Stripe sends the shopper back to the shop\'s receipt page, and the order is paid in FluentCart once', landed.startsWith(`${base}/receipt/`) && receiptShown && oneState?.paid === 'paid' && oneState.method === 'stripe_managed_payments' && oneState.mode === 'test' && oneState.charges.length === 1, `${landed.slice(0, 80)} ${JSON.stringify(oneState)}`);
         check('Stripe took the payment as the seller of record, with the sales tax it worked out', session.status === 'complete' && session.payment_status === 'paid' && session.amount_subtotal === 1500 && session.total_details?.amount_tax > 0 && session.payment_intent?.status === 'succeeded' && session.livemode === false, `${session.error || ''} ${session.status} ${session.payment_status} ${session.amount_subtotal}+${session.total_details?.amount_tax} ${session.payment_intent?.status}`);
         check('a shopper who leaves Stripe\'s page is sent back to the shop\'s checkout page', String(session.cancel_url || '').startsWith(`${base}/checkout`), String(session.cancel_url));
         const confirmed = await call('/checkout/confirm', { method: 'POST', body: { order: one?.id, key: one?.key } });
@@ -483,7 +488,8 @@ try {
         if (memberState?.subscription?.stripe) startedSubscriptions.add(memberState.subscription.stripe);
         const memberSub = memberState?.subscription?.stripe ? await stripeGet(`subscriptions/${memberState.subscription.stripe}`) : {};
         check('a free trial through Stripe Managed Payments starts the subscription in FluentCart', /^sub_/.test(memberState?.subscription?.stripe || '') && ['trialing', 'active'].includes(memberState?.subscription?.status), JSON.stringify(memberState));
-        check('Stripe has that subscription on its 7-day trial, 10.00 a month', memberSub.status === 'trialing' && memberSub.items?.data?.[0]?.price?.unit_amount === 1000 && Math.round((memberSub.trial_end - memberSub.trial_start) / 86400) === 7, `${memberSub.status} ${memberSub.items?.data?.[0]?.price?.unit_amount} ${memberSub.trial_end - memberSub.trial_start}`);
+        const memberPrice = memberSub.items?.data?.[0]?.price || {};
+        check('Stripe has that subscription on its 7-day trial, 10.00 a month', memberSub.status === 'trialing' && memberPrice.unit_amount === 1000 && memberPrice.recurring?.interval === 'month' && memberPrice.recurring?.interval_count === 1 && Math.abs(memberSub.trial_end - memberSub.trial_start - 7 * 86400) <= 60, `${memberSub.status} ${memberPrice.unit_amount} every ${memberPrice.recurring?.interval_count} ${memberPrice.recurring?.interval} ${memberSub.trial_end - memberSub.trial_start}s`);
         await shot('trial-returned');
     } catch (error) {
         const shown = managedPage ? await managedPage.evaluate(() => document.body.innerText).catch(() => '') : '';
@@ -491,6 +497,10 @@ try {
         await managedPage?.screenshot({ path: resolve(OUT, 'managed-failed.png') }).catch(() => null);
     } finally {
         await managedBrowser.close();
+        for (const id of managedSessions) {
+            const sub = await php(`$r = (new \\StripeManagedPaymentsFluentCart\\MOR\\API())->getObject('checkout/sessions/${id}', 'test'); echo json_encode(is_wp_error($r) ? null : ($r['subscription'] ?? null));`).catch(() => null);
+            if (typeof sub === 'string' && sub.startsWith('sub_')) startedSubscriptions.add(sub);
+        }
     }
 
     // The signed webhooks the paid orders sent: run the waiting ones (Action Scheduler would, in the background) twice,
