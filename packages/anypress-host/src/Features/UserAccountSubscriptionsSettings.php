@@ -22,12 +22,14 @@ class UserAccountSubscriptionsSettings
     /** The domain the customer last checked or tried to use on this page, to show what it needs. */
     private string $checked_domain = '';
     private string $mail_error = '';
+    private WebsiteInvite $invite;
 
     public function __construct(ProvisioningApi $provisioningApi, ?ConfigService $config = null)
     {
         $this->provisioningApi = $provisioningApi;
         $this->config = $config ?? new ConfigService();
         $this->website_settings = new WebsiteSettings($provisioningApi);
+        $this->invite = new WebsiteInvite($provisioningApi);
 
         add_action('anypress_after_subscription_details_html', [$this, 'render_edit_domain'], 10, 1);
         add_action('remove_tenant_old_domain', [$this, 'remove_tenant_old_domain'], 1, 2);
@@ -95,6 +97,7 @@ class UserAccountSubscriptionsSettings
         echo '</div></details>';
 
         $this->render_mail_sender($subscription_id);
+        $this->invite->render($subscription_id);
     }
 
     /**

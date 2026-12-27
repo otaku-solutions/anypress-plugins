@@ -400,6 +400,21 @@ class ProvisioningApi
             . '&domainName=' . rawurlencode($domain_name));
     }
 
+    /**
+     * Gives a person a WordPress login on the customer's store with the role picked and has the store email them a
+     * link to set their password.
+     *
+     * @throws \Exception
+     */
+    public function invite_user($external_id, string $name, string $email, string $role)
+    {
+        return $this->httpService->post('/v1/tenants/invite?externalId=' . rawurlencode($external_id), [
+            'name' => $name,
+            'email' => $email,
+            'role' => $role,
+        ]);
+    }
+
     public function domain_available($domain)
     {
         $url = '/v1/tenants/domains/available?domain=' . $domain;

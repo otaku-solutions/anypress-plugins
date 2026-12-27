@@ -81,7 +81,7 @@ class AccountStyles
 .anypress-acct-record code{font-size:14px;padding:5px 9px;border-radius:6px;background:rgba(0,0,0,.05);overflow-wrap:anywhere}
 .anypress-acct-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:8px 0 6px}
 .anypress-acct-form label{display:flex;flex-direction:column;gap:6px;flex:1 1 220px;font-weight:600}
-.anypress-acct-form input[type=text]{width:100%;padding:10px 12px;font-size:15px;border:1px solid rgba(0,0,0,.25);border-radius:8px;font-weight:400}
+.anypress-acct-form input[type=text],.anypress-acct-form input[type=email],.anypress-acct-form select{width:100%;padding:10px 12px;font-size:15px;border:1px solid rgba(0,0,0,.25);border-radius:8px;font-weight:400}
 .anypress-acct-error{color:#b3123a;font-weight:600}
 .anypress-acct-note{font-size:.92em;opacity:.8}
 .anypress-acct table.anypress-mail-records{width:100%;border-collapse:collapse;margin:6px 0 14px;font-size:.92em}
@@ -189,7 +189,7 @@ class AccountStyles
 .anypress-acct-record code{font-size:14px;padding:5px 9px;border-radius:6px;background:rgba(0,0,0,.05);overflow-wrap:anywhere}
 .anypress-acct-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:8px 0 6px}
 .anypress-acct-form label{display:flex;flex-direction:column;gap:6px;flex:1 1 220px;font-weight:600}
-.anypress-acct-form input[type=text]{width:100%;padding:10px 12px;font-size:15px;border:1px solid rgba(0,0,0,.25);border-radius:8px;font-weight:400}
+.anypress-acct-form input[type=text],.anypress-acct-form input[type=email],.anypress-acct-form select{width:100%;padding:10px 12px;font-size:15px;border:1px solid rgba(0,0,0,.25);border-radius:8px;font-weight:400}
 .anypress-acct-error{color:#b3123a;font-weight:600}
 .anypress-acct-note{font-size:.92em;opacity:.8}
 .anypress-acct table.anypress-mail-records{width:100%;border-collapse:collapse;margin:6px 0 14px;font-size:.92em}
