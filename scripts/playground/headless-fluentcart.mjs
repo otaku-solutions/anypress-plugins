@@ -654,7 +654,7 @@ try {
     const smSession = smUrl.split('/').pop();
     check('a Stripe Managed Payments order answers with Stripe\'s own checkout page', smPlaced.status === 201 && smOrder.payment?.type === 'redirect' && /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test\d+$/.test(smUrl), `HTTP ${smPlaced.status} ${JSON.stringify(smOrder.payment || smOrder)}`);
     const smMade = await php(`echo json_encode(get_option('stripe-fake', [])['checkout/sessions/${smSession}'] ?? null);`);
-    check('the checkout session is for the order, in test mode, with Stripe as the seller', smMade?.metadata?.fct_ref_id === smOrder.id && smMade.amount_total === 1500 && smMade.mode === 'payment', JSON.stringify({ ref: smMade?.metadata?.fct_ref_id, total: smMade?.amount_total, mode: smMade?.mode }));
+    check('the checkout session is for the order and its total, as a one-time payment', smMade?.metadata?.fct_ref_id === smOrder.id && smMade.amount_total === 1500 && smMade.mode === 'payment', JSON.stringify({ ref: smMade?.metadata?.fct_ref_id, total: smMade?.amount_total, mode: smMade?.mode }));
     const smLost = await call('/checkout/order', { token: smCart });
     check('a lost answer gives the same Stripe checkout page back while it is open', smLost.status === 200 && smLost.json?.payment?.type === 'redirect' && smLost.json.payment.url === smUrl, JSON.stringify(smLost.json?.payment));
     const smEarly = await call('/checkout/confirm', { method: 'POST', body: { order: smOrder.id, key: smOrder.key } });

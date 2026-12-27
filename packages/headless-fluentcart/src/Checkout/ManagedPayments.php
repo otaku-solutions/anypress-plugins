@@ -66,12 +66,15 @@ final class ManagedPayments
     public static function confirm(Order $order)
     {
         $transaction = self::chargeOf($order);
-        if (!$transaction || !class_exists(Confirmations::class)) {
+        if (!$transaction) {
             return new WP_Error('headless_fluentcart_no_payment', __('This order has no payment to confirm.', 'headless-fluentcart'), ['status' => 409]);
         }
-        if ($transaction->status !== Status::TRANSACTION_SUCCEEDED) {
+        if (!self::isPaid($order)) {
+            if (!class_exists(Confirmations::class)) {
+                return new WP_Error('headless_fluentcart_no_payment', __('This order has no payment to confirm.', 'headless-fluentcart'), ['status' => 409]);
+            }
             $sessionId = (string) Arr::get((array) $transaction->meta, 'session_id', '');
-            if ($sessionId !== '') {
+            if ($sessionId !== '' && $transaction->status !== Status::TRANSACTION_SUCCEEDED) {
                 (new Confirmations())->confirmByCheckoutSession($sessionId, $transaction);
             }
         }
@@ -100,7 +103,8 @@ final class ManagedPayments
 
     private static function isPaid(Order $order): bool
     {
-        return in_array($order->payment_status, [Status::PAYMENT_PAID, Status::PAYMENT_AUTHORIZED], true);
+        // Refunded orders were paid first, as the order view counts them.
+        return in_array($order->payment_status, [Status::PAYMENT_PAID, Status::PAYMENT_AUTHORIZED, Status::PAYMENT_PARTIALLY_REFUNDED, Status::PAYMENT_REFUNDED], true);
     }
 
     private static function modeOf(OrderTransaction $transaction): string
