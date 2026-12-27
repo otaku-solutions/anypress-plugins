@@ -17,7 +17,9 @@ final class RateLimitsTest extends TestCase
         yield 'confirming a payment' => ['POST', '/headless-fluentcart/v1/checkout/confirm', 'confirm'];
         yield 'the thank-you page' => ['GET', '/headless-fluentcart/v1/order', 'order_lookup'];
         yield 'a lost checkout answer' => ['GET', '/headless-fluentcart/v1/checkout/order', 'order_lookup'];
-        yield 'adding to the cart' => ['POST', '/headless-fluentcart/v1/cart/add-item', 'cart_write'];
+        yield 'adding to the cart' => ['POST', '/headless-fluentcart/v1/cart/items', 'cart_write'];
+        yield 'taking an item out of the cart' => ['DELETE', '/headless-fluentcart/v1/cart/items/12', 'cart_write'];
+        yield 'changing the cart\'s customer' => ['PATCH', '/headless-fluentcart/v1/cart/customer', 'cart_write'];
         yield 'other letter case' => ['post', '/Headless-FluentCart/V1/Checkout', 'place_order'];
         yield 'signing in' => ['POST', '/headless-fluentcart/v1/customer/sign-in', 'sign_in'];
         yield 'the customer\'s orders' => ['GET', '/headless-fluentcart/v1/customer/orders', 'account'];

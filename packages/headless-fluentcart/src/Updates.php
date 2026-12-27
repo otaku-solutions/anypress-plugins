@@ -22,7 +22,11 @@ final class Updates
     private const FAILURE_TTL = 3600;
     private const SIGNATURE_CONTEXT = 'anypress-release-v1';
 
-    /** base64 ed25519 public keys that may sign releases; the same release key the release workflow signs with. */
+    /**
+     * base64 ed25519 public keys that may sign releases: the same keys as AnyPressUpdater\Updater::PUBLIC_KEYS. Change
+     * both together when the release key is rotated (docs/releases.md); scripts/release/verify.php checks a Headless
+     * FluentCart release against this list before it is uploaded.
+     */
     public const PUBLIC_KEYS = ['EvYSSAFV7TEuOLASVbTujen1qFCbdH7uuxn8eXo5WCw='];
 
     public static function register(string $pluginFile): void
@@ -41,8 +45,12 @@ final class Updates
     private static function offer($update)
     {
         $release = self::latest();
-        if (!$release || version_compare($release['version'], HEADLESS_FLUENTCART_VERSION, '<=')) {
+        if (!$release) {
             return $update;
+        }
+        if (version_compare($release['version'], HEADLESS_FLUENTCART_VERSION, '<=')) {
+            // Up to date: an entry at the installed version, so WordPress lists it as updatable and offers auto-updates.
+            return ['slug' => self::SLUG, 'version' => HEADLESS_FLUENTCART_VERSION, 'url' => $release['url'], 'package' => '', 'requires_php' => '8.1'];
         }
         return [
             'slug'         => self::SLUG,
@@ -91,19 +99,30 @@ final class Updates
      */
     public static function download($reply, $package)
     {
-        $release = self::latest();
-        if ($reply !== false || !$release || $package !== $release['zip']) {
+        if ($reply !== false || !is_string($package) || !self::isOwnZip($package)) {
             return $reply;
         }
-        if (!function_exists('download_url')) {
+        $release = self::latest();
+        if (!$release || $package !== $release['zip']) {
+            return new WP_Error(
+                'headless_fluentcart_update_not_verified',
+                __('This Headless FluentCart download could not be checked against its checksum and signature, so nothing was changed. Reload the Plugins screen and try again.', 'headless-fluentcart')
+            );
+        }
+        if (!function_exists('wp_tempnam')) {
             require_once ABSPATH . 'wp-admin/includes/file.php';
         }
-        $file = download_url($release['zip']);
-        if (is_wp_error($file)) {
-            return $file;
+        $file = wp_tempnam(self::SLUG . '.zip');
+        $response = wp_safe_remote_get($release['zip'], ['stream' => true, 'filename' => $file] + self::requestArgs(300));
+        if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200) {
+            wp_delete_file($file);
+            return is_wp_error($response) ? $response : new WP_Error(
+                'headless_fluentcart_update_download_failed',
+                __('The Headless FluentCart update could not be downloaded from GitHub.', 'headless-fluentcart')
+            );
         }
-        $sums = wp_remote_retrieve_body(wp_remote_get($release['sums'], ['timeout' => 15]));
-        $signature = trim(wp_remote_retrieve_body(wp_remote_get($release['sig'], ['timeout' => 15])));
+        $sums = wp_remote_retrieve_body(wp_remote_get($release['sums'], self::requestArgs(15)));
+        $signature = trim(wp_remote_retrieve_body(wp_remote_get($release['sig'], self::requestArgs(15))));
         $actual = (string) hash_file('sha256', $file);
         if (!self::listedSum($sums, $actual) || !self::signatureValid($release['version'], $actual, $signature, self::PUBLIC_KEYS)) {
             wp_delete_file($file);
@@ -114,6 +133,26 @@ final class Updates
             );
         }
         return $file;
+    }
+
+    /**
+     * Whether $package is the headless-fluentcart.zip of one of this plugin's releases.
+     */
+    public static function isOwnZip(string $package): bool
+    {
+        $prefix = 'https://github.com/' . self::REPOSITORY . '/releases/download/' . self::TAG_PREFIX;
+        $name = '/' . self::SLUG . '.zip';
+        return strpos($package, $prefix) === 0 && substr($package, -strlen($name)) === $name;
+    }
+
+    /**
+     * Request settings for GitHub, with a plain User-Agent instead of WordPress's, which names the site.
+     *
+     * @return array{timeout: int, headers: array<string, string>, user-agent: string}
+     */
+    private static function requestArgs(int $timeout): array
+    {
+        return ['timeout' => $timeout, 'headers' => [], 'user-agent' => 'Headless FluentCart/' . HEADLESS_FLUENTCART_VERSION];
     }
 
     /**
@@ -186,10 +225,9 @@ final class Updates
         if (is_array($cached)) {
             return $cached['release'] ?? null;
         }
-        $response = wp_remote_get('https://api.github.com/repos/' . self::REPOSITORY . '/releases?per_page=50', [
-            'timeout' => 10,
-            'headers' => ['Accept' => 'application/vnd.github+json', 'User-Agent' => 'Headless FluentCart'],
-        ]);
+        $args = self::requestArgs(10);
+        $args['headers']['Accept'] = 'application/vnd.github+json';
+        $response = wp_remote_get('https://api.github.com/repos/' . self::REPOSITORY . '/releases?per_page=50', $args);
         $releases = json_decode((string) wp_remote_retrieve_body($response), true);
         if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200 || !is_array($releases)) {
             set_site_transient(self::CACHE, ['release' => null], self::FAILURE_TTL);

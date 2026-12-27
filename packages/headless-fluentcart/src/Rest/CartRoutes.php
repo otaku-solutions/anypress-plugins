@@ -24,19 +24,19 @@ final class CartRoutes
         $code = ['type' => 'string', 'required' => true, 'sanitize_callback' => 'sanitize_text_field'];
 
         self::route('/cart', WP_REST_Server::READABLE, 'show');
-        self::route('/cart/add-item', WP_REST_Server::CREATABLE, 'addItem', [
+        self::route('/cart/items', WP_REST_Server::CREATABLE, 'addItem', [
             'id'       => $id,
             'quantity' => ['type' => 'integer', 'default' => 1, 'minimum' => 1, 'sanitize_callback' => 'absint'],
         ]);
-        self::route('/cart/update-item', WP_REST_Server::CREATABLE, 'updateItem', [
+        self::route('/cart/items/(?P<id>[0-9]+)', WP_REST_Server::EDITABLE, 'updateItem', [
             'id'       => $id,
             'quantity' => ['type' => 'integer', 'required' => true, 'minimum' => 0, 'sanitize_callback' => 'absint'],
         ]);
-        self::route('/cart/remove-item', WP_REST_Server::CREATABLE, 'removeItem', ['id' => $id]);
-        self::route('/cart/apply-coupon', WP_REST_Server::CREATABLE, 'applyCoupon', ['code' => $code]);
-        self::route('/cart/remove-coupon', WP_REST_Server::CREATABLE, 'removeCoupon', ['code' => $code]);
-        self::route('/cart/update-customer', WP_REST_Server::CREATABLE, 'updateCustomer');
-        self::route('/cart/select-shipping-rate', WP_REST_Server::CREATABLE, 'selectShippingRate', ['rate_id' => $code]);
+        self::route('/cart/items/(?P<id>[0-9]+)', WP_REST_Server::DELETABLE, 'removeItem', ['id' => $id]);
+        self::route('/cart/coupons', WP_REST_Server::CREATABLE, 'applyCoupon', ['code' => $code]);
+        self::route('/cart/coupons/(?P<code>[^/]+)', WP_REST_Server::DELETABLE, 'removeCoupon', ['code' => $code]);
+        self::route('/cart/customer', WP_REST_Server::EDITABLE, 'updateCustomer');
+        self::route('/cart/shipping-rate', WP_REST_Server::EDITABLE, 'selectShippingRate', ['rate_id' => $code]);
     }
 
     /**

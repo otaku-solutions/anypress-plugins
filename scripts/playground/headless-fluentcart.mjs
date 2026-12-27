@@ -392,40 +392,40 @@ try {
     // Cart
     const noToken = await call('/cart');
     check('no token gives an empty cart', noToken.status === 200 && noToken.json?.items_count === 0, `HTTP ${noToken.status}`);
-    const badToken = await call('/cart/update-item', { method: 'POST', token: 'f'.repeat(64), body: { id: seed.loaf.variations[0], quantity: 2 } });
+    const badToken = await call(`/cart/items/${seed.loaf.variations[0]}`, { method: 'PATCH', token: 'f'.repeat(64), body: { quantity: 2 } });
     check('an unknown token is 404', badToken.status === 404 && badToken.json?.code === 'headless_fluentcart_cart_not_found', `HTTP ${badToken.status} ${badToken.json?.code || ''}`);
 
-    const added = await call('/cart/add-item', { method: 'POST', origin: ALLOWED, body: { id: seed.loaf.variations[0], quantity: 2 } });
+    const added = await call('/cart/items', { method: 'POST', origin: ALLOWED, body: { id: seed.loaf.variations[0], quantity: 2 } });
     const token = added.headers.get('cart-token');
-    check('add-item starts a cart and sends its token', added.status === 200 && /^[a-f0-9]{64}$/.test(token || ''), `HTTP ${added.status} ${added.json?.code || ''}`);
+    check('POST /cart/items starts a cart and sends its token', added.status === 200 && /^[a-f0-9]{64}$/.test(token || ''), `HTTP ${added.status} ${added.json?.code || ''}`);
     check('the cart holds 2 small loaves', added.json?.items?.length === 1 && added.json.items[0].quantity === 2 && added.json.totals?.subtotal === 1700, JSON.stringify(added.json?.totals));
     check('the cart is never cached', (added.headers.get('cache-control') || '').includes('no-store'), added.headers.get('cache-control') || 'no header');
 
-    const more = await call('/cart/add-item', { method: 'POST', token, body: { id: seed.book.variations[0] } });
+    const more = await call('/cart/items', { method: 'POST', token, body: { id: seed.book.variations[0] } });
     check('a second item goes in the same cart', more.json?.items?.length === 2 && more.json.totals?.subtotal === 3200 && more.headers.get('cart-token') === token, JSON.stringify(more.json?.totals));
     check('a cart with a loaf needs shipping', more.json?.needs_shipping === true);
 
-    const set = await call('/cart/update-item', { method: 'POST', token, body: { id: seed.loaf.variations[0], quantity: 1 } });
-    check('update-item sets the quantity', set.json?.items?.find((i) => i.id === seed.loaf.variations[0])?.quantity === 1 && set.json.totals?.subtotal === 2350, JSON.stringify(set.json?.totals));
+    const set = await call(`/cart/items/${seed.loaf.variations[0]}`, { method: 'PATCH', token, body: { quantity: 1 } });
+    check('PATCH /cart/items/{id} sets the quantity', set.json?.items?.find((i) => i.id === seed.loaf.variations[0])?.quantity === 1 && set.json.totals?.subtotal === 2350, JSON.stringify(set.json?.totals));
 
-    const large = await call('/cart/add-item', { method: 'POST', token, body: { id: seed.loaf.variations[1] } });
-    const gone = await call('/cart/remove-item', { method: 'POST', token, body: { id: seed.loaf.variations[1] } });
-    check('remove-item takes one out', large.json?.items?.length === 3 && gone.json?.items?.length === 2 && gone.json.totals?.subtotal === 2350, `${large.json?.items?.length} then ${gone.json?.items?.length}`);
+    const large = await call('/cart/items', { method: 'POST', token, body: { id: seed.loaf.variations[1] } });
+    const gone = await call(`/cart/items/${seed.loaf.variations[1]}`, { method: 'DELETE', token });
+    check('DELETE /cart/items/{id} takes one out', large.json?.items?.length === 3 && gone.json?.items?.length === 2 && gone.json.totals?.subtotal === 2350, `${large.json?.items?.length} then ${gone.json?.items?.length}`);
 
-    const wrongCoupon = await call('/cart/apply-coupon', { method: 'POST', token, body: { code: 'NOPE' } });
+    const wrongCoupon = await call('/cart/coupons', { method: 'POST', token, body: { code: 'NOPE' } });
     check('an unknown coupon is refused', wrongCoupon.status === 400, `HTTP ${wrongCoupon.status} ${wrongCoupon.json?.message || ''}`);
-    const coupon = await call('/cart/apply-coupon', { method: 'POST', token, body: { code: 'SAVE10' } });
+    const coupon = await call('/cart/coupons', { method: 'POST', token, body: { code: 'SAVE10' } });
     check('a coupon takes 10% off', coupon.status === 200 && coupon.json?.coupons?.includes('SAVE10') && coupon.json.totals?.discount === 235, `HTTP ${coupon.status} ${JSON.stringify(coupon.json?.totals || coupon.json)}`);
 
-    const customer = await call('/cart/update-customer', { method: 'POST', token, body: { billing_email: 'shopper@anypress.example', billing_full_name: 'Sam Shopper', billing_country: 'us', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '1 Main St', billing_postcode: '93701' } });
-    check('update-customer keeps the shopper\'s details', customer.status === 200 && customer.json?.customer?.billing_email === 'shopper@anypress.example' && customer.json.customer.billing_country === 'US', `HTTP ${customer.status} ${customer.json?.code || ''}`);
+    const customer = await call('/cart/customer', { method: 'PATCH', token, body: { billing_email: 'shopper@anypress.example', billing_full_name: 'Sam Shopper', billing_country: 'us', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '1 Main St', billing_postcode: '93701' } });
+    check('PATCH /cart/customer keeps the shopper\'s details', customer.status === 200 && customer.json?.customer?.billing_email === 'shopper@anypress.example' && customer.json.customer.billing_country === 'US', `HTTP ${customer.status} ${customer.json?.code || ''}`);
     const rates = customer.json?.shipping?.rates || [];
     check('the address brings the shipping rates', rates.length === 2 && rates.some((r) => r.price === 500) && rates.some((r) => r.price === 1500), JSON.stringify(rates.map((r) => [r.id, r.price])));
-    const badEmail = await call('/cart/update-customer', { method: 'POST', token, body: { billing_email: 'not-an-email' } });
+    const badEmail = await call('/cart/customer', { method: 'PATCH', token, body: { billing_email: 'not-an-email' } });
     check('a bad email is refused', badEmail.status === 400, `HTTP ${badEmail.status}`);
 
-    const express = await call('/cart/select-shipping-rate', { method: 'POST', token, body: { rate_id: String(seed.express) } });
-    check('select-shipping-rate picks express', express.status === 200 && String(express.json?.shipping?.selected_rate) === String(seed.express) && express.json.totals?.shipping === 1500, `HTTP ${express.status} ${JSON.stringify(express.json?.totals || express.json)}`);
+    const express = await call('/cart/shipping-rate', { method: 'PUT', token, body: { rate_id: String(seed.express) } });
+    check('PUT /cart/shipping-rate picks express', express.status === 200 && String(express.json?.shipping?.selected_rate) === String(seed.express) && express.json.totals?.shipping === 1500, `HTTP ${express.status} ${JSON.stringify(express.json?.totals || express.json)}`);
 
     const shown = await call('/cart', { token });
     const t = shown.json?.totals || {};
@@ -436,8 +436,8 @@ try {
     check('totals match FluentCart\'s own', fc.subtotal === t.subtotal && fc.shipping === t.shipping && fc.total === t.total, JSON.stringify(fc));
     check('the cart is in the headless group', fc.group === 'headless', fc.group);
 
-    const dropped = await call('/cart/remove-coupon', { method: 'POST', token, body: { code: 'SAVE10' } });
-    check('remove-coupon takes the discount off', dropped.status === 200 && !dropped.json?.coupons?.length && dropped.json.totals?.discount === 0, JSON.stringify(dropped.json?.totals));
+    const dropped = await call('/cart/coupons/SAVE10', { method: 'DELETE', token });
+    check('DELETE /cart/coupons/{code} takes the discount off', dropped.status === 200 && !dropped.json?.coupons?.length && dropped.json.totals?.discount === 0, JSON.stringify(dropped.json?.totals));
 
     // Checkout
     const noCart = await call('/checkout');
@@ -468,8 +468,8 @@ try {
     check('a cart token with no order is 404', noOrder.status === 404, `HTTP ${noOrder.status}`);
 
     // Stripe, a one-time order: FluentCart makes the PaymentIntent, the browser confirms it, FluentCart records it.
-    const cart2 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart2, body: { billing_email: 'buyer@anypress.example', billing_full_name: 'Bo Buyer', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '2 Main St', billing_postcode: '93701' } });
+    const cart2 = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart2, body: { billing_email: 'buyer@anypress.example', billing_full_name: 'Bo Buyer', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '2 Main St', billing_postcode: '93701' } });
     const striped = await call('/checkout', { method: 'POST', token: cart2, body: { payment_method: 'stripe' } });
     const sOrder = striped.json || {};
     check('a Stripe order answers with the PaymentIntent to confirm', striped.status === 201 && sOrder.payment?.type === 'stripe' && /^pi_test\d+_secret_/.test(sOrder.payment?.client_secret || '') && sOrder.payment?.publishable_key === 'pk_test_playground', `HTTP ${striped.status} ${JSON.stringify(sOrder.payment || sOrder)}`);
@@ -495,8 +495,8 @@ try {
     check('confirming its own setup intent again reads the order back', setupReplay.status === 200 && setupReplay.json?.id === sOrder.id, `HTTP ${setupReplay.status}`);
 
     // A PaymentIntent made outside FluentCart's checkout (as an AI assistant's checkout would) pays the order.
-    const cart3 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart3, body: { billing_email: 'agent@anypress.example', billing_full_name: 'Al Agent', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '3 Main St', billing_postcode: '93701' } });
+    const cart3 = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart3, body: { billing_email: 'agent@anypress.example', billing_full_name: 'Al Agent', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '3 Main St', billing_postcode: '93701' } });
     const aOrder = (await call('/checkout', { method: 'POST', token: cart3, body: { payment_method: 'stripe' } })).json || {};
     const outside = (amount, id) => `$o = get_option('stripe-fake', []); $o['payment_intents/${id}'] = ['id' => '${id}', 'object' => 'payment_intent', 'status' => 'succeeded', 'amount' => ${amount}, 'amount_received' => ${amount}, 'currency' => 'usd', 'payment_method' => 'pm_test', 'latest_charge' => ['id' => 'ch_${id}', 'object' => 'charge', 'status' => 'succeeded', 'paid' => true, 'amount' => ${amount}, 'amount_captured' => ${amount}, 'currency' => 'usd', 'payment_intent' => '${id}', 'payment_method_details' => ['type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242']]]]; update_option('stripe-fake', $o, false);`;
     const markPaid = (id) => php(`$order = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${aOrder.id}')->first(); $r = apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, '${id}'); echo json_encode(is_wp_error($r) ? ['error' => $r->get_error_code()] : ['status' => $r->payment_status]);`);
@@ -509,8 +509,8 @@ try {
     const fakeAfter = await php(`echo json_encode(get_option('stripe-fake', [])['payment_intents/${aOrder.payment?.intent_id}']['status'] ?? null);`);
     check('FluentCart\'s own PaymentIntent for that order is cancelled', fakeAfter === 'canceled', String(fakeAfter));
     // The buyer already paid FluentCart's own intent (its confirmation never arrived): an outside payment is refused.
-    const cart4 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart4, body: { billing_email: 'twice@anypress.example', billing_full_name: 'Tw Ice', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '4 Main St', billing_postcode: '93701' } });
+    const cart4 = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart4, body: { billing_email: 'twice@anypress.example', billing_full_name: 'Tw Ice', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '4 Main St', billing_postcode: '93701' } });
     const tOrder = (await call('/checkout', { method: 'POST', token: cart4, body: { payment_method: 'stripe' } })).json || {};
     const twice = await php(`$o = get_option('stripe-fake', []); $o['payment_intents/${tOrder.payment?.intent_id}']['status'] = 'succeeded'; update_option('stripe-fake', $o, false); ${outside(1500, 'pi_outsideTwice')} $order = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${tOrder.id}')->first(); $r = apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, 'pi_outsideTwice'); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $order->id)->first(); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_code() : null, 'kept' => $t->vendor_charge_id]);`);
     check('an outside payment is refused when FluentCart\'s own one already went through', twice.error === 'headless_fluentcart_paid_twice' && twice.kept === tOrder.payment?.intent_id, JSON.stringify(twice));
@@ -546,8 +546,8 @@ try {
         $product->detail()->create(['post_id' => $product->ID, 'fulfillment_type' => 'digital', 'variation_type' => 'simple', 'manage_stock' => 0, 'stock_availability' => 'in-stock', 'min_price' => 1000, 'max_price' => 1000, 'default_variation_id' => $variant->id]);
         $o = get_option('stripe-fake', []); $o['payment_methods/pm_trial'] = ['id' => 'pm_trial', 'object' => 'payment_method', 'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030], 'customer' => null, 'livemode' => false]; update_option('stripe-fake', $o, false);
         echo json_encode(['variation' => $variant->id]);`);
-    const cart5 = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart5, body: { billing_email: 'member@anypress.example', billing_full_name: 'Mo Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '5 Main St', billing_postcode: '93701' } });
+    const cart5 = (await call('/cart/items', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart5, body: { billing_email: 'member@anypress.example', billing_full_name: 'Mo Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '5 Main St', billing_postcode: '93701' } });
     const trialPlaced = await call('/checkout', { method: 'POST', token: cart5, body: { payment_method: 'stripe' } });
     const trial = trialPlaced.json || {};
     const setupId = trial.payment?.intent_id || '';
@@ -570,8 +570,8 @@ try {
     const ppSet = (key, fields) => php(`$o = get_option('paypal-fake', []); $o['${key}'] = array_merge($o['${key}'] ?? [], json_decode('${JSON.stringify(fields)}', true)); update_option('paypal-fake', $o, false); echo json_encode(true);`);
     const ppOffer = asList(offered.json?.payment_methods).find((m) => m.id === 'paypal');
     check('checkout offers PayPal with the shop\'s client id', ppOffer?.client_id === 'pp_client_playground', JSON.stringify(ppOffer));
-    const ppCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: ppCart, body: { billing_email: 'paypal@anypress.example', billing_full_name: 'Pat Pal', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '6 Main St', billing_postcode: '93701' } });
+    const ppCart = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: ppCart, body: { billing_email: 'paypal@anypress.example', billing_full_name: 'Pat Pal', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '6 Main St', billing_postcode: '93701' } });
     const ppPlaced = await call('/checkout', { method: 'POST', token: ppCart, body: { payment_method: 'paypal' } });
     const pOrder = ppPlaced.json || {};
     const ppId = pOrder.payment?.paypal_order_id || '';
@@ -599,8 +599,8 @@ try {
 
     // A PayPal subscription on the Bread Club's 7-day trial: FluentCart makes the PayPal plan, the buyer starts the
     // subscription in PayPal's buttons with the order's custom_id, and confirming ties it to the order.
-    const ppSubCart = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: ppSubCart, body: { billing_email: 'palmember@anypress.example', billing_full_name: 'Pam Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '7 Main St', billing_postcode: '93701' } });
+    const ppSubCart = (await call('/cart/items', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: ppSubCart, body: { billing_email: 'palmember@anypress.example', billing_full_name: 'Pam Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '7 Main St', billing_postcode: '93701' } });
     const ppSubPlaced = await call('/checkout', { method: 'POST', token: ppSubCart, body: { payment_method: 'paypal' } });
     const psOrder = ppSubPlaced.json || {};
     const plan = psOrder.payment?.plan_id || '';
@@ -621,8 +621,8 @@ try {
     // A free trial where the shop bills renewals itself (FluentCart's store-managed mode with automatic charges): the
     // buyer's PayPal is saved through a setup token, and only the token this order was given confirms it.
     await php(`$s = get_option('fluent_cart_store_settings', []); $s['subscription_management_mode'] = 'store_managed'; $s['subscription_system_charge'] = 'yes'; update_option('fluent_cart_store_settings', $s); echo json_encode(true);`);
-    const ppSaveCart = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: ppSaveCart, body: { billing_email: 'palsaver@anypress.example', billing_full_name: 'Sam Saver', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '8 Main St', billing_postcode: '93701' } });
+    const ppSaveCart = (await call('/cart/items', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: ppSaveCart, body: { billing_email: 'palsaver@anypress.example', billing_full_name: 'Sam Saver', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '8 Main St', billing_postcode: '93701' } });
     const ppSavePlaced = await call('/checkout', { method: 'POST', token: ppSaveCart, body: { payment_method: 'paypal' } });
     const pvOrder = ppSavePlaced.json || {};
     const setupToken = pvOrder.payment?.setup_token_id || '';
@@ -642,10 +642,10 @@ try {
     // It is turned on only here: where it is offered, the add-on takes plain Stripe's place, as on FluentCart's own checkout.
     const smActive = (on) => php(`$s = fluent_cart_get_option('fluent_cart_payment_settings_stripe_managed_payments', []); $s['is_active'] = '${on ? 'yes' : 'no'}'; fluent_cart_update_option('fluent_cart_payment_settings_stripe_managed_payments', $s); echo json_encode(true);`);
     await smActive(true);
-    const smCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: smCart, body: { billing_email: 'managed@anypress.example', billing_full_name: 'Morgan Record', billing_country: 'US', billing_state: 'WA', billing_city: 'Seattle', billing_address_1: '7 Pike St', billing_postcode: '98101' } });
+    const smCart = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: smCart, body: { billing_email: 'managed@anypress.example', billing_full_name: 'Morgan Record', billing_country: 'US', billing_state: 'WA', billing_city: 'Seattle', billing_address_1: '7 Pike St', billing_postcode: '98101' } });
     const smOffered = asList((await call('/checkout', { token: smCart })).json?.payment_methods).map((m) => m.id);
-    const shipCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.loaf.variations[0] } })).headers.get('cart-token');
+    const shipCart = (await call('/cart/items', { method: 'POST', body: { id: seed.loaf.variations[0] } })).headers.get('cart-token');
     const smPhysical = asList((await call('/checkout', { token: shipCart })).json?.payment_methods).map((m) => m.id);
     check('Stripe Managed Payments is offered for a digital cart in plain Stripe\'s place, and not for one that ships', smOffered.includes('stripe_managed_payments') && !smOffered.includes('stripe') && !smPhysical.includes('stripe_managed_payments') && smPhysical.includes('stripe'), `digital ${smOffered.join(',')}; shipped ${smPhysical.join(',')}`);
     const smPlaced = await call('/checkout', { method: 'POST', token: smCart, body: { payment_method: 'stripe_managed_payments' } });
@@ -761,6 +761,9 @@ try {
 
     await signIn({ email: 'member@anypress.example' });
     const memberToken = (await signIn({ email: 'member@anypress.example', code: await codeFor('member@anypress.example') })).json?.token || '';
+    const crossEdit = await asWrite(`/customer/addresses/${work?.id}`, memberToken, { ...address, address_1: 'Hijacked' }, 'PUT');
+    const crossDelete = await asWrite(`/customer/addresses/${work?.id}`, memberToken, {}, 'DELETE');
+    check('another customer cannot change or delete a customer\'s address', !!memberToken && crossEdit.status !== 200 && crossDelete.status !== 200 && (await addressIds()).some((a) => a.id === work?.id && a.address_1 === '1 Work Rd'), `HTTP ${crossEdit.status}/${crossDelete.status}`);
     const subs = await asCustomer('/customer/subscriptions', memberToken);
     const sub = asList(subs.json?.subscriptions?.data)[0] || {};
     check('the member sees their trial subscription', subs.status === 200 && asList(subs.json?.subscriptions?.data).length === 1 && sub.status === 'trialing', `HTTP ${subs.status} ${JSON.stringify(asList(subs.json?.subscriptions?.data).map((s) => s.status))}`);

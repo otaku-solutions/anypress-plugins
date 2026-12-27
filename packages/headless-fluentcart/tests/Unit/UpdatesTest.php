@@ -68,4 +68,12 @@ final class UpdatesTest extends TestCase
         self::assertFalse(Updates::signatureValid('0.8.0', $sum, $signature, Updates::PUBLIC_KEYS), 'another key');
         self::assertFalse(Updates::signatureValid('0.8.0', $sum, 'not base64!', [$key]));
     }
+
+    public function testKnowsItsOwnZipOnly(): void
+    {
+        self::assertTrue(Updates::isOwnZip(self::DOWNLOADS . 'headless-fluentcart-v0.9.0/headless-fluentcart.zip'));
+        self::assertFalse(Updates::isOwnZip(self::DOWNLOADS . 'anypress-client-v2.0.0/anypress-client.zip'));
+        self::assertFalse(Updates::isOwnZip('https://downloads.wordpress.org/plugin/fluent-cart.zip'));
+        self::assertFalse(Updates::isOwnZip('https://example.com/releases/download/headless-fluentcart-v0.9.0/headless-fluentcart.zip'));
+    }
 }

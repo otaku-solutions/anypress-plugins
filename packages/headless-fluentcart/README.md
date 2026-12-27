@@ -41,8 +41,8 @@ async function call(path, options = {}) {
 }
 
 const products = await call('/products?per_page=12');
-const cart = await call('/cart/add-item', { method: 'POST', body: JSON.stringify({ id: products[0].variations[0].id, quantity: 1 }) });
-await call('/cart/update-customer', { method: 'POST', body: JSON.stringify({ billing_email: 'ana@example.com', billing_full_name: 'Ana Ruiz', billing_country: 'US' }) });
+const cart = await call('/cart/items', { method: 'POST', body: JSON.stringify({ id: products[0].variations[0].id, quantity: 1 }) });
+await call('/cart/customer', { method: 'PATCH', body: JSON.stringify({ billing_email: 'ana@example.com', billing_full_name: 'Ana Ruiz', billing_country: 'US' }) });
 const { payment_methods } = await call('/checkout');
 const order = await call('/checkout', { method: 'POST', body: JSON.stringify({ payment_method: 'offline_payment' }) });
 // Keep order.id and order.key for the thank-you page: GET /order?order=<id>&key=<key>
@@ -70,12 +70,13 @@ Things to get right:
 | `GET /products/{id or slug}/reviews/summary` | Its average rating, the count of each star, and whether the visitor (or the customer of a `Customer-Token`) may review it |
 | `POST /products/{id or slug}/reviews` | `content`, `rating`, `title`; send the `Customer-Token` for a signed-in customer, or `reviewer_name` and `reviewer_email` for a guest. FluentCart's review settings decide who may review (by default, customers who bought it) and whether a review waits for approval |
 | `GET /cart` | The cart for the `Cart-Token` header (an empty cart without one) |
-| `POST /cart/add-item` | `id` (a variation id), `quantity`; starts a cart and answers its `Cart-Token` when there is none |
-| `POST /cart/update-item` | `id`, `quantity` (0 takes it out) |
-| `POST /cart/remove-item` | `id` |
-| `POST /cart/apply-coupon`, `/cart/remove-coupon` | `code` |
-| `POST /cart/update-customer` | `billing_email`, `billing_full_name`, `billing_country`, `billing_address_1`... and the `shipping_` ones; tax and shipping rates are worked out again |
-| `POST /cart/select-shipping-rate` | `rate_id`, one of the cart's `shipping.rates` |
+| `POST /cart/items` | `id` (a variation id), `quantity`; starts a cart and answers its `Cart-Token` when there is none |
+| `PATCH /cart/items/{id}` | `quantity` (0 takes it out); `id` is the variation id |
+| `DELETE /cart/items/{id}` | Takes the item out |
+| `POST /cart/coupons` | `code` |
+| `DELETE /cart/coupons/{code}` | Takes the coupon off |
+| `PATCH /cart/customer` | `billing_email`, `billing_full_name`, `billing_country`, `billing_address_1`... and the `shipping_` ones; tax and shipping rates are worked out again |
+| `PUT /cart/shipping-rate` | `rate_id`, one of the cart's `shipping.rates` |
 | `GET /checkout` | The cart and the payment methods it can be paid with (`offline_payment`, `stripe`, `paypal`, `stripe_managed_payments`); the Stripe method carries the shop's `publishable_key` for Stripe.js, and the PayPal one its `client_id` |
 | `POST /checkout` | `payment_method`, `agree_terms` (when the shop asks for it), and any customer field to change last; places the order through FluentCart's own checkout and answers the order with its `id`, `key` and `payment` step |
 | `POST /checkout/confirm` | `order`, `key`, and for Stripe `intent_id`: after Stripe.js confirms the payment, FluentCart asks Stripe and records it. For Stripe Managed Payments, nothing more: the add-on asks Stripe about the order's checkout. For PayPal, the id PayPal's buttons gave back instead: `paypal_order_id`, `paypal_subscription_id` or `paypal_setup_token`; FluentCart asks PayPal, checks the approval belongs to this order, takes the money and records it |

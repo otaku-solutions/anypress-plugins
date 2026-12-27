@@ -102,7 +102,7 @@ async function product(slug) {
         const button = event.target.querySelector('button');
         button.disabled = true;
         try {
-            const cart = await api('/cart/add-item', { method: 'POST', body: { id: Number(form.get('variation')), quantity: Number(form.get('quantity')) } });
+            const cart = await api('/cart/items', { method: 'POST', body: { id: Number(form.get('variation')), quantity: Number(form.get('quantity')) } });
             showCount(cart);
             if (!stale(gen)) view.querySelector('[data-message]').innerHTML = notice(`Added to your cart.`, true);
         } catch (error) {
@@ -139,11 +139,11 @@ async function cart() {
             <div class="card">${totalsTable(c.totals)}<p><a class="button" href="#/checkout">Check out</a></p></div>
         </div><div data-message></div>`;
     const redo = (promise) => promise.then(() => { if (!stale(gen)) cart(); }).catch((error) => { if (!stale(gen)) view.querySelector('[data-message]').innerHTML = notice(error.message); });
-    view.querySelectorAll('[data-qty]').forEach((input) => input.addEventListener('change', () => redo(api('/cart/update-item', { method: 'POST', body: { id: Number(input.dataset.qty), quantity: Number(input.value) } }))));
-    view.querySelectorAll('[data-remove]').forEach((button) => button.addEventListener('click', () => redo(api('/cart/remove-item', { method: 'POST', body: { id: Number(button.dataset.remove) } }))));
+    view.querySelectorAll('[data-qty]').forEach((input) => input.addEventListener('change', () => redo(api(`/cart/items/${Number(input.dataset.qty)}`, { method: 'PATCH', body: { quantity: Number(input.value) } }))));
+    view.querySelectorAll('[data-remove]').forEach((button) => button.addEventListener('click', () => redo(api(`/cart/items/${Number(button.dataset.remove)}`, { method: 'DELETE' }))));
     view.querySelector('[data-coupon]').addEventListener('submit', (event) => {
         event.preventDefault();
-        redo(api('/cart/apply-coupon', { method: 'POST', body: { code: new FormData(event.target).get('code') } }));
+        redo(api('/cart/coupons', { method: 'POST', body: { code: new FormData(event.target).get('code') } }));
     });
 }
 
@@ -270,7 +270,7 @@ async function checkout() {
     ratesBox.addEventListener('change', (event) => {
         if (event.target.name !== 'rate') return;
         const rateId = event.target.value;
-        rateChain = rateChain.then(() => api('/cart/select-shipping-rate', { method: 'POST', body: { rate_id: rateId } })
+        rateChain = rateChain.then(() => api('/cart/shipping-rate', { method: 'PUT', body: { rate_id: rateId } })
             .then((updated) => { rateKnown = true; drawRates(updated.shipping); sum.innerHTML = totalsTable(updated.totals); })
             .catch(async (error) => {
                 message.innerHTML = notice(error.message);
@@ -283,7 +283,7 @@ async function checkout() {
     view.querySelector('[data-address]').addEventListener('submit', async (event) => {
         event.preventDefault();
         try {
-            const updated = await api('/cart/update-customer', { method: 'POST', body: Object.fromEntries(new FormData(event.target)) });
+            const updated = await api('/cart/customer', { method: 'PATCH', body: Object.fromEntries(new FormData(event.target)) });
             drawRates(updated.shipping);
             sum.innerHTML = totalsTable(updated.totals);
             message.innerHTML = notice('Details saved.', true);
