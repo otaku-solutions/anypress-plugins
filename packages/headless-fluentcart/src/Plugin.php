@@ -12,7 +12,7 @@ use HeadlessFluentCart\Rest\Routes;
  */
 final class Plugin
 {
-    public const REST_NAMESPACE = 'fluent-cart/store/v1';
+    public const REST_NAMESPACE = 'headless-fluentcart/v1';
 
     public static function start(): void
     {

@@ -143,13 +143,17 @@ jobs:
         run: scripts/release/publish.sh ${{ steps.tag.outputs.package }} dist
 
       - name: GitHub release
-        # Headless FluentCart goes on other people's shops and has no update channel: a stable release is also a
-        # GitHub release with the zip, from a pushed tag or from "Tag and release plugin" alike.
+        # Headless FluentCart goes on other people's shops and updates from its GitHub releases: a stable release is
+        # also a GitHub release with the zip, its checksum and its signature, from a pushed tag or from "Tag and
+        # release plugin" alike.
         if: env.DRY_RUN != 'true' && steps.tag.outputs.package == 'headless-fluentcart' && !contains(steps.tag.outputs.version, '-beta')
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.tag.outputs.version }}
+          SIGNATURE: ${{ steps.sign.outputs.signature }}
         run: |
+          # The plugin installs an update only when the zip matches SHA256SUMS and this signature (src/Updates.php).
           (cd dist && sha256sum headless-fluentcart.zip > SHA256SUMS)
-          gh release create "$TAG" dist/headless-fluentcart.zip dist/SHA256SUMS -R "$GITHUB_REPOSITORY" \
+          printf '%s\n' "$SIGNATURE" > dist/headless-fluentcart.zip.sig
+          gh release create "$TAG" dist/headless-fluentcart.zip dist/SHA256SUMS dist/headless-fluentcart.zip.sig -R "$GITHUB_REPOSITORY" \
             --title "Headless FluentCart $VERSION" --notes-file "$RUNNER_TEMP/changelog" --verify-tag

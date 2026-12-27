@@ -115,12 +115,17 @@ jobs:
   plugin-check-wporg:
     # Plugins listed on wordpress.org: Plugin Check with every category, the directory checks (plugin_repo)
     # included and nothing excluded, so a build fails here on anything the plugin review team would flag.
+    # Headless FluentCart is held to the same checks except the updater rule: it updates itself from its GitHub
+    # releases (src/Updates.php) while it is not on wordpress.org.
     name: Plugin Check for wordpress.org (${{ matrix.package }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         package: [otaku-migration-for-fluent, headless-fluentcart]
+        include:
+          - package: headless-fluentcart
+            exclude-checks: plugin_updater
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -139,6 +144,7 @@ jobs:
         uses: WordPress/plugin-check-action@v1
         with:
           build-dir: build/${{ matrix.package }}
+          exclude-checks: ${{ matrix.exclude-checks || '' }}
           ignore-warnings: false
           # Warnings fail too: the wordpress.org reviewers read every one.
           strict: true

@@ -1,5 +1,5 @@
 // Headless FluentCart on a Playground store of the online-store site type (AnyPress Client on, ANYPRESS_TENANT_ROLES
-// set): its routes under /wp-json/fluent-cart/store/v1 answer, an allowed outside site gets in, any other site's
+// set): its routes under /wp-json/headless-fluentcart/v1 answer, an allowed outside site gets in, any other site's
 // browser is turned away, and server calls (no Origin header) pass. Then, on products, a coupon and two shipping
 // rates made with FluentCart's own models: the product and category routes, and a whole cart through the Cart-Token
 // header (add, change and take out items, a coupon, the shopper's address, a shipping rate), its totals checked
@@ -338,7 +338,7 @@ async function call(path, { method = 'GET', origin, body, token } = {}) {
     if (origin) headers.Origin = origin;
     if (token) headers['Cart-Token'] = token;
     if (body) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${base}/wp-json/fluent-cart/store/v1${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(`${base}/wp-json/headless-fluentcart/v1${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     let json = null;
     try { json = JSON.parse(text); } catch { /* not JSON */ }
@@ -355,7 +355,7 @@ try {
     check('an allowed site gets in', allowed.status === 200 && allowed.headers.get('access-control-allow-origin') === ALLOWED, `HTTP ${allowed.status}, allow-origin ${allowed.headers.get('access-control-allow-origin')}`);
     check('an allowed site may read Cart-Token', (allowed.headers.get('access-control-expose-headers') || '').includes('Cart-Token'), allowed.headers.get('access-control-expose-headers') || 'no header');
 
-    const preflight = await fetch(`${base}/wp-json/fluent-cart/store/v1/about`, { method: 'OPTIONS', headers: { Origin: ALLOWED, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'cart-token,content-type' } });
+    const preflight = await fetch(`${base}/wp-json/headless-fluentcart/v1/about`, { method: 'OPTIONS', headers: { Origin: ALLOWED, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'cart-token,content-type' } });
     check('an allowed site may send Cart-Token', preflight.ok && preflight.headers.get('access-control-allow-origin') === ALLOWED && (preflight.headers.get('access-control-allow-headers') || '').includes('Cart-Token'), preflight.headers.get('access-control-allow-headers') || 'no header');
 
     const other = await call('/about', { origin: 'https://someone-else.example' });
@@ -363,7 +363,7 @@ try {
 
     const otherRoute = await fetch(`${base}/wp-json/wp/v2/types`, { headers: { Origin: ALLOWED } });
     check('other routes don\'t offer Cart-Token', !(otherRoute.headers.get('access-control-expose-headers') || '').includes('Cart-Token'), otherRoute.headers.get('access-control-expose-headers') || 'no header');
-    const mixedCase = await fetch(`${base}/wp-json/Fluent-Cart/Store/V1/about`, { headers: { Origin: 'https://someone-else.example' } });
+    const mixedCase = await fetch(`${base}/wp-json/Headless-FluentCart/V1/about`, { headers: { Origin: 'https://someone-else.example' } });
     check('the route in other letter case is turned away too', mixedCase.status === 403 || mixedCase.status === 404, `HTTP ${mixedCase.status}`);
 
     const fluentOwn = await fetch(`${base}/wp-json/fluent-cart/v2/public/products`, { headers: { Origin: 'https://someone-else.example' } });
@@ -392,40 +392,40 @@ try {
     // Cart
     const noToken = await call('/cart');
     check('no token gives an empty cart', noToken.status === 200 && noToken.json?.items_count === 0, `HTTP ${noToken.status}`);
-    const badToken = await call('/cart/update-item', { method: 'POST', token: 'f'.repeat(64), body: { id: seed.loaf.variations[0], quantity: 2 } });
+    const badToken = await call(`/cart/items/${seed.loaf.variations[0]}`, { method: 'PATCH', token: 'f'.repeat(64), body: { quantity: 2 } });
     check('an unknown token is 404', badToken.status === 404 && badToken.json?.code === 'headless_fluentcart_cart_not_found', `HTTP ${badToken.status} ${badToken.json?.code || ''}`);
 
-    const added = await call('/cart/add-item', { method: 'POST', origin: ALLOWED, body: { id: seed.loaf.variations[0], quantity: 2 } });
+    const added = await call('/cart/items', { method: 'POST', origin: ALLOWED, body: { id: seed.loaf.variations[0], quantity: 2 } });
     const token = added.headers.get('cart-token');
-    check('add-item starts a cart and sends its token', added.status === 200 && /^[a-f0-9]{64}$/.test(token || ''), `HTTP ${added.status} ${added.json?.code || ''}`);
+    check('POST /cart/items starts a cart and sends its token', added.status === 200 && /^[a-f0-9]{64}$/.test(token || ''), `HTTP ${added.status} ${added.json?.code || ''}`);
     check('the cart holds 2 small loaves', added.json?.items?.length === 1 && added.json.items[0].quantity === 2 && added.json.totals?.subtotal === 1700, JSON.stringify(added.json?.totals));
     check('the cart is never cached', (added.headers.get('cache-control') || '').includes('no-store'), added.headers.get('cache-control') || 'no header');
 
-    const more = await call('/cart/add-item', { method: 'POST', token, body: { id: seed.book.variations[0] } });
+    const more = await call('/cart/items', { method: 'POST', token, body: { id: seed.book.variations[0] } });
     check('a second item goes in the same cart', more.json?.items?.length === 2 && more.json.totals?.subtotal === 3200 && more.headers.get('cart-token') === token, JSON.stringify(more.json?.totals));
     check('a cart with a loaf needs shipping', more.json?.needs_shipping === true);
 
-    const set = await call('/cart/update-item', { method: 'POST', token, body: { id: seed.loaf.variations[0], quantity: 1 } });
-    check('update-item sets the quantity', set.json?.items?.find((i) => i.id === seed.loaf.variations[0])?.quantity === 1 && set.json.totals?.subtotal === 2350, JSON.stringify(set.json?.totals));
+    const set = await call(`/cart/items/${seed.loaf.variations[0]}`, { method: 'PATCH', token, body: { quantity: 1 } });
+    check('PATCH /cart/items/{id} sets the quantity', set.json?.items?.find((i) => i.id === seed.loaf.variations[0])?.quantity === 1 && set.json.totals?.subtotal === 2350, JSON.stringify(set.json?.totals));
 
-    const large = await call('/cart/add-item', { method: 'POST', token, body: { id: seed.loaf.variations[1] } });
-    const gone = await call('/cart/remove-item', { method: 'POST', token, body: { id: seed.loaf.variations[1] } });
-    check('remove-item takes one out', large.json?.items?.length === 3 && gone.json?.items?.length === 2 && gone.json.totals?.subtotal === 2350, `${large.json?.items?.length} then ${gone.json?.items?.length}`);
+    const large = await call('/cart/items', { method: 'POST', token, body: { id: seed.loaf.variations[1] } });
+    const gone = await call(`/cart/items/${seed.loaf.variations[1]}`, { method: 'DELETE', token });
+    check('DELETE /cart/items/{id} takes one out', large.json?.items?.length === 3 && gone.json?.items?.length === 2 && gone.json.totals?.subtotal === 2350, `${large.json?.items?.length} then ${gone.json?.items?.length}`);
 
-    const wrongCoupon = await call('/cart/apply-coupon', { method: 'POST', token, body: { code: 'NOPE' } });
+    const wrongCoupon = await call('/cart/coupons', { method: 'POST', token, body: { code: 'NOPE' } });
     check('an unknown coupon is refused', wrongCoupon.status === 400, `HTTP ${wrongCoupon.status} ${wrongCoupon.json?.message || ''}`);
-    const coupon = await call('/cart/apply-coupon', { method: 'POST', token, body: { code: 'SAVE10' } });
+    const coupon = await call('/cart/coupons', { method: 'POST', token, body: { code: 'SAVE10' } });
     check('a coupon takes 10% off', coupon.status === 200 && coupon.json?.coupons?.includes('SAVE10') && coupon.json.totals?.discount === 235, `HTTP ${coupon.status} ${JSON.stringify(coupon.json?.totals || coupon.json)}`);
 
-    const customer = await call('/cart/update-customer', { method: 'POST', token, body: { billing_email: 'shopper@anypress.example', billing_full_name: 'Sam Shopper', billing_country: 'us', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '1 Main St', billing_postcode: '93701' } });
-    check('update-customer keeps the shopper\'s details', customer.status === 200 && customer.json?.customer?.billing_email === 'shopper@anypress.example' && customer.json.customer.billing_country === 'US', `HTTP ${customer.status} ${customer.json?.code || ''}`);
+    const customer = await call('/cart/customer', { method: 'PATCH', token, body: { billing_email: 'shopper@anypress.example', billing_full_name: 'Sam Shopper', billing_country: 'us', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '1 Main St', billing_postcode: '93701' } });
+    check('PATCH /cart/customer keeps the shopper\'s details', customer.status === 200 && customer.json?.customer?.billing_email === 'shopper@anypress.example' && customer.json.customer.billing_country === 'US', `HTTP ${customer.status} ${customer.json?.code || ''}`);
     const rates = customer.json?.shipping?.rates || [];
     check('the address brings the shipping rates', rates.length === 2 && rates.some((r) => r.price === 500) && rates.some((r) => r.price === 1500), JSON.stringify(rates.map((r) => [r.id, r.price])));
-    const badEmail = await call('/cart/update-customer', { method: 'POST', token, body: { billing_email: 'not-an-email' } });
+    const badEmail = await call('/cart/customer', { method: 'PATCH', token, body: { billing_email: 'not-an-email' } });
     check('a bad email is refused', badEmail.status === 400, `HTTP ${badEmail.status}`);
 
-    const express = await call('/cart/select-shipping-rate', { method: 'POST', token, body: { rate_id: String(seed.express) } });
-    check('select-shipping-rate picks express', express.status === 200 && String(express.json?.shipping?.selected_rate) === String(seed.express) && express.json.totals?.shipping === 1500, `HTTP ${express.status} ${JSON.stringify(express.json?.totals || express.json)}`);
+    const express = await call('/cart/shipping-rate', { method: 'PUT', token, body: { rate_id: String(seed.express) } });
+    check('PUT /cart/shipping-rate picks express', express.status === 200 && String(express.json?.shipping?.selected_rate) === String(seed.express) && express.json.totals?.shipping === 1500, `HTTP ${express.status} ${JSON.stringify(express.json?.totals || express.json)}`);
 
     const shown = await call('/cart', { token });
     const t = shown.json?.totals || {};
@@ -436,8 +436,8 @@ try {
     check('totals match FluentCart\'s own', fc.subtotal === t.subtotal && fc.shipping === t.shipping && fc.total === t.total, JSON.stringify(fc));
     check('the cart is in the headless group', fc.group === 'headless', fc.group);
 
-    const dropped = await call('/cart/remove-coupon', { method: 'POST', token, body: { code: 'SAVE10' } });
-    check('remove-coupon takes the discount off', dropped.status === 200 && !dropped.json?.coupons?.length && dropped.json.totals?.discount === 0, JSON.stringify(dropped.json?.totals));
+    const dropped = await call('/cart/coupons/SAVE10', { method: 'DELETE', token });
+    check('DELETE /cart/coupons/{code} takes the discount off', dropped.status === 200 && !dropped.json?.coupons?.length && dropped.json.totals?.discount === 0, JSON.stringify(dropped.json?.totals));
 
     // Checkout
     const noCart = await call('/checkout');
@@ -468,8 +468,8 @@ try {
     check('a cart token with no order is 404', noOrder.status === 404, `HTTP ${noOrder.status}`);
 
     // Stripe, a one-time order: FluentCart makes the PaymentIntent, the browser confirms it, FluentCart records it.
-    const cart2 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart2, body: { billing_email: 'buyer@anypress.example', billing_full_name: 'Bo Buyer', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '2 Main St', billing_postcode: '93701' } });
+    const cart2 = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart2, body: { billing_email: 'buyer@anypress.example', billing_full_name: 'Bo Buyer', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '2 Main St', billing_postcode: '93701' } });
     const striped = await call('/checkout', { method: 'POST', token: cart2, body: { payment_method: 'stripe' } });
     const sOrder = striped.json || {};
     check('a Stripe order answers with the PaymentIntent to confirm', striped.status === 201 && sOrder.payment?.type === 'stripe' && /^pi_test\d+_secret_/.test(sOrder.payment?.client_secret || '') && sOrder.payment?.publishable_key === 'pk_test_playground', `HTTP ${striped.status} ${JSON.stringify(sOrder.payment || sOrder)}`);
@@ -495,8 +495,8 @@ try {
     check('confirming its own setup intent again reads the order back', setupReplay.status === 200 && setupReplay.json?.id === sOrder.id, `HTTP ${setupReplay.status}`);
 
     // A PaymentIntent made outside FluentCart's checkout (as an AI assistant's checkout would) pays the order.
-    const cart3 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart3, body: { billing_email: 'agent@anypress.example', billing_full_name: 'Al Agent', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '3 Main St', billing_postcode: '93701' } });
+    const cart3 = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart3, body: { billing_email: 'agent@anypress.example', billing_full_name: 'Al Agent', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '3 Main St', billing_postcode: '93701' } });
     const aOrder = (await call('/checkout', { method: 'POST', token: cart3, body: { payment_method: 'stripe' } })).json || {};
     const outside = (amount, id) => `$o = get_option('stripe-fake', []); $o['payment_intents/${id}'] = ['id' => '${id}', 'object' => 'payment_intent', 'status' => 'succeeded', 'amount' => ${amount}, 'amount_received' => ${amount}, 'currency' => 'usd', 'payment_method' => 'pm_test', 'latest_charge' => ['id' => 'ch_${id}', 'object' => 'charge', 'status' => 'succeeded', 'paid' => true, 'amount' => ${amount}, 'amount_captured' => ${amount}, 'currency' => 'usd', 'payment_intent' => '${id}', 'payment_method_details' => ['type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242']]]]; update_option('stripe-fake', $o, false);`;
     const markPaid = (id) => php(`$order = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${aOrder.id}')->first(); $r = apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, '${id}'); echo json_encode(is_wp_error($r) ? ['error' => $r->get_error_code()] : ['status' => $r->payment_status]);`);
@@ -509,8 +509,8 @@ try {
     const fakeAfter = await php(`echo json_encode(get_option('stripe-fake', [])['payment_intents/${aOrder.payment?.intent_id}']['status'] ?? null);`);
     check('FluentCart\'s own PaymentIntent for that order is cancelled', fakeAfter === 'canceled', String(fakeAfter));
     // The buyer already paid FluentCart's own intent (its confirmation never arrived): an outside payment is refused.
-    const cart4 = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart4, body: { billing_email: 'twice@anypress.example', billing_full_name: 'Tw Ice', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '4 Main St', billing_postcode: '93701' } });
+    const cart4 = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart4, body: { billing_email: 'twice@anypress.example', billing_full_name: 'Tw Ice', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '4 Main St', billing_postcode: '93701' } });
     const tOrder = (await call('/checkout', { method: 'POST', token: cart4, body: { payment_method: 'stripe' } })).json || {};
     const twice = await php(`$o = get_option('stripe-fake', []); $o['payment_intents/${tOrder.payment?.intent_id}']['status'] = 'succeeded'; update_option('stripe-fake', $o, false); ${outside(1500, 'pi_outsideTwice')} $order = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${tOrder.id}')->first(); $r = apply_filters('headless_fluentcart_mark_paid_by_stripe_intent', null, $order, 'pi_outsideTwice'); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $order->id)->first(); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_code() : null, 'kept' => $t->vendor_charge_id]);`);
     check('an outside payment is refused when FluentCart\'s own one already went through', twice.error === 'headless_fluentcart_paid_twice' && twice.kept === tOrder.payment?.intent_id, JSON.stringify(twice));
@@ -546,8 +546,8 @@ try {
         $product->detail()->create(['post_id' => $product->ID, 'fulfillment_type' => 'digital', 'variation_type' => 'simple', 'manage_stock' => 0, 'stock_availability' => 'in-stock', 'min_price' => 1000, 'max_price' => 1000, 'default_variation_id' => $variant->id]);
         $o = get_option('stripe-fake', []); $o['payment_methods/pm_trial'] = ['id' => 'pm_trial', 'object' => 'payment_method', 'type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242', 'exp_month' => 12, 'exp_year' => 2030], 'customer' => null, 'livemode' => false]; update_option('stripe-fake', $o, false);
         echo json_encode(['variation' => $variant->id]);`);
-    const cart5 = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: cart5, body: { billing_email: 'member@anypress.example', billing_full_name: 'Mo Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '5 Main St', billing_postcode: '93701' } });
+    const cart5 = (await call('/cart/items', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: cart5, body: { billing_email: 'member@anypress.example', billing_full_name: 'Mo Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '5 Main St', billing_postcode: '93701' } });
     const trialPlaced = await call('/checkout', { method: 'POST', token: cart5, body: { payment_method: 'stripe' } });
     const trial = trialPlaced.json || {};
     const setupId = trial.payment?.intent_id || '';
@@ -570,8 +570,8 @@ try {
     const ppSet = (key, fields) => php(`$o = get_option('paypal-fake', []); $o['${key}'] = array_merge($o['${key}'] ?? [], json_decode('${JSON.stringify(fields)}', true)); update_option('paypal-fake', $o, false); echo json_encode(true);`);
     const ppOffer = asList(offered.json?.payment_methods).find((m) => m.id === 'paypal');
     check('checkout offers PayPal with the shop\'s client id', ppOffer?.client_id === 'pp_client_playground', JSON.stringify(ppOffer));
-    const ppCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: ppCart, body: { billing_email: 'paypal@anypress.example', billing_full_name: 'Pat Pal', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '6 Main St', billing_postcode: '93701' } });
+    const ppCart = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: ppCart, body: { billing_email: 'paypal@anypress.example', billing_full_name: 'Pat Pal', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '6 Main St', billing_postcode: '93701' } });
     const ppPlaced = await call('/checkout', { method: 'POST', token: ppCart, body: { payment_method: 'paypal' } });
     const pOrder = ppPlaced.json || {};
     const ppId = pOrder.payment?.paypal_order_id || '';
@@ -599,8 +599,8 @@ try {
 
     // A PayPal subscription on the Bread Club's 7-day trial: FluentCart makes the PayPal plan, the buyer starts the
     // subscription in PayPal's buttons with the order's custom_id, and confirming ties it to the order.
-    const ppSubCart = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: ppSubCart, body: { billing_email: 'palmember@anypress.example', billing_full_name: 'Pam Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '7 Main St', billing_postcode: '93701' } });
+    const ppSubCart = (await call('/cart/items', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: ppSubCart, body: { billing_email: 'palmember@anypress.example', billing_full_name: 'Pam Member', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '7 Main St', billing_postcode: '93701' } });
     const ppSubPlaced = await call('/checkout', { method: 'POST', token: ppSubCart, body: { payment_method: 'paypal' } });
     const psOrder = ppSubPlaced.json || {};
     const plan = psOrder.payment?.plan_id || '';
@@ -621,8 +621,8 @@ try {
     // A free trial where the shop bills renewals itself (FluentCart's store-managed mode with automatic charges): the
     // buyer's PayPal is saved through a setup token, and only the token this order was given confirms it.
     await php(`$s = get_option('fluent_cart_store_settings', []); $s['subscription_management_mode'] = 'store_managed'; $s['subscription_system_charge'] = 'yes'; update_option('fluent_cart_store_settings', $s); echo json_encode(true);`);
-    const ppSaveCart = (await call('/cart/add-item', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: ppSaveCart, body: { billing_email: 'palsaver@anypress.example', billing_full_name: 'Sam Saver', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '8 Main St', billing_postcode: '93701' } });
+    const ppSaveCart = (await call('/cart/items', { method: 'POST', body: { id: club.variation } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: ppSaveCart, body: { billing_email: 'palsaver@anypress.example', billing_full_name: 'Sam Saver', billing_country: 'US', billing_state: 'CA', billing_city: 'Fresno', billing_address_1: '8 Main St', billing_postcode: '93701' } });
     const ppSavePlaced = await call('/checkout', { method: 'POST', token: ppSaveCart, body: { payment_method: 'paypal' } });
     const pvOrder = ppSavePlaced.json || {};
     const setupToken = pvOrder.payment?.setup_token_id || '';
@@ -642,10 +642,10 @@ try {
     // It is turned on only here: where it is offered, the add-on takes plain Stripe's place, as on FluentCart's own checkout.
     const smActive = (on) => php(`$s = fluent_cart_get_option('fluent_cart_payment_settings_stripe_managed_payments', []); $s['is_active'] = '${on ? 'yes' : 'no'}'; fluent_cart_update_option('fluent_cart_payment_settings_stripe_managed_payments', $s); echo json_encode(true);`);
     await smActive(true);
-    const smCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
-    await call('/cart/update-customer', { method: 'POST', token: smCart, body: { billing_email: 'managed@anypress.example', billing_full_name: 'Morgan Record', billing_country: 'US', billing_state: 'WA', billing_city: 'Seattle', billing_address_1: '7 Pike St', billing_postcode: '98101' } });
+    const smCart = (await call('/cart/items', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/customer', { method: 'PATCH', token: smCart, body: { billing_email: 'managed@anypress.example', billing_full_name: 'Morgan Record', billing_country: 'US', billing_state: 'WA', billing_city: 'Seattle', billing_address_1: '7 Pike St', billing_postcode: '98101' } });
     const smOffered = asList((await call('/checkout', { token: smCart })).json?.payment_methods).map((m) => m.id);
-    const shipCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.loaf.variations[0] } })).headers.get('cart-token');
+    const shipCart = (await call('/cart/items', { method: 'POST', body: { id: seed.loaf.variations[0] } })).headers.get('cart-token');
     const smPhysical = asList((await call('/checkout', { token: shipCart })).json?.payment_methods).map((m) => m.id);
     check('Stripe Managed Payments is offered for a digital cart in plain Stripe\'s place, and not for one that ships', smOffered.includes('stripe_managed_payments') && !smOffered.includes('stripe') && !smPhysical.includes('stripe_managed_payments') && smPhysical.includes('stripe'), `digital ${smOffered.join(',')}; shipped ${smPhysical.join(',')}`);
     const smPlaced = await call('/checkout', { method: 'POST', token: smCart, body: { payment_method: 'stripe_managed_payments' } });
@@ -672,7 +672,7 @@ try {
     // Customer accounts: a customer token from a password or an emailed code, then FluentCart's own portal answers.
     const mails = () => php(`echo json_encode(get_option('mail-calls', []));`);
     const codeFor = async (email) => [...(await mails())].reverse().find((m) => m.to === email)?.message?.match(/\b(\d{6})\b/)?.[1] || '';
-    const asCustomer = (path, token) => fetch(`${base}/wp-json/fluent-cart/store/v1${path}`, { headers: { Accept: 'application/json', ...(token ? { 'Customer-Token': token } : {}) } }).then(async (r) => ({ status: r.status, headers: r.headers, json: await r.json().catch(() => null) }));
+    const asCustomer = (path, token) => fetch(`${base}/wp-json/headless-fluentcart/v1${path}`, { headers: { Accept: 'application/json', ...(token ? { 'Customer-Token': token } : {}) } }).then(async (r) => ({ status: r.status, headers: r.headers, json: await r.json().catch(() => null) }));
     const signIn = (body) => call('/customer/sign-in', { method: 'POST', body });
     const nobody = await asCustomer('/customer/orders');
     check('account routes need a customer token', nobody.status === 401 && nobody.json?.code === 'headless_fluentcart_not_signed_in', `HTTP ${nobody.status}`);
@@ -691,6 +691,52 @@ try {
     check('another customer\'s order is not shown', notTheirs.status !== 200 && !notTheirs.json?.order, `HTTP ${notTheirs.status}`);
     const profile = await asCustomer('/customer', buyerToken);
     check('the profile is the signed-in customer', profile.status === 200 && JSON.stringify(profile.json).includes('buyer@anypress.example'), `HTTP ${profile.status}`);
+
+    // The rest of FluentCart's portal: downloads, the profile, saved addresses and product reviews.
+    const asWrite = (path, token, body = {}, method = 'POST') => fetch(`${base}/wp-json/headless-fluentcart/v1${path}`, { method, headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...(token ? { 'Customer-Token': token } : {}) }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, headers: r.headers, json: await r.json().catch(() => null) }));
+    await php(`\\FluentCart\\App\\Models\\ProductDownload::query()->create(['post_id' => ${seed.book.id}, 'product_variation_id' => [], 'download_identifier' => wp_generate_uuid4(), 'title' => 'Recipe Book PDF', 'type' => 'pdf', 'driver' => 'local', 'file_name' => 'recipe-book.pdf', 'file_path' => 'recipe-book.pdf', 'file_url' => '', 'file_size' => 2048, 'settings' => [], 'serial' => 1]); echo json_encode(true);`);
+    const downloads = await asCustomer('/customer/downloads', buyerToken);
+    const downloadsText = JSON.stringify(downloads.json || {});
+    check('the customer\'s downloads list the file they bought, with a signed link', downloads.status === 200 && downloadsText.includes('Recipe Book PDF') && /fluent-cart=download/.test(downloadsText.replace(/\\\//g, '/')), `HTTP ${downloads.status} ${downloadsText.slice(0, 300)}`);
+    const noDownloads = await asCustomer('/customer/downloads');
+    check('downloads need a customer token', noDownloads.status === 401, `HTTP ${noDownloads.status}`);
+
+    const renamed = await asWrite('/customer', buyerToken, { first_name: 'Bonnie', last_name: 'Buyer', email: 'someone-else@anypress.example' }, 'PATCH');
+    const renamedRow = await php(`$c = \\FluentCart\\App\\Models\\Customer::query()->where('email', 'buyer@anypress.example')->first(); echo json_encode(['first' => $c ? $c->first_name : null, 'last' => $c ? $c->last_name : null, 'moved' => (bool) \\FluentCart\\App\\Models\\Customer::query()->where('email', 'someone-else@anypress.example')->first()]);`);
+    check('the profile takes a new name but keeps the account\'s email', renamed.status === 200 && renamedRow.first === 'Bonnie' && renamedRow.last === 'Buyer' && renamedRow.moved === false, `HTTP ${renamed.status} ${JSON.stringify(renamed.json)} ${JSON.stringify(renamedRow)}`);
+    const address = { type: 'shipping', label: 'Home', name: 'Bonnie Buyer', address_1: '9 Oak Ave', city: 'Fresno', state: 'CA', postcode: '93702', country: 'US' };
+    const addedAddress = await asWrite('/customer/addresses', buyerToken, address);
+    const addressIds = async () => php(`$c = \\FluentCart\\App\\Models\\Customer::query()->where('email', 'buyer@anypress.example')->first(); echo json_encode(\\FluentCart\\App\\Models\\CustomerAddresses::query()->where('customer_id', $c->id)->where('type', 'shipping')->get(['id', 'address_1', 'is_primary', 'label'])->toArray());`);
+    const saved = (await addressIds()).find((a) => a.address_1 === '9 Oak Ave');
+    check('a new shipping address is saved to the customer', addedAddress.status === 200 && !!saved, `HTTP ${addedAddress.status} ${JSON.stringify(addedAddress.json)}`);
+    const edited = await asWrite(`/customer/addresses/${saved?.id}`, buyerToken, { ...address, address_1: '10 Oak Ave' }, 'PUT');
+    check('an address can be changed', edited.status === 200 && (await addressIds()).some((a) => a.id === saved?.id && a.address_1 === '10 Oak Ave'), `HTTP ${edited.status} ${JSON.stringify(edited.json)}`);
+    const second = await asWrite('/customer/addresses', buyerToken, { ...address, label: 'Work', address_1: '1 Work Rd' });
+    const work = (await addressIds()).find((a) => a.address_1 === '1 Work Rd');
+    const primary = await asWrite(`/customer/addresses/${work?.id}/primary`, buyerToken, { type: 'shipping' });
+    check('another address can be made the primary one', second.status === 200 && primary.status === 200 && (await addressIds()).some((a) => a.id === work?.id && Number(a.is_primary) === 1), `HTTP ${second.status}/${primary.status} ${JSON.stringify(primary.json)}`);
+    const strangerEdit = await asWrite(`/customer/addresses/${saved?.id}`, '', { ...address, address_1: 'Hijacked' }, 'PUT');
+    check('changing an address needs a customer token', strangerEdit.status === 401 && !(await addressIds()).some((a) => a.address_1 === 'Hijacked'), `HTTP ${strangerEdit.status}`);
+    const removed = await asWrite(`/customer/addresses/${saved?.id}`, buyerToken, {}, 'DELETE');
+    check('an address can be deleted', removed.status === 200 && !(await addressIds()).some((a) => a.id === saved?.id), `HTTP ${removed.status} ${JSON.stringify(removed.json)}`);
+
+    const guestReview = await asWrite(`/products/${seed.book.slug}/reviews`, '', { rating: 5, content: 'Never bought it.', reviewer_name: 'Guest', reviewer_email: 'guest@anypress.example' });
+    check('with FluentCart\'s default "verified buyers" setting, a guest may not review', guestReview.status === 403, `HTTP ${guestReview.status} ${JSON.stringify(guestReview.json)}`);
+    const review = await asWrite(`/products/${seed.book.slug}/reviews`, buyerToken, { rating: 4, title: 'Good bread', content: 'The sourdough starter page is the best part.' });
+    const reviewRow = await php(`$r = \\FluentCart\\App\\Models\\ProductReview::query()->where('post_id', ${seed.book.id})->latest('id')->first(); if ($r) { $r->status = 'approved'; $r->save(); } echo json_encode($r ? ['rating' => (int) $r->rating, 'verified' => (int) $r->is_verified, 'email' => $r->reviewer_email, 'user' => (int) $r->user_id] : null);`);
+    check('a customer who bought it reviews it as a verified buyer', review.status === 200 && reviewRow?.rating === 4 && reviewRow?.verified === 1, `HTTP ${review.status} ${JSON.stringify(review.json)} ${JSON.stringify(reviewRow)}`);
+    const reviews = await call(`/products/${seed.book.id}/reviews`);
+    // FluentCart keeps each product's rating summary in its product details and fills it in with MySQL's
+    // JSON_MERGE_PATCH, which Playground's SQLite does not have. Show that answer, then write the summary as
+    // FluentCart would on MySQL and read it through the route.
+    const unseeded = await call(`/products/${seed.book.slug}/reviews/summary`);
+    console.log(`  (on SQLite, FluentCart's own summary update answers HTTP ${unseeded.status}: ${String(unseeded.json?.message || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300)})`);
+    await php(`$d = \\FluentCart\\App\\Models\\ProductDetail::query()->where('post_id', ${seed.book.id})->first(); $info = (array) ($d->other_info ?: []); $info['rating_breakdown'] = [5 => 0, 4 => 1, 3 => 0, 2 => 0, 1 => 0]; $info['review_count'] = 1; $info['average_rating'] = 4; $d->other_info = $info; $d->save(); echo json_encode(true);`);
+    const summary = await call(`/products/${seed.book.slug}/reviews/summary`);
+    check('reviews read back as data, without FluentCart\'s page HTML', reviews.status === 200 && JSON.stringify(reviews.json).includes('sourdough starter') && !('reviews_html' in (reviews.json || {})), `HTTP ${reviews.status} ${JSON.stringify(Object.keys(reviews.json || {}))}`);
+    check('the rating summary counts the review', summary.status === 200 && summary.json?.summary?.total === 1 && Number(summary.json?.summary?.average) === 4 && !('stars_html' in (summary.json || {})), `HTTP ${summary.status} ${JSON.stringify(summary.json).slice(0, 300)}`);
+    const noProduct = await call('/products/no-such-product/reviews');
+    check('reviews of a product that is not there are 404', noProduct.status === 404 && noProduct.json?.code === 'headless_fluentcart_product_not_found', `HTTP ${noProduct.status}`);
 
     const codeSent = await signIn({ email: 'shopper@anypress.example' });
     const shopperCode = await codeFor('shopper@anypress.example');
@@ -715,6 +761,9 @@ try {
 
     await signIn({ email: 'member@anypress.example' });
     const memberToken = (await signIn({ email: 'member@anypress.example', code: await codeFor('member@anypress.example') })).json?.token || '';
+    const crossEdit = await asWrite(`/customer/addresses/${work?.id}`, memberToken, { ...address, address_1: 'Hijacked' }, 'PUT');
+    const crossDelete = await asWrite(`/customer/addresses/${work?.id}`, memberToken, {}, 'DELETE');
+    check('another customer cannot change or delete a customer\'s address', !!memberToken && crossEdit.status !== 200 && crossDelete.status !== 200 && (await addressIds()).some((a) => a.id === work?.id && a.address_1 === '1 Work Rd'), `HTTP ${crossEdit.status}/${crossDelete.status}`);
     const subs = await asCustomer('/customer/subscriptions', memberToken);
     const sub = asList(subs.json?.subscriptions?.data)[0] || {};
     check('the member sees their trial subscription', subs.status === 200 && asList(subs.json?.subscriptions?.data).length === 1 && sub.status === 'trialing', `HTTP ${subs.status} ${JSON.stringify(asList(subs.json?.subscriptions?.data).map((s) => s.status))}`);
@@ -723,10 +772,24 @@ try {
     const otherSub = await asCustomer(`/customer/subscriptions/${sub.uuid}`, buyerToken);
     check('another customer cannot read it', otherSub.status !== 200 || !JSON.stringify(otherSub.json).includes(sub.uuid || 'none'), `HTTP ${otherSub.status}`);
 
+    // Pause and resume, through FluentCart's own rules: Stripe bills this one, and FluentCart's Stripe can't pause,
+    // so it says so; a subscription the shop bills itself pauses and resumes.
+    const stripePause = await asWrite(`/customer/subscriptions/${sub.uuid}/pause`, memberToken);
+    check('a Stripe-billed subscription is not paused, and FluentCart says why', stripePause.status >= 400 && stripePause.status < 500 && (await php(`echo json_encode(\\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${sub.uuid}')->value('status'));`)) === 'trialing', `HTTP ${stripePause.status} ${JSON.stringify(stripePause.json)}`);
+    const storeBilled = await php(`$s = \\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${sub.uuid}')->first(); $copy = $s->replicate(); $copy->uuid = md5(wp_generate_uuid4()); $copy->collection_method = 'manual'; $copy->status = 'active'; $copy->vendor_subscription_id = ''; $copy->next_billing_date = gmdate('Y-m-d H:i:s', time() + 20 * DAY_IN_SECONDS); $copy->save(); echo json_encode($copy->uuid);`);
+    const strangerPause = await asWrite(`/customer/subscriptions/${storeBilled}/pause`, shopperToken);
+    const paused = await asWrite(`/customer/subscriptions/${storeBilled}/pause`, memberToken);
+    const statusOf = (uuid) => php(`echo json_encode(\\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${uuid}')->value('status'));`);
+    check('another customer cannot pause it', strangerPause.status >= 400 && strangerPause.status !== 429, `HTTP ${strangerPause.status}`);
+    check('the member pauses a subscription the shop bills itself', paused.status === 200 && (await statusOf(storeBilled)) === 'paused', `HTTP ${paused.status} ${JSON.stringify(paused.json)}`);
+    const resumed = await asWrite(`/customer/subscriptions/${storeBilled}/resume`, memberToken);
+    check('and resumes it', resumed.status === 200 && (await statusOf(storeBilled)) === 'active', `HTTP ${resumed.status} ${JSON.stringify(resumed.json)}`);
+    await php(`\\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${storeBilled}')->delete(); echo json_encode(true);`);
+
     // Subscription changes: a new card (checked with Stripe first, or confirmed by the shopper when the bank asks),
     // then turning off auto-renew, through FluentCart's own subscription code.
     await php(`$o = get_option('stripe-fake', []); foreach (['pm_new' => '4444', 'pm_ask' => '3155'] as $id => $last4) { $o['payment_methods/' . $id] = ['id' => $id, 'object' => 'payment_method', 'type' => 'card', 'card' => ['brand' => 'mastercard', 'last4' => $last4, 'exp_month' => 1, 'exp_year' => 2031, 'fingerprint' => 'fp' . $last4], 'customer' => null, 'livemode' => false]; } update_option('stripe-fake', $o, false); echo json_encode(true);`);
-    const changeCard = (uuid, token, body) => fetch(`${base}/wp-json/fluent-cart/store/v1/customer/subscriptions/${uuid}/payment-method`, { method: 'POST', headers: { 'Customer-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+    const changeCard = (uuid, token, body) => fetch(`${base}/wp-json/headless-fluentcart/v1/customer/subscriptions/${uuid}/payment-method`, { method: 'POST', headers: { 'Customer-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
     const strangerCard = await changeCard(sub.uuid, shopperToken, { payment_method_id: 'pm_new' });
     check('another customer cannot change the card', strangerCard.status === 404 || strangerCard.status === 401, `HTTP ${strangerCard.status}`);
     const newCard = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_new' });
@@ -742,18 +805,18 @@ try {
     check('after the shopper confirms, the card is saved', asked.status === 200 && asked.json?.card?.last_4 === '3155', `HTTP ${asked.status} ${JSON.stringify(asked.json)}`);
     const madeUp = await changeCard(sub.uuid, memberToken, { payment_method_id: 'pm_madeUp' });
     check('a card Stripe does not know is refused', madeUp.status === 422, `HTTP ${madeUp.status}`);
-    const cancelled = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/subscriptions/${sub.uuid}/cancel`, { method: 'POST', headers: { 'Customer-Token': memberToken } }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+    const cancelled = await fetch(`${base}/wp-json/headless-fluentcart/v1/customer/subscriptions/${sub.uuid}/cancel`, { method: 'POST', headers: { 'Customer-Token': memberToken } }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
     const afterCancel = await php(`$s = \\FluentCart\\App\\Models\\Subscription::query()->where('uuid', '${sub.uuid}')->first(); echo json_encode(['status' => $s->status, 'stripe' => get_option('stripe-fake', [])['subscriptions/' . $s->vendor_subscription_id]['status'] ?? null]);`);
     check('cancelling turns off auto-renew in FluentCart and Stripe', cancelled.status === 200 && afterCancel.stripe === 'canceled' && afterCancel.status !== 'trialing', `HTTP ${cancelled.status} ${JSON.stringify(cancelled.json)} ${JSON.stringify(afterCancel)}`);
-    const twiceCancelled = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/subscriptions/${sub.uuid}/cancel`, { method: 'POST', headers: { 'Customer-Token': memberToken } });
+    const twiceCancelled = await fetch(`${base}/wp-json/headless-fluentcart/v1/customer/subscriptions/${sub.uuid}/cancel`, { method: 'POST', headers: { 'Customer-Token': memberToken } });
     check('cancelling again is refused, not repeated', twiceCancelled.status >= 400, `HTTP ${twiceCancelled.status}`);
 
-    const out = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/sign-out`, { method: 'POST', headers: { 'Customer-Token': buyerToken } });
+    const out = await fetch(`${base}/wp-json/headless-fluentcart/v1/customer/sign-out`, { method: 'POST', headers: { 'Customer-Token': buyerToken } });
     const afterOut = await asCustomer('/customer/orders', buyerToken);
     check('signing out ends the token', out.status === 200 && afterOut.status === 401, `HTTP ${out.status}/${afterOut.status}`);
     await php(`wp_set_password('A-new-password-7', get_user_by('email', 'shopper@anypress.example')->ID); echo json_encode(true);`);
     check('a new password ends the old tokens', (await asCustomer('/customer/orders', shopperToken)).status === 401);
-    const customerPreflight = await fetch(`${base}/wp-json/fluent-cart/store/v1/customer/orders`, { method: 'OPTIONS', headers: { Origin: ALLOWED, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'customer-token' } });
+    const customerPreflight = await fetch(`${base}/wp-json/headless-fluentcart/v1/customer/orders`, { method: 'OPTIONS', headers: { Origin: ALLOWED, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'customer-token' } });
     check('an allowed site may send Customer-Token', (customerPreflight.headers.get('access-control-allow-headers') || '').includes('Customer-Token'), customerPreflight.headers.get('access-control-allow-headers') || 'no header');
 
     // A real browser on the outside shop. The shop's files are served at the allowed address; Stripe.js is a

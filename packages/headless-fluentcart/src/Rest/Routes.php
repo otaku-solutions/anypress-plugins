@@ -9,7 +9,7 @@ use WP_REST_Response;
 use WP_REST_Server;
 
 /**
- * Registers Headless FluentCart's routes under fluent-cart/store/v1.
+ * Registers Headless FluentCart's routes under headless-fluentcart/v1.
  */
 final class Routes
 {
@@ -25,6 +25,7 @@ final class Routes
         CartRoutes::register();
         CheckoutRoutes::register();
         CustomerRoutes::register();
+        ReviewRoutes::register();
     }
 
     /**

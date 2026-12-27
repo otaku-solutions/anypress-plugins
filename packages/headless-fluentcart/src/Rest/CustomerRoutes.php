@@ -23,6 +23,26 @@ use WP_REST_Server;
 final class CustomerRoutes
 {
     private const UUID = '(?P<uuid>[a-zA-Z0-9-]{1,64})';
+    private const ADDRESS = '(?P<address>[0-9]{1,20})';
+    private const TEXT = ['type' => 'string', 'sanitize_callback' => 'sanitize_text_field'];
+    private const PROFILE_ARGS = [
+        'first_name' => self::TEXT,
+        'last_name'  => self::TEXT,
+    ];
+    private const ADDRESS_ARGS = [
+        'type'                  => ['type' => 'string', 'enum' => ['billing', 'shipping']],
+        'label'                 => self::TEXT,
+        'name'                  => self::TEXT,
+        'address_1'             => ['type' => 'string', 'sanitize_callback' => 'sanitize_textarea_field'],
+        'address_2'             => ['type' => 'string', 'sanitize_callback' => 'sanitize_textarea_field'],
+        'city'                  => self::TEXT,
+        'state'                 => self::TEXT,
+        'postcode'              => self::TEXT,
+        'country'               => self::TEXT,
+        'company_name'          => self::TEXT,
+        'vat_number'            => self::TEXT,
+        'legal_registration_id' => self::TEXT,
+    ];
     private const PAGE_ARGS = [
         'page'     => ['type' => 'integer', 'default' => 1, 'minimum' => 1],
         'per_page' => ['type' => 'integer', 'default' => 10, 'minimum' => 1, 'maximum' => 100],
@@ -52,7 +72,28 @@ final class CustomerRoutes
             '/customer/orders/' . self::UUID        => ['/orders/{uuid}', []],
             '/customer/subscriptions'               => ['/subscriptions', self::PAGE_ARGS],
             '/customer/subscriptions/' . self::UUID => ['/subscriptions/{uuid}', []],
+            '/customer/downloads'                   => ['/downloads', self::PAGE_ARGS + ['search' => ['type' => 'string', 'default' => '', 'sanitize_callback' => 'sanitize_text_field']]],
+            '/customer/reviews'                     => ['/reviews', self::PAGE_ARGS + ['type' => ['type' => 'string', 'default' => '', 'enum' => ['', 'pending']]]],
         ];
+
+        // Writes, each one of FluentCart's own customer portal routes run as the signed-in customer.
+        $writes = [
+            ['/customer', WP_REST_Server::EDITABLE, '/update', self::PROFILE_ARGS],
+            ['/customer/addresses', WP_REST_Server::CREATABLE, '/create-address', self::ADDRESS_ARGS],
+            ['/customer/addresses/' . self::ADDRESS, WP_REST_Server::EDITABLE, '/edit-address', self::ADDRESS_ARGS],
+            ['/customer/addresses/' . self::ADDRESS, WP_REST_Server::DELETABLE, '/delete-address', []],
+            ['/customer/addresses/' . self::ADDRESS . '/primary', WP_REST_Server::CREATABLE, '/make-primary-address', ['type' => ['type' => 'string', 'required' => true, 'enum' => ['billing', 'shipping']]]],
+            ['/customer/subscriptions/' . self::UUID . '/pause', WP_REST_Server::CREATABLE, '/subscriptions/{uuid}/pause', []],
+            ['/customer/subscriptions/' . self::UUID . '/resume', WP_REST_Server::CREATABLE, '/subscriptions/{uuid}/resume', []],
+        ];
+        foreach ($writes as [$route, $methods, $path, $args]) {
+            register_rest_route(Plugin::REST_NAMESPACE, $route, [
+                'methods'             => $methods,
+                'callback'            => static fn (WP_REST_Request $request) => self::write($path, $request),
+                'permission_callback' => [self::class, 'signedIn'],
+                'args'                => $args,
+            ]);
+        }
         register_rest_route(Plugin::REST_NAMESPACE, '/customer/subscriptions/' . self::UUID . '/cancel', [
             'methods'             => WP_REST_Server::CREATABLE,
             'callback'            => [self::class, 'cancel'],
@@ -201,12 +242,45 @@ final class CustomerRoutes
     }
 
     /**
+     * Runs one of FluentCart's customer portal write routes as the signed-in customer, with only the fields its
+     * route here declares. FluentCart's address and profile forms ask for the account's email too: it is always the
+     * customer's own, never one the outside site sends.
+     */
+    private static function write(string $path, WP_REST_Request $request): WP_REST_Response
+    {
+        $customer = CustomerResource::getCurrentCustomer();
+        if (!$customer) {
+            return self::noStore(['code' => 'headless_fluentcart_no_customer', 'message' => __('This account has no customer record yet: it makes one with its first order.', 'headless-fluentcart'), 'data' => ['status' => 404]], 404);
+        }
+        $path = str_replace('{uuid}', (string) $request->get_param('uuid'), $path);
+        $params = [];
+        foreach (array_keys($request->get_attributes()['args'] ?? []) as $key) {
+            if ($request->has_param($key) && $request->get_param($key) !== null) {
+                $params[$key] = $request->get_param($key);
+            }
+        }
+        if ($request->get_param('address')) {
+            $params[$path === '/edit-address' ? 'id' : 'addressId'] = (int) $request->get_param('address');
+        }
+        if ($path === '/update' || $path === '/create-address' || $path === '/edit-address') {
+            $params['email'] = (string) $customer->email;
+        }
+        [$status, $data] = FluentCartCall::run('POST', '/customer-profile' . $path, $params);
+        return self::noStore($data, $status);
+    }
+
+    /**
      * Runs one of FluentCart's customer portal routes as the signed-in customer and answers what it answers.
      */
     private static function portal(string $method, string $path, WP_REST_Request $request): WP_REST_Response
     {
         $path = str_replace('{uuid}', (string) $request->get_param('uuid'), $path);
-        $params = array_filter(['page' => $request->get_param('page'), 'per_page' => $request->get_param('per_page')], static fn ($v) => $v !== null);
+        $params = array_filter([
+            'page'     => $request->get_param('page'),
+            'per_page' => $request->get_param('per_page'),
+            'search'   => $request->get_param('search'),
+            'type'     => $request->get_param('type'),
+        ], static fn ($v) => $v !== null && $v !== '');
         [$status, $data] = FluentCartCall::run($method, '/customer-profile' . $path, $params);
         return self::noStore($data, $status);
     }

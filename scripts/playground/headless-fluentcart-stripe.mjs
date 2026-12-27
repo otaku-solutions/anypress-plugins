@@ -171,7 +171,7 @@ async function call(path, { method = 'GET', origin, body, token } = {}) {
     if (origin) headers.Origin = origin;
     if (token) headers['Cart-Token'] = token;
     if (body) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${base}/wp-json/fluent-cart/store/v1${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const res = await fetch(`${base}/wp-json/headless-fluentcart/v1${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await res.text();
     let json = null;
     try { json = JSON.parse(text); } catch { /* not JSON */ }
@@ -348,7 +348,7 @@ try {
         const signIn = await call('/customer/sign-in', { method: 'POST', body: { email: 'member@anypress.example', code } });
         const customerToken = signIn.json?.token;
         const newCard = await php(`$r = (new \\FluentCart\\App\\Modules\\PaymentMethods\\StripeGateway\\API\\API())->createStripeObject('payment_methods', ['type' => 'card', 'card' => ['token' => 'tok_mastercard']]); echo json_encode(is_wp_error($r) ? ['error' => $r->get_error_message()] : ['id' => $r['id'] ?? ($r->id ?? null)]);`);
-        const asMember = (path, body) => fetch(`${base}/wp-json/fluent-cart/store/v1${path}`, { method: 'POST', headers: { 'Customer-Token': customerToken, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+        const asMember = (path, body) => fetch(`${base}/wp-json/headless-fluentcart/v1${path}`, { method: 'POST', headers: { 'Customer-Token': customerToken, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
         const changed = await asMember(`/customer/subscriptions/${trial?.uuid}/payment-method`, { payment_method_id: newCard.id });
         const afterChange = trial?.stripe ? await stripeGet(`subscriptions/${trial.stripe}`) : {};
         check('a signed-in customer puts a new card on the subscription, at Stripe too', signIn.status === 200 && changed.status === 200 && afterChange.default_payment_method === newCard.id, `sign-in ${signIn.status}, HTTP ${changed.status} ${changed.json?.code || ''} ${changed.json?.message || ''}, Stripe ${afterChange.default_payment_method} vs ${newCard.id}`);

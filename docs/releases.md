@@ -7,7 +7,7 @@ The plugins update from one channel only: the AnyPress API they are connected to
 | anypress-host | `anypress-host` | Storefront, from the channel. An admin clicks Update. |
 | anypress-payments | `anypress-payments` | Storefront, from the channel, with anypress-host's API credentials. |
 | anypress-client | `anypress-client` | **Never by itself.** It comes with the store's template version; a store gets a newer one by moving to a newer version (`moveTenantToAVersion`). Its release zips are for template builds. |
-| headless-fluentcart | `headless-fluentcart` | Goes on other people's FluentCart shops, so it doesn't use the channel: each stable release is also a GitHub release with `headless-fluentcart.zip` and `SHA256SUMS`, and a shop owner uploads the new zip in WordPress. |
+| headless-fluentcart | `headless-fluentcart` | Goes on other people's FluentCart shops, so it doesn't use the channel: each stable release is also a GitHub release with `headless-fluentcart.zip`, `SHA256SUMS` and `headless-fluentcart.zip.sig` (the release signature). Shops get it through WordPress's own update screens: the plugin's `Update URI` points at this repository, and it installs a release only when the zip matches its checksum and signature. |
 
 ## How a Site Updates
 
@@ -48,8 +48,8 @@ To publish releases to your own API (for example from a fork), make your own key
    ```
 
 2. Add the **whole PEM file** (including the `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----` lines) as the repository's GitHub Actions secret `WAAS_RELEASE_SIGNING_KEY`, for example `gh secret set WAAS_RELEASE_SIGNING_KEY -R <owner>/<repo> < anypress-release-signing.pem`. Keep the file offline, or delete it once the secret is set and accept that losing the secret means rotating the key.
-3. Put the printed public key (44 characters ending in `=`) into `Updater::PUBLIC_KEYS` and run `scripts/sync-updater.sh`; releases built after that verify.
+3. Put the printed public key (44 characters ending in `=`) into `Updater::PUBLIC_KEYS` and run `scripts/sync-updater.sh`, and put it into Headless FluentCart's own list, `Updates::PUBLIC_KEYS` in `packages/headless-fluentcart/src/Updates.php`; releases built after that verify.
 4. Create an R2 API token with **Object Read & Write** on your releases bucket only, and add it as the secrets `R2_RELEASES_ACCESS_KEY_ID` and `R2_RELEASES_SECRET_ACCESS_KEY`. Add the repository variables `R2_ENDPOINT` = `https://<account id>.r2.cloudflarestorage.com` and `R2_RELEASES_BUCKET` = your bucket name.
 5. The API needs read access to the bucket: `RELEASES_S3_BUCKET` and a read token (`RELEASES_S3_ACCESS_KEY_ID`, `RELEASES_S3_SECRET_ACCESS_KEY`) in its environment.
 
-Rotating the key: add the new public key next to the old one in `PUBLIC_KEYS` and release that, switch the secret to the new private key, and remove the old public key a release later.
+Rotating the key: add the new public key next to the old one in both `PUBLIC_KEYS` lists (`Updater` and Headless FluentCart's `Updates`) and release both, switch the secret to the new private key, and remove the old public key a release later.

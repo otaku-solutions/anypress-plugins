@@ -4,7 +4,8 @@
 //   php scripts/release/verify.php <slug> <version> <zip> <signature> [<public key>...]
 //
 // Without public keys on the command line it uses Updater::PUBLIC_KEYS, the keys the plugins
-// trust, so a release signed with any other key fails here, before it is uploaded.
+// trust (Headless FluentCart: its own Updates::PUBLIC_KEYS), so a release signed with any other key fails
+// here, before it is uploaded.
 
 define('ABSPATH', __DIR__ . '/');
 require dirname(__DIR__, 2) . '/packages/anypress-updater/src/Updater.php';
@@ -20,6 +21,15 @@ $keys = array_slice($argv, 5);
 if (!$keys && getenv('ANYPRESS_RELEASE_TEST_PUBLIC_KEYS')) {
     // Only scripts/release/test.sh sets this; the workflows never do.
     $keys = preg_split('/\s+/', trim(getenv('ANYPRESS_RELEASE_TEST_PUBLIC_KEYS')));
+}
+if (!$keys && $slug === 'headless-fluentcart') {
+    // Headless FluentCart checks its updates itself, against its own copy of the keys.
+    require dirname(__DIR__, 2) . '/packages/headless-fluentcart/src/Updates.php';
+    $keys = \HeadlessFluentCart\Updates::PUBLIC_KEYS;
+    if (!$keys) {
+        fwrite(STDERR, "Updates::PUBLIC_KEYS is empty: add the release public key to packages/headless-fluentcart/src/Updates.php first.\n");
+        exit(1);
+    }
 }
 if (!$keys) {
     $keys = Updater::PUBLIC_KEYS;
