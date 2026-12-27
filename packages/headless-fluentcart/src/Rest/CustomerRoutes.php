@@ -78,17 +78,17 @@ final class CustomerRoutes
 
         // Writes, each one of FluentCart's own customer portal routes run as the signed-in customer.
         $writes = [
-            '/customer'                                               => ['/update', self::PROFILE_ARGS],
-            '/customer/addresses'                                     => ['/create-address', self::ADDRESS_ARGS],
-            '/customer/addresses/' . self::ADDRESS                    => ['/edit-address', self::ADDRESS_ARGS],
-            '/customer/addresses/' . self::ADDRESS . '/primary'       => ['/make-primary-address', ['type' => ['type' => 'string', 'required' => true, 'enum' => ['billing', 'shipping']]]],
-            '/customer/addresses/' . self::ADDRESS . '/delete'        => ['/delete-address', []],
-            '/customer/subscriptions/' . self::UUID . '/pause'        => ['/subscriptions/{uuid}/pause', []],
-            '/customer/subscriptions/' . self::UUID . '/resume'       => ['/subscriptions/{uuid}/resume', []],
+            ['/customer', WP_REST_Server::EDITABLE, '/update', self::PROFILE_ARGS],
+            ['/customer/addresses', WP_REST_Server::CREATABLE, '/create-address', self::ADDRESS_ARGS],
+            ['/customer/addresses/' . self::ADDRESS, WP_REST_Server::EDITABLE, '/edit-address', self::ADDRESS_ARGS],
+            ['/customer/addresses/' . self::ADDRESS, WP_REST_Server::DELETABLE, '/delete-address', []],
+            ['/customer/addresses/' . self::ADDRESS . '/primary', WP_REST_Server::CREATABLE, '/make-primary-address', ['type' => ['type' => 'string', 'required' => true, 'enum' => ['billing', 'shipping']]]],
+            ['/customer/subscriptions/' . self::UUID . '/pause', WP_REST_Server::CREATABLE, '/subscriptions/{uuid}/pause', []],
+            ['/customer/subscriptions/' . self::UUID . '/resume', WP_REST_Server::CREATABLE, '/subscriptions/{uuid}/resume', []],
         ];
-        foreach ($writes as $route => [$path, $args]) {
+        foreach ($writes as [$route, $methods, $path, $args]) {
             register_rest_route(Plugin::REST_NAMESPACE, $route, [
-                'methods'             => WP_REST_Server::CREATABLE,
+                'methods'             => $methods,
                 'callback'            => static fn (WP_REST_Request $request) => self::write($path, $request),
                 'permission_callback' => [self::class, 'signedIn'],
                 'args'                => $args,

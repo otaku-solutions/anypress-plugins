@@ -4,7 +4,7 @@ Open REST routes for running a FluentCart shop from a site built outside WordPre
 
 It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, and every cart call answers with the whole cart.
 
-- Routes: `/wp-json/fluent-cart/store/v1/`
+- Routes: `/wp-json/headless-fluentcart/v1/`
 - Settings: Settings, Headless FluentCart (allowed sites, order webhook address, webhook secret)
 - Needs WordPress 6.9+, PHP 8.1+ and FluentCart
 - Download: the newest `headless-fluentcart-v*` release on this repository's Releases page (`headless-fluentcart.zip`, with `SHA256SUMS`)
@@ -19,7 +19,7 @@ It follows WooCommerce's Store API: the cart travels in a `Cart-Token` header, a
    - **Order Webhook Address**: optional. Where the shop tells your site about new, paid, refunded and cancelled orders (see Webhooks).
    - **Webhook Secret**: made when you save. Copy it to your site so it can check each webhook. Tick "Make a new secret when I save" to change it.
 4. For Stripe, keep FluentCart's own Stripe webhook set up in Stripe as FluentCart's settings show it: Stripe tells FluentCart about payments that finish later. For PayPal, connect it in FluentCart with its Smart Buttons checkout and keep FluentCart's PayPal webhook: PayPal tells FluentCart about renewals, refunds and payments it held for review.
-5. Open `/wp-json/fluent-cart/store/v1/about` on the shop: it answers the plugin and FluentCart versions when everything is on.
+5. Open `/wp-json/headless-fluentcart/v1/about` on the shop: it answers the plugin and FluentCart versions when everything is on.
 
 The shop keeps working as a normal WordPress shop too: its own pages, checkout and customer portal stay as they are.
 
@@ -28,7 +28,7 @@ The shop keeps working as a normal WordPress shop too: its own pages, checkout a
 A browser on an allowed site, or your own server, calls the routes with `fetch`. A whole working example, in plain JavaScript with no build step, is `scripts/playground/headless-shop` in this repository: products, a cart, checkout with Cash on Delivery, Stripe or PayPal, the thank-you page and a signed-in account page.
 
 ```js
-const api = 'https://wp.example.com/wp-json/fluent-cart/store/v1';
+const api = 'https://wp.example.com/wp-json/headless-fluentcart/v1';
 let cartToken = localStorage.getItem('cartToken');
 
 async function call(path, options = {}) {
@@ -84,11 +84,11 @@ Things to get right:
 | `POST /customer/sign-in` | `email` and `password`, or `email` and `code`: answers `{"token", "expires_in"}`. `email` alone emails a 6-digit code (15 minutes, 5 tries) and answers 202 whether or not the address has an account. A code also signs in someone who only bought as a guest: FluentCart makes their account from their customer record |
 | `POST /customer/sign-out` | Ends the `Customer-Token` sent with it |
 | `GET /customer` | The signed-in customer's profile |
-| `POST /customer` | `first_name`, `last_name`: changes the customer's name (the email stays the account's) |
+| `PATCH /customer` | `first_name`, `last_name`: changes the customer's name (the email stays the account's) |
 | `POST /customer/addresses` | `type` (`billing` or `shipping`), `name`, `address_1`, `address_2`, `city`, `state`, `postcode`, `country`, `label`, `company_name`, `vat_number`: saves an address |
-| `POST /customer/addresses/{id}` | The same fields: changes a saved address |
+| `PUT /customer/addresses/{id}` | The same fields: changes a saved address |
 | `POST /customer/addresses/{id}/primary` | `type`: makes it the primary billing or shipping address |
-| `POST /customer/addresses/{id}/delete` | Deletes a saved address |
+| `DELETE /customer/addresses/{id}` | Deletes a saved address |
 | `GET /customer/downloads` | Files from the customer's paid orders (`page`, `per_page`, `search`), each with a signed download link that works for an hour |
 | `GET /customer/orders`, `/customer/orders/{id}` | Their orders (`page`, `per_page`), and one order with its items, payments and downloads |
 | `GET /customer/subscriptions`, `/customer/subscriptions/{id}` | Their subscriptions, and one subscription |

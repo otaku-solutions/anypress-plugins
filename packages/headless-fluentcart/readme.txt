@@ -16,7 +16,7 @@ Headless FluentCart adds open REST routes to your WordPress site so a site built
 
 It follows the same pattern as WooCommerce's Store API: a cart is found by a Cart-Token header, not a WordPress login, and every cart call answers with the whole cart.
 
-Routes start at `/wp-json/fluent-cart/store/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery, Stripe, PayPal or Stripe Managed Payments, the order for your thank-you page, signed webhooks when orders change, customer accounts (sign-in with a password or an emailed code, orders, downloads, the customer's name and saved addresses, subscriptions with pausing, resuming, turning off auto-renew and changing the card), and product reviews. Other payment methods are added on request. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
+Routes start at `/wp-json/headless-fluentcart/v1/`. This version has the products, categories, the cart (items, coupons, the shopper's address and shipping rates), checkout with Cash on Delivery, Stripe, PayPal or Stripe Managed Payments, the order for your thank-you page, signed webhooks when orders change, customer accounts (sign-in with a password or an emailed code, orders, downloads, the customer's name and saved addresses, subscriptions with pausing, resuming, turning off auto-renew and changing the card), and product reviews. Other payment methods are added on request. The cart travels in a `Cart-Token` header, and every cart call answers with the whole cart, as FluentCart prices it.
 
 = Settings =
 
@@ -30,7 +30,7 @@ Settings, Headless FluentCart:
 1. Upload `headless-fluentcart.zip` in Plugins, Add New, Upload Plugin, and activate it. FluentCart must be active.
 2. Set up FluentCart as usual: products, tax, shipping, coupons and payment methods. Cash on Delivery, Stripe, PayPal and FluentCart's free Stripe Managed Payments add-on work through the routes.
 3. In Settings, Headless FluentCart, add the address of the site that will call the routes from a browser, like `https://shop.example.com`, under Allowed Sites. Add an Order Webhook Address if your site should hear about orders, and copy the Webhook Secret to it.
-4. Open `/wp-json/fluent-cart/store/v1/about` on your site: it shows the plugin and FluentCart versions when everything is on.
+4. Open `/wp-json/headless-fluentcart/v1/about` on your site: it shows the plugin and FluentCart versions when everything is on.
 
 The full list of routes, with what each takes and answers, is in the plugin's README.md.
 
@@ -65,6 +65,7 @@ Headless FluentCart is not made by or connected with the makers of FluentCart.
 == Changelog ==
 
 = 0.8.0 =
+* The routes moved to their own address, `/wp-json/headless-fluentcart/v1/` (they were under `/wp-json/fluent-cart/store/v1/`). Change the address your front end calls; the routes after it are the same.
 * Customer accounts: downloads with signed links, name changes, saved addresses (add, change, make primary, delete), and pausing and resuming subscriptions where FluentCart allows it.
 * Product reviews: read a product's reviews and rating summary, and write one as a signed-in customer or a guest, under FluentCart's own review settings.
 * Updates: WordPress offers new releases from GitHub on its Plugins screen, and installs one only when its checksum and signature are good.

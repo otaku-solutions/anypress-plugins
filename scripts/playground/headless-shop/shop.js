@@ -7,7 +7,7 @@
 const params = new URLSearchParams(location.search);
 if (params.get('api')) localStorage.setItem('hfc-api', params.get('api').replace(/\/$/, ''));
 const SITE = localStorage.getItem('hfc-api') || '';
-const API = `${SITE}/wp-json/fluent-cart/store/v1`;
+const API = `${SITE}/wp-json/headless-fluentcart/v1`;
 const view = document.getElementById('view');
 
 const keep = (name) => ({

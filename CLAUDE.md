@@ -9,7 +9,7 @@ WordPress plugins for AnyPress, one Composer package each under `packages/`:
 | `anypress-payments` | The storefront | Authorize.Net card payments for FluentCart |
 | `anypress-export` | Any WordPress site being moved to AnyPress | Exports the site to an import code |
 | `otaku-migration-for-fluent` | Any WordPress site | AnyPress Client's moving switches on their own (Tools, Migrate to Fluent); `scripts/build-move.sh` copies them into `lib/`, never edit there |
-| `headless-fluentcart` | Any FluentCart shop with a front end built outside WordPress | Headless FluentCart: open REST routes (`fluent-cart/store/v1`) for products, the cart, checkout (Cash on Delivery, Stripe, PayPal and Stripe Managed Payments), orders, customer accounts and reviews, on WooCommerce's Store API pattern (Cart-Token header); updates itself from its signed GitHub releases |
+| `headless-fluentcart` | Any FluentCart shop with a front end built outside WordPress | Headless FluentCart: open REST routes (`headless-fluentcart/v1`) for products, the cart, checkout (Cash on Delivery, Stripe, PayPal and Stripe Managed Payments), orders, customer accounts and reviews, on WooCommerce's Store API pattern (Cart-Token header); updates itself from its signed GitHub releases |
 | `anypress-updater` | Shared | `scripts/sync-updater.sh` copies it into host and payments; never edit those copies |
 
 How they fit together: `docs/architecture/`. Releases and the update channel: `docs/releases.md`.
