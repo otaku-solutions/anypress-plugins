@@ -84,8 +84,10 @@ class ImportCommand
      * leaves SureCart as it is, for you to cancel them there yourself.
      *
      * [--map=<pairs>]
-     * : memberpress only: which FluentCommunity space or course each membership opens, as
+     * : memberpress: which FluentCommunity space or course each membership opens, as
      * <membership id>:<space or course id> pairs separated by commas. A membership left out gets a new private space.
+     * armember: which FluentCart variation each plan's members go into, as <plan id>:<variation id> pairs (the check
+     * lists both). A plan left out becomes a draft product of its own.
      *
      * [--billing]
      * : memberpress only: also move active Stripe subscriptions to FluentCart, where they keep renewing in Stripe.
@@ -124,6 +126,7 @@ class ImportCommand
      *     wp anypress surecart switch --user=admin --no-stop-renewals
      *     wp anypress studiocart switch --user=admin --dry-run
      *     wp anypress armember switch --user=admin --dry-run
+     *     wp anypress armember switch --user=admin --map=3:41,4:42
      *     wp anypress bbpress switch --user=admin --dry-run
      *     wp anypress form-subscriptions switch --user=admin --mode=test
      *     wp anypress memberpress switch --user=admin --map=12:5,14:9

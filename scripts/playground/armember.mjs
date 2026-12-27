@@ -9,12 +9,14 @@
 // Checks: the check counts the plans, members, paid payments and subscriptions, warns about Stripe, members who pay
 // each period and PayPal auto-debit, and changes nothing; an editor is refused; the switch makes draft products (a
 // variation per payment cycle with the free trial, a two-monthly cycle left out; a one-time plan), customers, the paid
-// payments as orders on their own dates, and the running subscriptions with their start date, next due date and
+// payments as orders on their own dates, members' addresses from the ARMember profile fields "Mailing Address" and
+// "City, State, Zip" as primary billing and shipping addresses (state and country as FluentCart's codes), and the running subscriptions with their start date, next due date and
 // renewals paid: two Stripe ones with their Stripe ids (one trialing, on a record of its first order) and one the member
 // pays each period as a manual FluentCart subscription, while the PayPal auto-debit, cancelled, expired and two-monthly
 // ones stay; nothing is sent to Stripe and no email goes out; FluentCart makes the manual one's renewal invoice; it runs
 // once; a Stripe invoice.paid webhook is recorded once as a renewal; undo keeps that subscription and takes out the
-// rest; the command runs it again without making the kept subscription, its product or its orders twice.
+// rest; the command runs it again without making the kept subscription, its product or its orders twice; then, with
+// a product the admin made, plans are mapped into its variations (a bad map is refused first) and undo leaves that product.
 //
 //   cd scripts/playground && npm ci
 //   npm run armember            # exit 1 on a failure
@@ -257,6 +259,21 @@ $member($u['hal'], $gold, ['arm_start_plan' => ${at(2025, 1, 1)}, 'arm_expire_pl
 // Not paid.
 $pay($u['zed'], $gold, 'paypal', 'subscription', 20, 'PAYPAL-ZED', '2026-11-01 12:00:00', 'pending');
 update_option('arm_global_settings', ['general_settings' => ['paymentcurrency' => 'USD']]);
+// ARMember's profile fields (arm_get_db_form_fields()): its built-in ones, and two a site added for members' postal
+// address, saved as user meta under the meta keys ARMember made for them.
+update_option('arm_preset_form_fields', ['default' => [
+    'first_name' => ['label' => 'First Name', 'meta_key' => 'first_name', 'type' => 'text'],
+    'user_email' => ['label' => 'Email Address', 'meta_key' => 'user_email', 'type' => 'email'],
+    'country' => ['label' => 'Country/Region', 'meta_key' => 'country', 'type' => 'select'],
+], 'other' => [
+    'text_3n8k2' => ['label' => 'Mailing Address', 'meta_key' => 'text_3n8k2', 'type' => 'text'],
+    'text_9q1zt' => ['label' => 'City, State, Zip', 'meta_key' => 'text_9q1zt', 'type' => 'text'],
+]]);
+update_user_meta($u['alice'], 'text_3n8k2', '12 Oak St');
+update_user_meta($u['alice'], 'text_9q1zt', 'Portland, OR 97201');
+update_user_meta($u['bob'], 'text_3n8k2', 'PO Box 9');
+update_user_meta($u['bob'], 'text_9q1zt', 'Salem, Oregon 97301-1234');
+update_user_meta($u['bob'], 'country', 'United States');
 echo json_encode(['gold' => $gold, 'life' => $life, 'free' => $free, 'gone' => $gone, 'a1' => $a1, 'a2' => $a2, 'b1' => $b1, 't1' => $t1, 'd1' => $d1, 'e1' => $e1, 'users' => $u, 'armember' => defined('MEMBERSHIPLITE_VERSION')]);`);
 
 /** What FluentCart holds now, through its own models, and ARMember's data. */
@@ -271,6 +288,7 @@ const state = () =>
         'orders' => $orders,
         'subscriptions' => $subs,
         'customers' => array_map(fn ($c) => ['email' => $c->email, 'name' => trim($c->first_name . ' ' . $c->last_name), 'user' => (int) $c->user_id], \\FluentCart\\App\\Models\\Customer::query()->orderBy('id')->get()->all()),
+        'addresses' => array_map(fn ($a) => ['email' => (string) (\\FluentCart\\App\\Models\\Customer::find($a->customer_id)->email ?? ''), 'type' => $a->type, 'primary' => (int) $a->is_primary, 'name' => $a->name, 'address_1' => $a->address_1, 'city' => $a->city, 'state' => $a->state, 'postcode' => $a->postcode, 'country' => $a->country], \\FluentCart\\App\\Models\\CustomerAddresses::query()->orderBy('id')->get()->all()),
         'mail' => (array) get_option('armember_test_mail', []),
         'stripe' => (array) get_option('stripe-calls', []),
         'source' => md5(json_encode([$wpdb->get_results("SELECT * FROM {$wpdb->prefix}arm_subscription_plans ORDER BY 1", ARRAY_A), $wpdb->get_results("SELECT * FROM {$wpdb->prefix}arm_payment_log ORDER BY 1", ARRAY_A), $wpdb->get_results("SELECT user_id, meta_key, meta_value FROM {$wpdb->usermeta} WHERE meta_key LIKE 'arm\\\\_%' ORDER BY umeta_id", ARRAY_A)])),
@@ -299,6 +317,7 @@ await check('the check counts plans, members, payments and subscriptions, warns 
     const stays = (await ability('check-armember', {}, { method: 'GET' })).data.preflight.warnings;
     await php(`update_user_meta(${seed.users.frank}, '${key}', json_decode(${JSON.stringify(JSON.stringify(frank[0]))}, true)); echo '[]';`);
     expect(stays.some((w) => w.startsWith('Stripe keeps charging') && w.includes('Keep ARMember\'s Stripe on as well')) && !stays.some((w) => w.includes('switch ARMember\'s Stripe off')) && stays.some((w) => w.includes('unless Stripe subscriptions stay')), short(stays));
+    expect(p.warnings.some((w) => w.includes('come from these ARMember profile fields: Mailing Address, City, State, Zip, Country/Region.')), short(p.warnings));
     expect(res.data.lost.some((l) => l.startsWith('ARMember\'s content rules')) && res.data.lost.some((l) => l.startsWith('Free plans')), short(res.data.lost));
     const after = await state();
     expect(after.products.length === 0 && after.source === start.source && after.stripe.length === 0, short(after));
@@ -321,6 +340,21 @@ await check('the switch brings ARMember\'s members across', async () => {
     expect(report.notes.some((n) => n.includes('Keep it on while')) && !report.notes.some((n) => n.includes('Turn it off')), short(report.notes));
     expect(report.fixed.some((f) => f.startsWith('Cancelled in ARMember') && f.includes('dave@anypress.example')), short(report.fixed));
     expect(report.skipped === 2, short(report));
+    expect(report.fixed.some((f) => f.startsWith('4 billing and shipping addresses came across') && f.includes('(Mailing Address, City, State, Zip, Country/Region)')), short(report.fixed));
+});
+
+await check('members\' addresses come across from their ARMember profile fields as primary billing and shipping addresses', async () => {
+    const now = await state();
+    const of = (email) => now.addresses.filter((a) => a.email === email);
+    const alice = of('alice@anypress.example');
+    const bob = of('bob@anypress.example');
+    expect(now.addresses.length === 4 && alice.length === 2 && bob.length === 2, short(now.addresses));
+    expect(['billing', 'shipping'].every((type) => alice.some((a) => a.type === type && a.primary === 1)), short(alice));
+    expect(alice.every((a) => a.address_1 === '12 Oak St' && a.city === 'Portland' && a.state === 'OR' && a.postcode === '97201' && a.country === 'US' && a.name === 'Alice Member'), short(alice));
+    // "Oregon" and "United States" as FluentCart's codes, a ZIP+4 kept whole.
+    expect(bob.every((a) => a.address_1 === 'PO Box 9' && a.city === 'Salem' && a.state === 'OR' && a.postcode === '97301-1234' && a.country === 'US'), short(bob));
+    // Erin has no address in her profile, so she gets none.
+    expect(of('erin@anypress.example').length === 0, short(now.addresses));
 });
 
 let after;
@@ -431,6 +465,8 @@ await check('undo keeps the renewed subscription and takes out everything else t
     expect(res.status === 200 && res.data.undo, short(res));
     const now = await state();
     expect(now.subscriptions.length === 1 && now.subscriptions[0].stripe === 'sub_test_alice' && now.customers.length === 1 && now.products.length === 1 && now.products[0].title === 'Gold', short(now));
+    // Alice stays with her kept subscription, so her addresses stay; the others' go.
+    expect(now.addresses.length === 2 && now.addresses.every((a) => a.email === 'alice@anypress.example'), short(now.addresses));
 });
 
 await check('the command runs it again without making the kept subscription, its product or its orders twice', async () => {
@@ -444,6 +480,76 @@ await check('the command runs it again without making the kept subscription, its
         expect(now.orders.filter((o) => o.note === `ARMember payment ${id}`).length === 1, `payment ${id} twice`);
     }
     expect(now.stripe.every((c) => c.startsWith('GET ')) && now.source === start.source, short({ stripe: now.stripe }));
+    // Alice already had her addresses, so she keeps them and gets no second pair; Bob's come back.
+    expect(now.addresses.length === 4 && now.addresses.filter((a) => a.email === 'alice@anypress.example').length === 2 && res.fixed.some((f) => f.startsWith('2 billing and shipping addresses came across')), short({ addresses: now.addresses, fixed: res.fixed }));
+});
+
+// ---- Plans into a product the admin made: an undo, then FluentCart products set up by hand with their variations, and
+// the switch again with a map from ARMember plans to those variations.
+const made = await (async () => {
+    await ability('switch-armember', { undo: true });
+    return php(`
+    $variant = function ($product, $title, $price, $type, $interval = '') {
+        $info = ['payment_type' => $type];
+        if ($type === 'subscription') { $info += ['repeat_interval' => $interval, 'times' => 0]; }
+        return (int) \\FluentCart\\App\\Models\\ProductVariation::create(['post_id' => $product, 'variation_title' => $title, 'item_price' => $price * 100, 'payment_type' => $type, 'fulfillment_type' => 'digital', 'item_status' => 'active', 'stock_status' => 'in-stock', 'other_info' => $info])->id;
+    };
+    $product = function ($title) { return wp_insert_post(['post_type' => 'fluent-products', 'post_status' => 'publish', 'post_title' => $title]); };
+    $membership = $product('Membership');
+    // A yearly ARMember plan with one member who pays each year, as most small memberships run.
+    global $wpdb;
+    $wpdb->insert($wpdb->prefix . 'arm_subscription_plans', ['arm_subscription_plan_name' => 'Individual Annual with Paper Newsletter', 'arm_subscription_plan_description' => '', 'arm_subscription_plan_type' => 'recurring', 'arm_subscription_plan_options' => maybe_serialize(['access_type' => 'finite', 'payment_type' => 'subscription', 'recurring' => ['type' => 'Y', 'years' => 1, 'time' => 'infinite']]), 'arm_subscription_plan_amount' => 45]);
+    $annual = (int) $wpdb->insert_id;
+    $ivy = wp_insert_user(['user_login' => 'ivy', 'user_email' => 'ivy@anypress.example', 'user_pass' => wp_generate_password(), 'first_name' => 'Ivy', 'last_name' => 'Member', 'role' => 'subscriber']);
+    update_user_meta($ivy, 'arm_user_plan_ids', [$annual]);
+    update_user_meta($ivy, 'arm_user_plan_' . $annual, ['arm_start_plan' => ${at(2026, 4, 15)}, 'arm_expire_plan' => ${BOB_NEXT}, 'arm_payment_mode' => 'manual_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'paypal', 'arm_next_due_payment' => ${BOB_NEXT}, 'arm_completed_recurring' => 1]);
+    $wpdb->insert($wpdb->prefix . 'arm_payment_log', ['arm_user_id' => $ivy, 'arm_plan_id' => $annual, 'arm_payment_gateway' => 'paypal', 'arm_payment_type' => 'subscription', 'arm_transaction_id' => 'PAYPAL-IVY', 'arm_transaction_status' => 'completed', 'arm_payment_date' => '2026-04-15 12:00:00', 'arm_amount' => 45, 'arm_currency' => 'USD', 'arm_created_date' => '2026-04-15 12:00:00']);
+    $payment = (int) $wpdb->insert_id;
+    $individual = $product('Individual Annual');
+    echo json_encode(['product' => $membership, 'standard' => $variant($membership, 'Standard', 99, 'onetime'), 'print' => $variant($membership, 'With print newsletter', 120, 'onetime'), 'monthly' => $variant($membership, 'Monthly', 20, 'subscription', 'monthly'), 'annual' => $annual, 'individual' => $individual, 'paper' => $variant($individual, 'Print newsletter', 50, 'subscription', 'yearly'), 'payment' => $payment]);`);
+})();
+
+await check('the check lists the ARMember plans and the variations to put their members into, with their ids', async () => {
+    const res = await ability('check-armember', {}, { method: 'GET' });
+    const note = res.data.preflight.warnings.find((w) => w.startsWith('To put a plan\'s members into a product you made')) || '';
+    expect(note.includes(`${seed.life} Lifetime Pass`) && note.includes(`${made.print} Membership › With print newsletter (one payment)`) && note.includes(`${made.monthly} Membership › Monthly (monthly)`), short(res.data.preflight.warnings));
+});
+
+await check('a map that can\'t be used is refused before anything changes', async () => {
+    const before = await state();
+    for (const [map, says] of [
+        [{ [seed.life]: made.monthly }, 'is paid once, but Membership › Monthly is a subscription'],
+        [{ [seed.gold]: made.monthly }, 'has more than one payment cycle'],
+        [{ [seed.life]: 999999 }, 'FluentCart has no variation 999999'],
+    ]) {
+        const res = await ability('switch-armember', { map });
+        expect(res.status >= 400 && JSON.stringify(res.data).includes(says), short(res));
+    }
+    const after = await state();
+    expect(after.orders.length === before.orders.length && after.products.length === before.products.length && after.subscriptions.length === before.subscriptions.length, 'the refused switch changed FluentCart');
+});
+
+await check('a mapped plan\'s members go into the chosen variation, with their own price and dates, and no product is made for it', async () => {
+    const res = await wp(`wp anypress armember switch --user=admin --map=${seed.life}:${made.print},${made.annual}:${made.paper} --format=json`);
+    const now = await state();
+    expect(!now.products.some((p) => p.plan === seed.life || p.plan === made.annual) && now.products.some((p) => p.id === made.product), short(now.products.map((p) => [p.id, p.plan, p.title])));
+    // Ivy keeps her $45 a year and her dates on the $50 variation she was put into.
+    const ivy = now.subscriptions.find((s) => s.email === 'ivy@anypress.example');
+    expect(ivy && ivy.variation === made.paper && ivy.amount === 4500 && ivy.interval === 'yearly' && ivy.created.startsWith('2026-04-15') && ivy.next.slice(0, 10) === new Date(BOB_NEXT * 1000).toISOString().slice(0, 10) && ivy.collection === 'manual', short(ivy));
+    const paid = now.orders.find((o) => o.note === `ARMember payment ${made.payment}`);
+    expect(paid && paid.items[0].variation === made.paper && paid.total === 4500, short(paid));
+    const erin = now.orders.find((o) => o.note === `ARMember payment ${seed.e1}`);
+    expect(erin && erin.items.length === 1 && erin.items[0].variation === made.print && erin.total === 9900 && erin.date.startsWith('2026-05-05'), short(erin));
+    const item = await php(`$i = \\FluentCart\\App\\Models\\OrderItem::where('object_id', ${made.print})->first(); echo json_encode(['post' => (int) $i->post_id, 'title' => $i->title]);`);
+    expect(item.post === made.product && item.title === 'Membership › With print newsletter', short(item));
+});
+
+await check('undo leaves the product the admin made', async () => {
+    const res = await ability('switch-armember', { undo: true });
+    const now = await state();
+    const mine = now.products.find((p) => p.id === made.product);
+    const individual = now.products.find((p) => p.id === made.individual);
+    expect(res.status === 200 && mine && mine.variations.length === 3 && individual && individual.variations.length === 1 && !now.orders.some((o) => o.note === `ARMember payment ${seed.e1}`) && !now.subscriptions.some((s) => s.email === 'ivy@anypress.example'), short({ res, products: now.products }));
 });
 
 const failed = results.filter((ok) => !ok).length;
