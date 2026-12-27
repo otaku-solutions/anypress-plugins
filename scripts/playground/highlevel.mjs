@@ -21,7 +21,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WPF = process.env.WPF_VERSION || '3.48.3';
+const WPF = process.env.WPF_VERSION || '3.48.4';
 const SITE_KEY = randomBytes(24).toString('hex');
 
 const cli = await runCLI({
