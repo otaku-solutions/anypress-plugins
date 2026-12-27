@@ -47,6 +47,7 @@ class ARMemberImport extends NativeImport
 
     /** @var array|null Worked out once per request. */
     private ?array $members = null;
+    private ?ARMemberAddresses $addresses = null;
 
     public function key(): string
     {
@@ -71,6 +72,26 @@ class ARMemberImport extends NativeImport
     public function configure(array $input): void
     {
         $this->members = null;
+        $this->addresses = null;
+    }
+
+    /** Where members' postal addresses are read from: ARMember's profile fields. */
+    private function addresses(): ARMemberAddresses
+    {
+        return $this->addresses ??= new ARMemberAddresses();
+    }
+
+    /**
+     * Gives a customer the switch brought across the member's address from their ARMember profile, once per run, and
+     * remembers the addresses made so undo takes them out.
+     */
+    private function address(int $customer, int $user_id, array &$state): void
+    {
+        if (!$customer || isset($state['addressed'][$customer])) {
+            return;
+        }
+        $state['addressed'][$customer] = true;
+        $state['addresses'] = array_merge($state['addresses'], $this->addresses()->give($customer, $user_id));
     }
 
     protected function sources(): array
@@ -136,6 +157,11 @@ class ARMemberImport extends NativeImport
                 $warnings[] = __('FluentCart is in test mode. ARMember\'s payments were real, so they come across as live orders, and FluentCart only asks for the next payment of a live subscription while the store is in live mode: set FluentCart > Settings > Store to live before the first renewal date.', 'anypress-client');
             }
         }
+        $fields = $this->addresses()->labels();
+        $warnings[] = $fields
+            /* translators: %s: a list of ARMember profile fields. */
+            ? sprintf(__('Members\' billing and shipping addresses come from these ARMember profile fields: %s. A customer who already has an address in FluentCart keeps it.', 'anypress-client'), implode(', ', $fields))
+            : __('No ARMember profile field for a street address or city was found, so members come across without an address.', 'anypress-client');
         if (!empty($how[''])) {
             $warnings[] = __('Some subscriptions stay in ARMember (listed after the switch): ones charged automatically by PayPal or another gateway that only reports to ARMember, and ones billed on a period FluentCart doesn\'t have. While any are left, keep ARMember on so it goes on recording them; only the reminders for plans that moved (and its Stripe, unless Stripe subscriptions stay) should go off. Those members subscribe again through FluentCart when their ARMember subscription ends.', 'anypress-client');
         }
@@ -161,7 +187,8 @@ class ARMemberImport extends NativeImport
     protected function import(string $source, array $before): array
     {
         $state = $this->state();
-        $state += ['mode' => 'live', 'products' => [], 'variations' => [], 'customers' => [], 'orders' => [], 'records' => [], 'subscriptions' => []];
+        $state += ['mode' => 'live', 'products' => [], 'variations' => [], 'customers' => [], 'orders' => [], 'records' => [], 'subscriptions' => [], 'addresses' => []];
+        $state['addressed'] = [];
         $save = function () use (&$state) {
             update_option($this->option(), $state, false);
         };
@@ -207,6 +234,7 @@ class ARMemberImport extends NativeImport
                 continue;
             }
             $customer = self::customer((int) $log->arm_user_id, $state);
+            $this->address($customer, (int) $log->arm_user_id, $state);
             $save();
             if (!$customer) {
                 $skipped++;
@@ -225,6 +253,7 @@ class ARMemberImport extends NativeImport
                 continue;
             }
             $customer = self::customer($item['user'], $state);
+            $this->address($customer, (int) $item['user'], $state);
             $save();
             if (!$customer) {
                 $skipped++;
@@ -277,7 +306,12 @@ class ARMemberImport extends NativeImport
             }
         }
 
-        return ['mode' => 'live', 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'records' => $state['records'], 'subscriptions' => $state['subscriptions'], 'skipped' => $skipped, 'fixed' => $fixed];
+        if ($state['addresses']) {
+            /* translators: 1: a number of addresses, 2: a list of ARMember profile fields. */
+            $fixed[] = sprintf(__('%1$d billing and shipping addresses came across from the members\' ARMember profile fields (%2$s).', 'anypress-client'), count($state['addresses']), implode(', ', $this->addresses()->labels()));
+        }
+
+        return ['mode' => 'live', 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'records' => $state['records'], 'subscriptions' => $state['subscriptions'], 'addresses' => $state['addresses'], 'skipped' => $skipped, 'fixed' => $fixed];
     }
 
     protected function remove(array $state, bool $dry_run): array
@@ -286,7 +320,15 @@ class ARMemberImport extends NativeImport
             return ['products' => 0, 'customers' => 0, 'orders' => 0, 'subscriptions' => 0, 'kept' => 0];
         }
 
-        return SureCartBilling::remove($state, $dry_run, $this->kept_option(), 'armember_subscription_key');
+        $addresses = array_map('intval', (array) ($state['addresses'] ?? []));
+        $removed = SureCartBilling::remove($state, $dry_run, $this->kept_option(), 'armember_subscription_key');
+        // The addresses the switch added go too, except those of a customer kept with a subscription undo kept.
+        if ($addresses && !$dry_run) {
+            $kept = array_map('intval', Subscription::whereIn('id', array_map('intval', array_values((array) get_option($this->kept_option(), []))) ?: [0])->pluck('customer_id')->all());
+            \FluentCart\App\Models\CustomerAddresses::whereIn('id', $addresses)->whereNotIn('customer_id', $kept ?: [0])->delete();
+        }
+
+        return $removed;
     }
 
     /** Up to 25 members and plans, comma-separated. */
