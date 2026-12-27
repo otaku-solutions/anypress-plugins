@@ -747,11 +747,14 @@ echo json_encode(['about' => $about, 'draft' => $draft, 'link' => get_permalink(
             { from: '/team', to: made.draft },
             { from: '/gone', to: 'https://elsewhere.example/' },
             { from: '/loop', to: '/loop' },
+            { from: ['/a-list'], to: made.about },
         ],
     });
     expectStatus(added, 201);
     expect(added.data.added.map((a) => a.from).join() === '/about-us,/services.html', `added: ${JSON.stringify(added.data)}`);
-    expect(added.data.skipped.length === 5, `skipped: ${JSON.stringify(added.data.skipped)}`);
+    expect(added.data.skipped.length === 6, `skipped: ${JSON.stringify(added.data.skipped)}`);
+    // An old address that isn't text is reported as empty, not as PHP's "Array".
+    expect(added.data.skipped[5].from === '', `skipped list address: ${JSON.stringify(added.data.skipped[5])}`);
     const again = await site('POST', '/redirects', { redirects: [{ from: '/about-us', to: made.about }] });
     expectStatus(again, 200);
     expect(/already redirects/.test(again.data.skipped[0]?.reason ?? ''), `again: ${JSON.stringify(again.data)}`);

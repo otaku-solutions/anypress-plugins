@@ -73,7 +73,7 @@ trait SiteRedirectRoutes
             $to = $this->redirect_target(is_array($pair) ? ($pair['to'] ?? null) : null);
             $reason = $this->redirect_refusal($from, $to);
             if ($reason !== null) {
-                $skipped[] = ['from' => $from ?? (is_array($pair) ? (string) ($pair['from'] ?? '') : ''), 'reason' => $reason];
+                $skipped[] = ['from' => $from ?? (is_array($pair) && is_scalar($pair['from'] ?? null) ? (string) $pair['from'] : ''), 'reason' => $reason];
                 continue;
             }
             // Any capitals: links and old bookmarks often differ in case from the old site's own address (/About-Us).
