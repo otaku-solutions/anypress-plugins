@@ -216,7 +216,7 @@ try {
     const other = await placeOrder(seed.book.variations[0], 'other@anypress.example', 'Otto Other');
     const foreign = await call('/checkout/confirm', { method: 'POST', body: { order: other.order.id, key: other.order.key, paypal_order_id: ppId } });
     const otherState = await orderState(other.order.id);
-    check('another order cannot use this PayPal payment', foreign.status !== 200 && otherState.charges.length === 0 && otherState.paid !== 'paid', `HTTP ${foreign.status} ${foreign.json?.message || ''} paid ${foreign.json?.paid} ${JSON.stringify(otherState)}`);
+    check('another order cannot use this PayPal payment', foreign.status === 402 && otherState.charges.length === 0 && otherState.paid !== 'paid', `HTTP ${foreign.status} ${foreign.json?.message || ''} paid ${foreign.json?.paid} ${JSON.stringify(otherState)}`);
 
     // A subscription on the Bread Club's 7-day trial: FluentCart makes the product and billing plan at PayPal.
     const sub = await placeOrder(club.variation, 'palmember@anypress.example', 'Pam Member');
@@ -246,9 +246,10 @@ try {
     const shopUrl = `${ALLOWED}/?api=${encodeURIComponent(STORE)}`;
     const browser = await chromium.launch(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1,localhost' } } : {});
     let page;
+    let context;
     let step = 'the shop';
     try {
-        const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+        context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
         await context.route(`${ALLOWED}/**`, (route) => {
             const path = new URL(route.request().url()).pathname.replace(/^\/$/, '/index.html');
             const file = resolve(SHOP, `.${path}`);
@@ -260,6 +261,14 @@ try {
             route.fulfill({ response: await route.fetch({ url: route.request().url().replace(STORE, base) }) });
         });
         page = await context.newPage();
+        // Note every PayPal subscription the shop sends to be confirmed, before the store answers,
+        // so it is cancelled at the end even if the confirm or the receipt page fails.
+        page.on('request', (req) => {
+            if (!/\/checkout\/confirm/.test(req.url())) return;
+            let body = null;
+            try { body = req.postDataJSON(); } catch { body = null; }
+            if (/^I-/.test(body?.paypal_subscription_id || '')) startedSubscriptions.add(body.paypal_subscription_id);
+        });
         const shot = (name) => page.screenshot({ path: resolve(OUT, `paypal-${name}.png`), fullPage: true });
         // PayPal's guest card form in its own window, filled as a shopper would, with no PayPal login.
         async function payAsGuest(popup, email) {
@@ -371,7 +380,9 @@ try {
         await subPopup.locator('#cardNumber').waitFor({ timeout: 60000 });
         await payAsGuest(subPopup, 'member@anypress.example');
         // As a guest: "No, I don't want an account now", so no PayPal account is made.
-        await subPopup.getByText(/No, I don.t want an account now/i).first().click();
+        // PayPal does not always ask; when it does, answer before subscribing.
+        const noAccount = subPopup.getByText(/No, I don.t want an account now/i).first();
+        if (await noAccount.isVisible({ timeout: 10000 }).catch(() => false)) await noAccount.click();
         await subPopup.screenshot({ path: resolve(OUT, 'paypal-sub-card-form.png'), fullPage: true });
         await subPopup.getByRole('button', { name: /Agree & Subscribe/i }).first().click();
         await subPopup.waitForEvent('close', { timeout: 90000 }).catch(async () => {
@@ -389,14 +400,23 @@ try {
     } catch (error) {
         check(`the browser run reached its end (stopped at ${step})`, false, error.message.split('\n')[0]);
         if (page) await page.screenshot({ path: resolve(OUT, 'paypal-error.png'), fullPage: true }).catch(() => null);
+        for (const [i, other] of (context?.pages() || []).filter((p) => p !== page).entries()) {
+            await other.screenshot({ path: resolve(OUT, `paypal-error-popup-${i}.png`), fullPage: true }).catch(() => null);
+        }
     } finally {
         await browser.close();
     }
 } finally {
     // Never leave a subscription that could bill the sandbox.
+    // A subscription PayPal does not show as cancelled fails the run and is listed for cancelling by hand.
+    const leftActive = [];
     for (const id of startedSubscriptions) {
-        const gone = await php(`$r = \\FluentCart\\App\\Modules\\PaymentMethods\\PayPalGateway\\API\\API::makeRequest('billing/subscriptions/${id}/cancel', 'v1', 'POST', ['reason' => 'Headless FluentCart sandbox test'], 'test'); $s = \\FluentCart\\App\\Modules\\PaymentMethods\\PayPalGateway\\API\\API::makeRequest('billing/subscriptions/${id}', 'v1', 'GET', [], 'test'); echo json_encode(is_wp_error($r) ? $r->get_error_message() : ($s['status'] ?? null));`).catch((e) => e.message);
+        const gone = await php(`$r = \\FluentCart\\App\\Modules\\PaymentMethods\\PayPalGateway\\API\\API::makeRequest('billing/subscriptions/${id}/cancel', 'v1', 'POST', ['reason' => 'Headless FluentCart sandbox test'], 'test'); $s = \\FluentCart\\App\\Modules\\PaymentMethods\\PayPalGateway\\API\\API::makeRequest('billing/subscriptions/${id}', 'v1', 'GET', [], 'test'); echo json_encode(is_wp_error($s) ? $s->get_error_message() : ($s['status'] ?? null));`).catch((e) => e.message);
         console.log(`Cancelled ${id} at PayPal: ${gone}`);
+        if (gone !== 'CANCELLED') leftActive.push(id);
+    }
+    if (startedSubscriptions.size) {
+        check('every subscription the run started is cancelled at PayPal', leftActive.length === 0, leftActive.length ? `still to cancel by hand: ${leftActive.join(', ')}` : [...startedSubscriptions].join(', '));
     }
     const log = await php(`echo json_encode((string) @file_get_contents(WP_CONTENT_DIR . '/debug.log'));`).catch(() => '');
     writeFileSync(resolve(OUT, 'debug.log'), log);
