@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { captureEmails, listEmails } from './emails.mjs';
 import { WP, WP_ZIP, storePhp } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -99,6 +100,7 @@ add_filter('determine_current_user', function ($id) {
 `,
         },
         { step: 'setSiteOptions', options: { blogname: 'Playground Store', permalink_structure: '/%postname%/' } },
+        captureEmails,
     ],
 };
 
@@ -675,6 +677,38 @@ await check('preview: a signed link shows a kit home page in the kit\'s look, an
     expectStatus(missing, 404);
     const viaAbility = await ability('anypress/preview-pattern', { name: home.name });
     expect(viaAbility.status === 200 && viaAbility.data.url.includes('anypress_preview='), `preview-pattern: HTTP ${viaAbility.status}`);
+});
+
+await check('invite: a person gets a login with the role picked and an email to set their password', async () => {
+    const php = async (code) => {
+        const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; ${code}` });
+        return out.text.slice(out.text.search(/[[{]/));
+    };
+    expectStatus(await site('POST', '/users', { name: 'Ana Reyes', email: 'ana@anypress.example', role: 'editor' }, { sign: false }), 401);
+    expectStatus(await site('POST', '/users', { name: 'Ana Reyes', email: 'ana@anypress.example', role: 'subscriber' }), 400);
+    expectStatus(await site('POST', '/users', { name: 'Ana Reyes', email: 'not-an-email', role: 'editor' }), 400);
+    const made = await site('POST', '/users', { name: 'Ana Reyes', email: 'ana@anypress.example', role: 'editor' });
+    expectStatus(made, 201);
+    expect(made.data.login === 'ana' && made.data.role === 'editor', `answer: ${JSON.stringify(made.data)}`);
+    expectStatus(await site('POST', '/users', { name: 'Ana Again', email: 'ana@anypress.example', role: 'administrator' }), 409);
+    const second = await site('POST', '/users', { name: 'Ana Other', email: 'ana@other.example', role: 'administrator' });
+    expect(second.status === 201 && second.data.login === 'ana2' && second.data.role === 'administrator', `second ana: ${JSON.stringify(second.data)}`);
+
+    const mail = (await listEmails(php)).find((m) => m.to.some((to) => to.includes('ana@anypress.example')));
+    expect(mail, 'no email to ana@anypress.example');
+    const url = /\S*wp-login\.php\?\S+/.exec(mail.text);
+    expect(url, `no set-password link in: ${mail.text.slice(0, 300)}`);
+    const params = new URL(url[0].replace(/[<>]/g, '')).searchParams;
+    expect(params.get('action') === 'rp', `not a set-password link: ${url[0]}`);
+    const link = [url[0], params.get('key'), params.get('login')];
+    // Following the link and choosing a password, as wp-login.php's reset form does, then signing in with it.
+    const signedIn = JSON.parse(await php(`
+$u = check_password_reset_key(${JSON.stringify(link[1])}, ${JSON.stringify(link[2])});
+if (is_wp_error($u)) { echo json_encode(['error' => $u->get_error_code()]); return; }
+reset_password($u, 'Sourdough-42-rye');
+$in = wp_authenticate(${JSON.stringify(link[2])}, 'Sourdough-42-rye');
+echo json_encode(is_wp_error($in) ? ['error' => $in->get_error_code()] : ['login' => $in->user_login, 'roles' => $in->roles, 'name' => $in->display_name]);`));
+    expect(signedIn.login === 'ana' && signedIn.roles.includes('editor') && signedIn.name === 'Ana Reyes', `sign-in: ${JSON.stringify(signedIn)}`);
 });
 
 await check("brand: AnyPress Client by default, the reseller's brand once anypress_brand_name is set", async () => {

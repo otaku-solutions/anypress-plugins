@@ -2,7 +2,7 @@
 // customer already has: "Check it" names who runs its DNS and lists the records to delete and to add there, and says
 // Connected once it points at the website. A new one: the customer searches, picks a name, fills in the owner, and
 // lands on FluentCart's checkout with a yearly "Domain" subscription; paying it registers the domain through the API,
-// and a renewal renews it.
+// and a renewal renews it. "Invite someone to edit" sends a name, email and role to the API's invite route.
 //
 //   npm run domains        # screenshots in shots/domains/
 
@@ -86,6 +86,27 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
     await page.locator('details.anypress-acct-panel', { hasText: 'Use your own domain' }).screenshot({ path: resolve(OUT, `${label}-own-domain-connected.png`) });
     await page.goto(portal.trim(), { waitUntil: 'networkidle' });
 
+    // Invite someone to edit: an email the website already has is refused with its reason, a new one is sent.
+    const invitePanel = () => page.locator('details.anypress-acct-panel', { hasText: 'Invite someone to edit' });
+    if (!(await invitePanel().count())) await fail('no "Invite someone to edit" section on the Website page');
+    const sendInvite = async (email) => {
+        if ((await invitePanel().getAttribute('open')) === null) await invitePanel().locator('summary').click();
+        await invitePanel().locator('#invite_name').fill('Ana Reyes');
+        await invitePanel().locator('#invite_email').fill(email);
+        await invitePanel().locator('#invite_role').selectOption('editor');
+        await invitePanel().locator('button[name=invite_send]').click();
+        await page.waitForLoadState('networkidle');
+        return invitePanel().innerText();
+    };
+    const taken = await sendInvite('taken@anypress.example');
+    if (!taken.includes('That email already has a login on this website.')) await fail(`taken email: ${taken}`);
+    const sent = await sendInvite('ana@anypress.example');
+    if (!sent.includes('Invite sent to ana@anypress.example')) await fail(`invite: ${sent}`);
+    const inviteCall = JSON.parse(await php("echo wp_json_encode(get_option('fake_api_calls'));")).find((c) => c.url.includes('/v1/tenants/invite') && c.body?.email === 'ana@anypress.example');
+    if (!inviteCall || inviteCall.method !== 'POST' || inviteCall.body.role !== 'editor' || inviteCall.body.name !== 'Ana Reyes') await fail(`invite call: ${JSON.stringify(inviteCall)}`);
+    await invitePanel().screenshot({ path: resolve(OUT, `${label}-invite.png`) });
+    await page.goto(portal.trim(), { waitUntil: 'networkidle' });
+
     const section = page.locator('details.anypress-acct-domains');
     if (!(await section.count())) { await page.screenshot({ path: resolve(OUT, 'debug.png'), fullPage: true }); console.log((await page.innerText('body')).slice(0, 1500)); await fail('no "Get your own domain" section on the Website page'); }
     await section.locator('summary').click();
@@ -146,6 +167,6 @@ console.log('API calls:', JSON.stringify(calls, null, 1));
 if (calls.length !== 2) await fail(`expected one buy and one renew, got ${calls.length} POSTs`);
 if (!calls[0].url.includes('/domains/buy?externalId=ext-bakery') || !/^fluentcart-order-\d+-domain$/.test(calls[0].body.reference) || calls[0].body.contact.city !== 'Austin') await fail('buy call');
 if (!calls[1].url.includes('/domains/bought/renew') || !/^fluentcart-renewal-\d+$/.test(calls[1].body.reference)) await fail('renew call');
-console.log('OK: own domain check, search, checkout, registration and renewal');
+console.log('OK: own domain check, invite, search, checkout, registration and renewal');
 await cli[Symbol.asyncDispose]?.();
 process.exit(0);

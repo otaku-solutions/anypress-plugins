@@ -52,6 +52,7 @@ A signature is accepted within 5 minutes of `t`, and each `n` only once. Signed 
 | POST | `/site/media` | Copies an image from a public https link `{ url, alt? }` into the media library |
 | GET | `/site/products` | The shop's FluentCart products, newest first: id, title, status, link and the address each was added from |
 | POST | `/site/products` | Adds 1 to 20 products `{ products: [{ title, description?, excerpt?, url?, status?, images?, categories?, variants?: [{ title?, sku?, price, compareAtPrice?, available? }] }] }` to FluentCart, as drafts unless `status` is `publish`. Prices are amounts such as `"19.99"`. Up to 10 https photos go into the media library and the product's gallery. A product whose `url` was added before is left as it is. Each result has `status` (`created`, `exists` or `failed` with a `reason`), the product's `id`, `link` and `productStatus` (`draft` or `publish`), and how many `images` came in |
+| POST | `/site/users` | `{ name, email, role }` with role `editor` or `administrator`: a WordPress login for the person (username from the email's name part, a number added when taken) and WordPress's own email with a link to set their password. 201 with `id`, `login`, `name`, `email` and `role`; 409 when the email already has a login. The API calls it only from `POST /v1/tenants/invite` (the owner's account page on the shop) and refuses it on its general site route |
 
 The product routes need FluentCart on the site, and use FluentCart's own importer from its FluentCart Migrator add-on, which stores ship installed but switched off: the add-on's code is loaded for the request only and the add-on stays off.
 
@@ -60,7 +61,7 @@ A section is a top-level block of a page (the whitespace between blocks doesn't 
 ## Safety
 
 - Content goes through WordPress's post HTML filter (`wp_kses_post`), so scripts and event attributes are removed, as for an author without `unfiltered_html`. Style changes go through `WP_Theme_JSON::remove_insecure_properties`.
-- No route runs code, installs plugins or themes, or changes settings outside design and content.
+- No route runs code, installs plugins or themes, or changes settings outside design and content. The one exception, `/site/users`, adds a person the owner invited.
 - WordPress keeps a revision of every page, header, footer, menu and style change. Before the first change to one that has no revision yet (a page from the template or a new draft), its current state is saved as a revision too, so that first change can be undone.
 
 ## Sign In With Your Website
