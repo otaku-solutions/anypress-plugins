@@ -6,6 +6,7 @@ use FluentCart\Api\Checkout\CheckoutApi;
 use FluentCart\Api\PaymentMethods;
 use FluentCart\Api\Resource\FrontendResource\CartResource;
 use FluentCart\App\Helpers\AddressHelper;
+use FluentCart\App\Helpers\Status;
 use FluentCart\App\Models\Cart;
 use FluentCart\App\Models\Order;
 use FluentCart\App\Services\Checkout\CheckoutException;
@@ -24,7 +25,7 @@ final class CheckoutService
     /**
      * Payment methods an outside site can finish without FluentCart's checkout page. Others come later.
      */
-    public const SUPPORTED_METHODS = ['offline_payment', 'stripe'];
+    public const SUPPORTED_METHODS = ['offline_payment', 'stripe', 'paypal'];
 
     /**
      * The payment methods FluentCart offers for this cart that work headless.
@@ -51,6 +52,10 @@ final class CheckoutService
                 // The card form has to be on the page before the order is placed, so Stripe.js needs the key now.
                 $method['publishable_key'] = StripePayments::publishableKey();
             }
+            if ($route === 'paypal') {
+                // PayPal's buttons are drawn before the order is placed, so the SDK needs the client id now.
+                $method['client_id'] = PayPalPayments::clientId();
+            }
             $methods[] = $method;
         }
         return $methods;
@@ -58,7 +63,8 @@ final class CheckoutService
 
     /**
      * Places the order. Gives back the order and FluentCart's answer for the payment method (for Stripe, the
-     * PaymentIntent to confirm in the browser), or a WP_Error with a status and any field errors.
+     * PaymentIntent to confirm in the browser; for PayPal, what PayPal's buttons approve), or a WP_Error with a
+     * status and any field errors.
      *
      * @param array<string, mixed> $input payment_method, agree_terms, and any CustomerFields to change at the end
      * @return array{order: Order, gateway: array<string, mixed>}|WP_Error
@@ -103,6 +109,30 @@ final class CheckoutService
         }
 
         return ['order' => $order, 'gateway' => is_array($gateway) ? $gateway : []];
+    }
+
+    /**
+     * The payment step for the outside site, from FluentCart's answer when the order was placed.
+     *
+     * @param array<string, mixed> $gateway
+     * @return array<string, mixed>
+     */
+    public static function nextStep(Order $order, array $gateway): array
+    {
+        if ($order->payment_method === 'paypal' && !in_array($order->payment_status, [Status::PAYMENT_PAID, Status::PAYMENT_AUTHORIZED], true)) {
+            return PayPalPayments::nextStep($order, $gateway);
+        }
+        return StripePayments::nextStep($order, $gateway);
+    }
+
+    /**
+     * The payment step again, for an order whose checkout answer never reached the outside site.
+     *
+     * @return array<string, mixed>
+     */
+    public static function resumeStep(Order $order): array
+    {
+        return $order->payment_method === 'paypal' ? PayPalPayments::resumeStep($order) : StripePayments::resumeStep($order);
     }
 
     private static function refusal(CheckoutException $exception): WP_Error

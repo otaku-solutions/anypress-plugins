@@ -8,7 +8,7 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
-import { WP_ZIP } from './versions.mjs';
+import { WP_ZIP, storePhp } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOST = resolve(HERE, '../../packages/anypress-host');
@@ -18,6 +18,7 @@ async function site(environment) {
     return runCLI({
         command: 'server',
         wp: WP_ZIP,
+        ...storePhp(),
         php: '8.3',
         port: Number(process.env.PLAYGROUND_PORT || 9433) + (environment === 'staging' ? 0 : 1),
         blueprint: {
