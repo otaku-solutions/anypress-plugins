@@ -4,6 +4,8 @@
 // one-time order with 4242 4242 4242 4242, is declined with 4000 0000 0000 0002 and then pays the same order, passes
 // and fails a 3D Secure check with 4000 0027 6000 3184, starts a subscription with a free trial, puts a new card on
 // it and turns off auto-renew, checking each step in FluentCart and at Stripe through FluentCart's own Stripe client.
+// Then FluentCart's free Stripe Managed Payments add-on (Stripe as the seller of record) on the same sandbox: a
+// digital order and a free-trial subscription paid on Stripe's own checkout page, with the sales tax Stripe adds.
 // Any subscription it starts is cancelled at Stripe at the end, so the sandbox never bills.
 //
 //   STRIPE_SK=sk_test_... STRIPE_PK=pk_test_... npm run headless-fluentcart-stripe
@@ -45,6 +47,10 @@ const pins = Object.fromEntries([...readFileSync(resolve(TEMPLATE, 'build.sh'), 
 const FLUENT_CART = process.env.FLUENT_CART || pins['fluent-cart'];
 if (!FLUENT_CART) throw new Error('FluentCart pin not found in the store template build.sh');
 const ALLOWED = 'https://shop.anypress.example';
+// FluentCart's free Stripe Managed Payments add-on, its newest release from FluentCart.
+const SMP_URL = 'https://api.fluentcart.com/addons/download/stripe-managed-payments-for-fluent-cart/latest.zip';
+const SMP_ZIP = Buffer.from(await (await fetch(SMP_URL)).arrayBuffer());
+const SMP_PLUGIN = 'stripe-managed-payments-for-fluent-cart/stripe-managed-payments-for-fluent-cart.php';
 const SK = process.env.STRIPE_SK || '';
 const PK = process.env.STRIPE_PK || '';
 if (!/^sk_test_/.test(SK) || !/^pk_test_/.test(PK)) {
@@ -55,7 +61,7 @@ if (!/^sk_test_/.test(SK) || !/^pk_test_/.test(PK)) {
 function rolesWithHeadless() {
     const roles = JSON.parse(readFileSync(resolve(TEMPLATE, 'roles.json'), 'utf8'));
     if (!roles[SITE_TYPE]) throw new Error(`Site type ${SITE_TYPE} not found in roles.json`);
-    roles[SITE_TYPE].plugins = [...new Set([...(roles[SITE_TYPE].plugins || []), 'headless-fluentcart/headless-fluentcart.php'])];
+    roles[SITE_TYPE].plugins = [...new Set([...(roles[SITE_TYPE].plugins || []), 'headless-fluentcart/headless-fluentcart.php', SMP_PLUGIN])];
     return roles;
 }
 
@@ -67,12 +73,13 @@ const blueprint = {
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(resolve(HERE, 'preview-zips/anypress.zip')) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-cart.${FLUENT_CART}.zip` }, options: { activate: true } },
         { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
-        // Headless FluentCart is not in the store template yet, so the test's copy of roles.json adds it to the
-        // online-store site type (AnyPress Client turns off every plugin a site type doesn't list).
+        // Headless FluentCart and the Stripe Managed Payments add-on are not in the store template, so the test's copy
+        // of roles.json adds them to the online-store site type (AnyPress Client turns off every plugin a site type doesn't list).
         { step: 'writeFile', path: '/wordpress/wp-content/plugins/anypress-client-data/roles.json', data: JSON.stringify(rolesWithHeadless()) },
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-anypress-store-env.php', data: `<?php putenv('ANYPRESS_IS_TENANT=true'); putenv('ANYPRESS_SITE_KEY=${SITE_KEY}'); define('ANYPRESS_TENANT_ROLES', '${SITE_TYPE}');\n` },
         { step: 'activatePlugin', pluginPath: 'anypress-client/anypress-client.php' },
         { step: 'activatePlugin', pluginPath: 'headless-fluentcart/headless-fluentcart.php' },
+        { step: 'installPlugin', pluginData: { resource: 'literal', name: 'stripe-managed-payments-for-fluent-cart.zip', contents: SMP_ZIP }, options: { activate: true } },
         // Playground's SQLite has no MySQL GET_LOCK/RELEASE_LOCK or SELECT ... FOR UPDATE, which FluentCart's rate limiter
         // and checkout use, or MySQL's JSON_UNQUOTE, which its customer stats use (stores run MariaDB).
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-sqlite-locks.php', data: "<?php add_action('init', function () { $GLOBALS['wpdb']->hide_errors(); }); add_filter('query', function ($q) { return preg_match('/^\\s*SELECT (GET|RELEASE)_LOCK\\(/i', $q) ? \"SELECT '1'\" : preg_replace('/\\s+FOR UPDATE\\s*$/i', '', $q); }); if (isset($GLOBALS['wpdb']->dbh) && is_object($GLOBALS['wpdb']->dbh) && method_exists($GLOBALS['wpdb']->dbh, 'get_connection')) { $GLOBALS['wpdb']->dbh->get_connection()->get_pdo()->sqliteCreateFunction('JSON_UNQUOTE', fn ($v) => $v, 1); }\n" },
@@ -363,6 +370,137 @@ try {
         check('the browser run finished', false, `at ${step}: ${error.message.split('\n')[0]}; the page showed: ${String(shown).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
     } finally {
         await browser.close();
+    }
+
+    // Stripe Managed Payments (FluentCart's free add-on, Stripe as the seller of record) on the same sandbox. It is
+    // turned on only now: where it is offered, it takes plain Stripe's place for a digital cart. It needs FluentCart's
+    // pages, which FluentCart makes when it is set up: a shopper who leaves Stripe's page is sent to its checkout page.
+    await php(`(new \\FluentCart\\App\\CPT\\Pages())->createPages(); fluent_cart_update_option('fluent_cart_payment_settings_stripe_managed_payments', ['is_active' => 'yes', 'payment_mode' => 'test', 'test_secret_key' => \\FluentCart\\App\\Helpers\\Helper::encryptKey(${JSON.stringify(SK)}), 'test_webhook_secret' => '', 'live_secret_key' => '', 'live_webhook_secret' => '', 'tax_code' => 'txcd_10103001', 'tax_source' => 'stripe']); echo json_encode(true);`);
+    const managedState = (uuid) => php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${uuid}')->first(); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('transaction_type', 'charge')->orderBy('id', 'DESC')->first(); $s = \\FluentCart\\App\\Models\\Subscription::query()->where('parent_order_id', $o->id)->first(); echo json_encode(['method' => $o->payment_method, 'paid' => $o->payment_status, 'mode' => $o->mode, 'charges' => \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('status', 'succeeded')->pluck('vendor_charge_id')->values()->all(), 'session' => $t ? ($t->meta['session_id'] ?? null) : null, 'subscription' => $s ? ['uuid' => $s->uuid, 'status' => $s->status, 'stripe' => $s->vendor_subscription_id] : null]);`);
+    const managedBrowser = await chromium.launch(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1,localhost' } } : {});
+    let managedPage;
+    let managedStep = 'the shop';
+    const managedSessions = new Set();
+    try {
+        const SHOP = resolve(HERE, 'headless-shop');
+        const STORE = 'https://store.anypress.example';
+        const shopUrl = `${ALLOWED}/?api=${encodeURIComponent(STORE)}`;
+        const context = await managedBrowser.newContext({ viewport: { width: 1280, height: 1000 } });
+        await context.route(`${ALLOWED}/**`, (route) => {
+            const path = new URL(route.request().url()).pathname.replace(/^\/$/, '/index.html');
+            const file = resolve(SHOP, `.${path}`);
+            if (!file.startsWith(SHOP) || !existsSync(file)) return route.fulfill({ status: 404, body: 'Not found' });
+            const type = { html: 'text/html', js: 'text/javascript', css: 'text/css' }[file.split('.').pop()] || 'text/plain';
+            return route.fulfill({ status: 200, contentType: type, body: readFileSync(file) });
+        });
+        await context.route(`${STORE}/**`, async (route) => {
+            route.fulfill({ response: await route.fetch({ url: route.request().url().replace(STORE, base) }) });
+        });
+        managedPage = await context.newPage();
+        const page = managedPage;
+        const shot = (name) => page.screenshot({ path: resolve(OUT, `managed-${name}.png`) });
+
+        // The outside shop: the product, the cart, the shopper's details, then Stripe Managed Payments and Place order,
+        // which sends the shopper to Stripe's own checkout page.
+        async function toStripe(slug, email) {
+            await page.goto(`${shopUrl}#/product/${slug}`);
+            await page.waitForSelector(`[data-product-page="${slug}"]`);
+            await page.click('[data-add] button');
+            await page.waitForSelector('[data-message] .ok');
+            await page.goto(`${shopUrl}#/checkout`);
+            await page.waitForSelector('[data-address]');
+            for (const [name, value] of Object.entries({ billing_email: email, billing_full_name: 'Morgan Record', billing_phone: '5555550144', billing_address_1: '7 Pike St', billing_city: 'Seattle', billing_state: 'WA', billing_postcode: '98101' })) {
+                if (await page.locator(`#${name}`).count()) await page.fill(`#${name}`, value);
+            }
+            await page.click('[data-address] button');
+            await page.waitForSelector('[data-message] .ok');
+            const offered = await page.locator('[name="method"]').evaluateAll((inputs) => inputs.map((input) => input.value));
+            await page.check('[name="method"][value="stripe_managed_payments"]');
+            await page.click('[data-place]');
+            await page.waitForURL(/^https:\/\/checkout\.stripe\.com\//, { timeout: 60000 });
+            // Kept so any subscription the page starts is cancelled at the end, even if FluentCart never records it.
+            const sessionId = /\/(cs_test_[A-Za-z0-9]+)/.exec(page.url())?.[1];
+            if (sessionId) managedSessions.add(sessionId);
+            return offered;
+        }
+        // Stripe's checkout page: the card, the billing address Stripe works the tax out from, then Pay (or Start trial).
+        async function payOnStripe() {
+            await page.waitForFunction(() => document.querySelectorAll('iframe').length > 0);
+            let form;
+            for (let i = 0; i < 60 && !form; i++) {
+                for (const frame of page.frames()) {
+                    if (await frame.locator('#payment-numberInput').count().catch(() => 0)) form = frame;
+                }
+                if (!form) {
+                    for (const frame of page.frames()) {
+                        const card = frame.getByText('Card', { exact: true }).first();
+                        if (await card.isVisible().catch(() => false)) await card.click().catch(() => null);
+                    }
+                    await page.waitForTimeout(500);
+                }
+            }
+            if (!form) throw new Error('Stripe\'s card form did not appear');
+            await form.fill('#payment-numberInput', '4242 4242 4242 4242');
+            await form.fill('#payment-expiryInput', '12 / 34');
+            await form.fill('#payment-cvcInput', '123');
+            await form.fill('#payment-nameInput', 'Morgan Record');
+            await form.selectOption('#payment-countryInput', 'US');
+            await form.fill('#payment-addressLine1Input', '7 Pike St');
+            await page.waitForTimeout(1500);
+            await form.press('#payment-addressLine1Input', 'Escape'); // Stripe's address suggestions
+            await form.fill('#payment-localityInput', 'Seattle');
+            await form.selectOption('#payment-administrativeAreaInput', 'WA');
+            await form.fill('#payment-postalCodeInput', '98101');
+            // Not Link's "Save my information for faster checkout", which asks for a phone number.
+            const saveInfo = form.locator('#payment-linkOptInInput');
+            if (await saveInfo.isChecked().catch(() => false)) await form.getByText('Save my information', { exact: false }).first().click();
+            await page.waitForTimeout(2000);
+            await shot(`stripe-page-${Date.now()}`);
+            await form.getByRole('button', { name: /^(Pay|Subscribe|Start trial)/ }).first().click();
+            await page.waitForURL((url) => !url.href.startsWith('https://checkout.stripe.com/'), { timeout: 90000 });
+        }
+        const orderOf = (email) => php(`$c = \\FluentCart\\App\\Models\\Customer::query()->where('email', '${email}')->first(); $o = $c ? \\FluentCart\\App\\Models\\Order::query()->where('customer_id', $c->id)->orderBy('id', 'DESC')->first() : null; echo json_encode($o ? ['id' => $o->uuid, 'key' => \\HeadlessFluentCart\\Checkout\\OrderKeys::keyOf($o)] : null);`);
+
+        managedStep = 'the Stripe Managed Payments order';
+        const offered = await toStripe(seed.book.slug, 'managed@anypress.example');
+        check('the outside shop offers Stripe Managed Payments for a digital cart, in plain Stripe\'s place', offered.includes('stripe_managed_payments') && !offered.includes('stripe'), offered.join(','));
+        check('Place order sends the shopper to Stripe\'s own checkout page', /^https:\/\/checkout\.stripe\.com\//.test(page.url()), page.url().slice(0, 60));
+        await payOnStripe();
+        const landed = page.url();
+        const receiptShown = await page.locator('[class*="fct-thank-you"]').first().isVisible({ timeout: 15000 }).catch(() => false);
+        await shot('returned');
+        const one = await orderOf('managed@anypress.example');
+        const oneState = one && await managedState(one.id);
+        const session = oneState?.session ? await php(`$r = (new \\StripeManagedPaymentsFluentCart\\MOR\\API())->getObject('checkout/sessions/${oneState.session}', 'test', ['expand' => ['payment_intent']]); echo json_encode(is_wp_error($r) ? ['error' => $r->get_error_message()] : $r);`) : {};
+        check('Stripe sends the shopper back to the shop\'s receipt page, and the order is paid in FluentCart once', landed.startsWith(`${base}/receipt/`) && receiptShown && oneState?.paid === 'paid' && oneState.method === 'stripe_managed_payments' && oneState.mode === 'test' && oneState.charges.length === 1, `${landed.slice(0, 80)} ${JSON.stringify(oneState)}`);
+        check('Stripe took the payment as the seller of record, with the sales tax it worked out', session.status === 'complete' && session.payment_status === 'paid' && session.amount_subtotal === 1500 && session.total_details?.amount_tax > 0 && session.payment_intent?.status === 'succeeded' && session.livemode === false, `${session.error || ''} ${session.status} ${session.payment_status} ${session.amount_subtotal}+${session.total_details?.amount_tax} ${session.payment_intent?.status}`);
+        check('a shopper who leaves Stripe\'s page is sent back to the shop\'s checkout page', String(session.cancel_url || '').startsWith(`${base}/checkout`), String(session.cancel_url));
+        const confirmed = await call('/checkout/confirm', { method: 'POST', body: { order: one?.id, key: one?.key } });
+        const afterConfirm = one && await managedState(one.id);
+        check('confirming from the outside site afterwards answers paid and records nothing twice', confirmed.status === 200 && confirmed.json?.paid === true && afterConfirm?.charges.length === 1, `HTTP ${confirmed.status} ${confirmed.json?.message || ''} ${JSON.stringify(afterConfirm?.charges)}`);
+
+        managedStep = 'the Stripe Managed Payments trial subscription';
+        await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('hfc-cart')).forEach((key) => localStorage.removeItem(key))).catch(() => null);
+        await toStripe(club.slug, 'managed-member@anypress.example');
+        await payOnStripe();
+        const member = await orderOf('managed-member@anypress.example');
+        const memberState = member && await managedState(member.id);
+        if (memberState?.subscription?.stripe) startedSubscriptions.add(memberState.subscription.stripe);
+        const memberSub = memberState?.subscription?.stripe ? await stripeGet(`subscriptions/${memberState.subscription.stripe}`) : {};
+        check('a free trial through Stripe Managed Payments starts the subscription in FluentCart', /^sub_/.test(memberState?.subscription?.stripe || '') && ['trialing', 'active'].includes(memberState?.subscription?.status), JSON.stringify(memberState));
+        const memberPrice = memberSub.items?.data?.[0]?.price || {};
+        check('Stripe has that subscription on its 7-day trial, 10.00 a month', memberSub.status === 'trialing' && memberPrice.unit_amount === 1000 && memberPrice.recurring?.interval === 'month' && memberPrice.recurring?.interval_count === 1 && Math.abs(memberSub.trial_end - memberSub.trial_start - 7 * 86400) <= 60, `${memberSub.status} ${memberPrice.unit_amount} every ${memberPrice.recurring?.interval_count} ${memberPrice.recurring?.interval} ${memberSub.trial_end - memberSub.trial_start}s`);
+        await shot('trial-returned');
+    } catch (error) {
+        const shown = managedPage ? await managedPage.evaluate(() => document.body.innerText).catch(() => '') : '';
+        check('the Stripe Managed Payments browser run finished', false, `at ${managedStep}: ${error.message.split('\n')[0]}; the page (${managedPage?.url().slice(0, 60)}) showed: ${String(shown).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
+        await managedPage?.screenshot({ path: resolve(OUT, 'managed-failed.png') }).catch(() => null);
+    } finally {
+        await managedBrowser.close();
+        for (const id of managedSessions) {
+            const sub = await php(`$r = (new \\StripeManagedPaymentsFluentCart\\MOR\\API())->getObject('checkout/sessions/${id}', 'test'); echo json_encode(is_wp_error($r) ? null : ($r['subscription'] ?? null));`).catch(() => null);
+            if (typeof sub === 'string' && sub.startsWith('sub_')) startedSubscriptions.add(sub);
+        }
     }
 
     // The signed webhooks the paid orders sent: run the waiting ones (Action Scheduler would, in the background) twice,
