@@ -192,7 +192,7 @@ final class Plugin
     public static function exporter(): Exporter
     {
         global $wpdb;
-        return new Exporter(new WpdbDatabase($wpdb), WP_CONTENT_DIR);
+        return new Exporter(new WpdbDatabase($wpdb), WP_CONTENT_DIR, ABSPATH);
     }
 
     public static function code(string $code): ImportCode

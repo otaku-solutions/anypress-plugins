@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use AnyPressExport\Api;
 use AnyPressExport\ApiError;
 use AnyPressExport\Exporter;
+use AnyPressExport\RootFiles;
 use AnyPressExport\ImportCode;
 use PHPUnit\Framework\TestCase;
 
@@ -190,6 +191,35 @@ final class ExporterTest extends TestCase
         $this->assertSame($report['notes'], Exporter::progress($state)['notes']);
         $this->assertStringContainsString("INSERT INTO `wpx_options` (`option_id`, `option_name`) VALUES\n('1','siteurl');", file_get_contents("$out/database.sql"));
         $this->assertFileDoesNotExist("$out/wp-content/uploads/" . basename($work) . '/database.sql');
+    }
+
+    public function testCarriesTheTopLevelFilesSearchEnginesRead(): void
+    {
+        $root = "$this->dir/root";
+        mkdir($root);
+        file_put_contents("$root/robots.txt", "User-agent: *\nDisallow: /private/\nSitemap: https://old.example/sitemap_index.xml\n");
+        file_put_contents("$root/ads.txt", "google.com, pub-123, DIRECT, f08c47fec0942fa0\n");
+        file_put_contents("$root/google1a2b3c4d5e6f7a8b.html", 'google-site-verification: google1a2b3c4d5e6f7a8b.html');
+        file_put_contents("$root/BingSiteAuth.xml", '<users><user>ABC</user></users>');
+        // Not taken: WordPress's own files, other files, a link, and one too big to be one of these.
+        file_put_contents("$root/wp-config.php", '<?php // secrets');
+        file_put_contents("$root/notes.txt", 'private');
+        file_put_contents("$root/llms.txt", str_repeat('x', RootFiles::MAX_BYTES + 1));
+        symlink('/etc/hostname', "$root/yandex_0123456789abcdef.html");
+
+        $api = new FakeApi(self::code());
+        $exporter = new Exporter(new FakeDatabase(), "$this->dir/content", $root);
+        $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", ['home' => 'https://old.example']);
+        while ($state['step'] !== 'moving') $state = $exporter->run($state, $api, 1.0);
+
+        file_put_contents("$this->dir/export.tar.gz", $api->uploaded);
+        exec('tar -tzf ' . escapeshellarg("$this->dir/export.tar.gz") . ' 2>&1', $names, $code);
+        $this->assertSame(0, $code, implode("\n", $names));
+        $this->assertSame(['root/BingSiteAuth.xml', 'root/ads.txt', 'root/google1a2b3c4d5e6f7a8b.html', 'root/robots.txt'], array_values(array_filter($names, function ($n) {
+            return strpos($n, 'root/') === 0;
+        })));
+        exec('tar -xzf ' . escapeshellarg("$this->dir/export.tar.gz") . ' -C ' . escapeshellarg("$this->dir/out") . ' 2>&1', $output, $code);
+        $this->assertSame(file_get_contents("$root/robots.txt"), file_get_contents("$this->dir/out/root/robots.txt"));
     }
 
     public function testStopsWhenTheExportOutgrowsTheStore(): void
