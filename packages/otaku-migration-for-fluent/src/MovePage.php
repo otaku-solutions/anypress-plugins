@@ -478,7 +478,9 @@ class MovePage
             }
             $object = ($schema['type'] ?? '') === 'object';
             $label = $object
-                ? __('Which space or course each membership opens, as membership id:space id pairs (12:40, 13:41). Leave empty for a new private space per membership.', 'otaku-migration-for-fluent')
+                ? ($key === 'armember'
+                    ? __('Which FluentCart variation each plan\'s members go into, as plan id:variation id pairs (3:41, 4:42). Check lists both. Leave empty for a draft product per plan.', 'otaku-migration-for-fluent')
+                    : __('Which space or course each membership opens, as membership id:space id pairs (12:40, 13:41). Leave empty for a new private space per membership.', 'otaku-migration-for-fluent'))
                 : ($key === 'calendly'
                     ? __('Personal access token (Calendly: profile menu, Developer, Personal access tokens). Used for this run only, never saved.', 'otaku-migration-for-fluent')
                     : __('Admin V2 API token (Circle: Settings, Developers, Tokens). Used for this run only, never saved.', 'otaku-migration-for-fluent'));
