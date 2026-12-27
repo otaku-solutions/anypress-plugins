@@ -53,11 +53,15 @@ const pins = Object.fromEntries([...readFileSync(resolve(TEMPLATE, 'build.sh'), 
 const FLUENT_CART = process.env.FLUENT_CART || pins['fluent-cart'];
 if (!FLUENT_CART) throw new Error('FluentCart pin not found in the store template build.sh');
 const ALLOWED = 'https://shop.anypress.example';
+// FluentCart's free Stripe Managed Payments add-on (Stripe as the seller of record), its newest release from FluentCart.
+const SMP_URL = 'https://api.fluentcart.com/addons/download/stripe-managed-payments-for-fluent-cart/latest.zip';
+const SMP_ZIP = Buffer.from(await (await fetch(SMP_URL)).arrayBuffer());
+const SMP_PLUGIN = 'stripe-managed-payments-for-fluent-cart/stripe-managed-payments-for-fluent-cart.php';
 
 function rolesWithHeadless() {
     const roles = JSON.parse(readFileSync(resolve(TEMPLATE, 'roles.json'), 'utf8'));
     if (!roles[SITE_TYPE]) throw new Error(`Site type ${SITE_TYPE} not found in roles.json`);
-    roles[SITE_TYPE].plugins = [...new Set([...(roles[SITE_TYPE].plugins || []), 'headless-fluentcart/headless-fluentcart.php'])];
+    roles[SITE_TYPE].plugins = [...new Set([...(roles[SITE_TYPE].plugins || []), 'headless-fluentcart/headless-fluentcart.php', SMP_PLUGIN])];
     return roles;
 }
 
@@ -68,9 +72,10 @@ const blueprint = {
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, DISABLE_WP_CRON: true } },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(resolve(HERE, 'preview-zips/anypress.zip')) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-cart.${FLUENT_CART}.zip` }, options: { activate: true } },
+        { step: 'installPlugin', pluginData: { resource: 'literal', name: 'stripe-managed-payments-for-fluent-cart.zip', contents: SMP_ZIP }, options: { activate: true } },
         { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
-        // Headless FluentCart is not in the store template yet, so the test's copy of roles.json adds it to the
-        // online-store site type (AnyPress Client turns off every plugin a site type doesn't list).
+        // Headless FluentCart and the Stripe Managed Payments add-on are not in the store template, so the test's copy of
+        // roles.json adds them to the online-store site type (AnyPress Client turns off every plugin a site type doesn't list).
         { step: 'writeFile', path: '/wordpress/wp-content/plugins/anypress-client-data/roles.json', data: JSON.stringify(rolesWithHeadless()) },
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-anypress-store-env.php', data: `<?php putenv('ANYPRESS_IS_TENANT=true'); putenv('ANYPRESS_SITE_KEY=${SITE_KEY}'); define('ANYPRESS_TENANT_ROLES', '${SITE_TYPE}');\n` },
         { step: 'activatePlugin', pluginPath: 'anypress-client/anypress-client.php' },
@@ -109,6 +114,15 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
     } elseif ($method === 'POST' && preg_match('#^payment_intents/(pi_[A-Za-z0-9]+)/cancel$#', $path, $m) && isset($objects['payment_intents/' . $m[1]])) {
         $objects['payment_intents/' . $m[1]]['status'] = 'canceled';
         $answer = $objects['payment_intents/' . $m[1]];
+    } elseif ($method === 'POST' && $path === 'checkout/sessions') {
+        $id = 'cs_test' . (count(array_filter(array_keys($objects), fn ($k) => strpos($k, 'checkout/sessions/') === 0)) + 1);
+        $total = 0;
+        foreach ((array) ($body['line_items'] ?? []) as $line) { $total += (int) ($line['price_data']['unit_amount'] ?? 0) * (int) ($line['quantity'] ?? 1); }
+        $answer = ['id' => $id, 'object' => 'checkout.session', 'status' => 'open', 'payment_status' => 'unpaid', 'mode' => $body['mode'] ?? 'payment', 'url' => 'https://checkout.stripe.com/c/pay/' . $id, 'currency' => $body['currency'] ?? 'usd', 'amount_subtotal' => $total, 'amount_total' => $total, 'total_details' => ['amount_tax' => 0, 'amount_discount' => 0, 'amount_shipping' => 0], 'customer' => $body['customer'] ?? null, 'client_reference_id' => $body['client_reference_id'] ?? null, 'metadata' => $body['metadata'] ?? [], 'payment_intent' => null, 'expires_at' => time() + DAY_IN_SECONDS, 'livemode' => false];
+        $objects['checkout/sessions/' . $id] = $answer;
+    } elseif ($method === 'POST' && preg_match('#^checkout/sessions/(cs_[A-Za-z0-9]+)/expire$#', $path, $m) && isset($objects['checkout/sessions/' . $m[1]])) {
+        $objects['checkout/sessions/' . $m[1]]['status'] = 'expired';
+        $answer = $objects['checkout/sessions/' . $m[1]];
     } elseif ($method === 'GET' && $path === 'prices/search') {
         $answer = ['object' => 'search_result', 'data' => [], 'has_more' => false];
     } elseif ($method === 'POST' && in_array($path, ['products', 'prices', 'plans'], true)) {
@@ -239,7 +253,7 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
 }, 10, 3);
 `,
         },
-        { step: 'runPHP', code: "<?php require '/wordpress/wp-load.php'; $s = get_option('fluent_cart_store_settings', []); $s['order_mode'] = 'test'; update_option('fluent_cart_store_settings', $s); fluent_cart_update_option('fluent_cart_payment_settings_offline_payment', ['is_active' => 'yes', 'payment_mode' => 'test']); fluent_cart_update_option('fluent_cart_payment_settings_stripe', ['is_active' => 'yes', 'payment_mode' => 'test', 'checkout_mode' => 'onsite', 'test_publishable_key' => 'pk_test_playground']); fluent_cart_update_option('fluent_cart_payment_settings_paypal', ['is_active' => 'yes', 'provider' => 'api_keys', 'payment_mode' => 'test', 'checkout_mode' => 'paypal_pro', 'define_test_keys' => true, 'notify_method' => 'webhook']);" },
+        { step: 'runPHP', code: "<?php require '/wordpress/wp-load.php'; $s = get_option('fluent_cart_store_settings', []); $s['order_mode'] = 'test'; update_option('fluent_cart_store_settings', $s); fluent_cart_update_option('fluent_cart_payment_settings_offline_payment', ['is_active' => 'yes', 'payment_mode' => 'test']); fluent_cart_update_option('fluent_cart_payment_settings_stripe', ['is_active' => 'yes', 'payment_mode' => 'test', 'checkout_mode' => 'onsite', 'test_publishable_key' => 'pk_test_playground']); fluent_cart_update_option('fluent_cart_payment_settings_paypal', ['is_active' => 'yes', 'provider' => 'api_keys', 'payment_mode' => 'test', 'checkout_mode' => 'paypal_pro', 'define_test_keys' => true, 'notify_method' => 'webhook']); fluent_cart_update_option('fluent_cart_payment_settings_stripe_managed_payments', ['is_active' => 'no', 'payment_mode' => 'test', 'test_secret_key' => \\FluentCart\\App\\Helpers\\Helper::encryptKey('sk_test_playground'), 'test_webhook_secret' => '', 'live_secret_key' => '', 'live_webhook_secret' => '', 'tax_code' => 'txcd_10103001', 'tax_source' => 'stripe']);" },
         // Test only: emails are kept in the mail-calls option instead of being sent.
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-keep-mail.php', data: "<?php add_filter('pre_wp_mail', function ($null, $atts) { $calls = (array) get_option('mail-calls', []); $calls[] = ['to' => $atts['to'], 'subject' => $atts['subject'], 'message' => $atts['message']]; update_option('mail-calls', $calls, false); return true; }, 10, 2);\n" },
         // Test only: the outside site's webhook address, answered here. The first webhook gets a 500, so it is tried
@@ -622,6 +636,38 @@ try {
     const ppSaveState = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${pvOrder.id}')->first(); $s = \\FluentCart\\App\\Models\\Subscription::query()->where('parent_order_id', $o->id)->first(); echo json_encode(['subscription' => $s ? $s->status : null, 'collection' => $s ? $s->collection_method : null, 'saved' => $s ? ($s->getMeta('active_payment_method', [])['vendor_method_id'] ?? null) : null]);`);
     check('confirming saves the buyer\'s PayPal and starts the trial the shop bills', ppSaveOk.status === 200 && ppSaveState.collection === 'system' && ppSaveState.saved === `PAYMENTTOKEN${setupToken}` && ['trialing', 'active'].includes(ppSaveState.subscription), `HTTP ${ppSaveOk.status} ${ppSaveOk.json?.message || ''} ${JSON.stringify(ppSaveState)}`);
     await php(`$s = get_option('fluent_cart_store_settings', []); unset($s['subscription_management_mode'], $s['subscription_system_charge']); update_option('fluent_cart_store_settings', $s); echo json_encode(true);`);
+
+    // Stripe Managed Payments (FluentCart's free add-on, Stripe as the seller of record): offered for a digital cart
+    // only, the order answers with Stripe's own checkout page, and the add-on's own code confirms what Stripe took.
+    // It is turned on only here: where it is offered, the add-on takes plain Stripe's place, as on FluentCart's own checkout.
+    const smActive = (on) => php(`$s = fluent_cart_get_option('fluent_cart_payment_settings_stripe_managed_payments', []); $s['is_active'] = '${on ? 'yes' : 'no'}'; fluent_cart_update_option('fluent_cart_payment_settings_stripe_managed_payments', $s); echo json_encode(true);`);
+    await smActive(true);
+    const smCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.book.variations[0] } })).headers.get('cart-token');
+    await call('/cart/update-customer', { method: 'POST', token: smCart, body: { billing_email: 'managed@anypress.example', billing_full_name: 'Morgan Record', billing_country: 'US', billing_state: 'WA', billing_city: 'Seattle', billing_address_1: '7 Pike St', billing_postcode: '98101' } });
+    const smOffered = asList((await call('/checkout', { token: smCart })).json?.payment_methods).map((m) => m.id);
+    const shipCart = (await call('/cart/add-item', { method: 'POST', body: { id: seed.loaf.variations[0] } })).headers.get('cart-token');
+    const smPhysical = asList((await call('/checkout', { token: shipCart })).json?.payment_methods).map((m) => m.id);
+    check('Stripe Managed Payments is offered for a digital cart in plain Stripe\'s place, and not for one that ships', smOffered.includes('stripe_managed_payments') && !smOffered.includes('stripe') && !smPhysical.includes('stripe_managed_payments') && smPhysical.includes('stripe'), `digital ${smOffered.join(',')}; shipped ${smPhysical.join(',')}`);
+    const smPlaced = await call('/checkout', { method: 'POST', token: smCart, body: { payment_method: 'stripe_managed_payments' } });
+    const smOrder = smPlaced.json || {};
+    const smUrl = smOrder.payment?.url || '';
+    const smSession = smUrl.split('/').pop();
+    check('a Stripe Managed Payments order answers with Stripe\'s own checkout page', smPlaced.status === 201 && smOrder.payment?.type === 'redirect' && /^https:\/\/checkout\.stripe\.com\/c\/pay\/cs_test\d+$/.test(smUrl), `HTTP ${smPlaced.status} ${JSON.stringify(smOrder.payment || smOrder)}`);
+    const smMade = await php(`echo json_encode(get_option('stripe-fake', [])['checkout/sessions/${smSession}'] ?? null);`);
+    check('the checkout session is for the order, in test mode, with Stripe as the seller', smMade?.metadata?.fct_ref_id === smOrder.id && smMade.amount_total === 1500 && smMade.mode === 'payment', JSON.stringify({ ref: smMade?.metadata?.fct_ref_id, total: smMade?.amount_total, mode: smMade?.mode }));
+    const smLost = await call('/checkout/order', { token: smCart });
+    check('a lost answer gives the same Stripe checkout page back while it is open', smLost.status === 200 && smLost.json?.payment?.type === 'redirect' && smLost.json.payment.url === smUrl, JSON.stringify(smLost.json?.payment));
+    const smEarly = await call('/checkout/confirm', { method: 'POST', body: { order: smOrder.id, key: smOrder.key } });
+    check('confirming before the shopper paid on Stripe\'s page is refused', smEarly.status === 402 && smEarly.json?.code === 'headless_fluentcart_payment_not_confirmed', `HTTP ${smEarly.status} ${smEarly.json?.code || ''}`);
+    // The shopper pays on Stripe's page: played by the stand-in, which marks the session paid.
+    await php(`$o = get_option('stripe-fake', []); $k = 'checkout/sessions/${smSession}'; $o[$k] = array_merge($o[$k], ['status' => 'complete', 'payment_status' => 'paid', 'payment_intent' => ['id' => 'pi_managed1', 'object' => 'payment_intent', 'status' => 'succeeded', 'amount' => 1500, 'currency' => 'usd', 'latest_charge' => ['id' => 'ch_managed1', 'object' => 'charge', 'status' => 'succeeded', 'paid' => true, 'amount' => 1500, 'currency' => 'usd', 'created' => time(), 'livemode' => false, 'payment_method_details' => ['type' => 'card', 'card' => ['brand' => 'visa', 'last4' => '4242']]]]]); update_option('stripe-fake', $o, false); echo json_encode(true);`);
+    const smOk = await call('/checkout/confirm', { method: 'POST', body: { order: smOrder.id, key: smOrder.key } });
+    const smAgain = await call('/checkout/confirm', { method: 'POST', body: { order: smOrder.id, key: smOrder.key } });
+    const smState = await php(`$o = \\FluentCart\\App\\Models\\Order::query()->where('uuid', '${smOrder.id}')->first(); $t = \\FluentCart\\App\\Models\\OrderTransaction::query()->where('order_id', $o->id)->where('status', 'succeeded')->get(); echo json_encode(['paid' => $o->payment_status, 'method' => $o->payment_method, 'charges' => $t->pluck('vendor_charge_id')->all()]);`);
+    check('after the shopper pays, confirming records the payment once', smOk.status === 200 && smOk.json?.paid === true && smAgain.status === 200 && smState.paid === 'paid' && smState.method === 'stripe_managed_payments' && smState.charges.length === 1 && smState.charges[0] === 'pi_managed1', `HTTP ${smOk.status}/${smAgain.status} ${smOk.json?.message || ''} ${JSON.stringify(smState)}`);
+    const smPaidStep = await call('/checkout/order', { token: smCart });
+    check('a paid order sends no one to Stripe again', smPaidStep.json?.payment?.type === 'none' || smPaidStep.status === 404, `HTTP ${smPaidStep.status} ${JSON.stringify(smPaidStep.json?.payment)}`);
+    await smActive(false);
 
     // Customer accounts: a customer token from a password or an emailed code, then FluentCart's own portal answers.
     const mails = () => php(`echo json_encode(get_option('mail-calls', []));`);

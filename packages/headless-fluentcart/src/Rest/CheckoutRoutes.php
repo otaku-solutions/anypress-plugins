@@ -8,6 +8,7 @@ use HeadlessFluentCart\Cart\CartView;
 use HeadlessFluentCart\Checkout\CheckoutService;
 use HeadlessFluentCart\Checkout\OrderKeys;
 use HeadlessFluentCart\Checkout\OrderView;
+use HeadlessFluentCart\Checkout\ManagedPayments;
 use HeadlessFluentCart\Checkout\PayPalPayments;
 use HeadlessFluentCart\Checkout\StripePayments;
 use HeadlessFluentCart\Plugin;
@@ -140,6 +141,8 @@ final class CheckoutRoutes
                 'paypal_subscription_id' => (string) $request['paypal_subscription_id'],
                 'paypal_setup_token'     => (string) $request['paypal_setup_token'],
             ]);
+        } elseif ($order->payment_method === ManagedPayments::METHOD) {
+            $result = ManagedPayments::confirm($order);
         } else {
             $result = StripePayments::confirm($order, (string) $request['intent_id']);
         }
