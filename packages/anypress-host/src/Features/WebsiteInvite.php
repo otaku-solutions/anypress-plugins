@@ -61,8 +61,8 @@ class WebsiteInvite
             . ' <input type="email" class="input-text" name="invite_email" id="invite_email_' . esc_attr($id) . '" value="' . esc_attr($this->typed['email']) . '" required></label>'
             . '<label for="invite_role_' . esc_attr($id) . '">' . esc_html__('Role', 'anypress-host')
             . ' <select name="invite_role" id="invite_role_' . esc_attr($id) . '">'
-            . '<option value="editor"' . selected($this->typed['role'], 'editor', false) . '>' . esc_html__('Editor', 'anypress-host') . '</option>'
-            . '<option value="administrator"' . selected($this->typed['role'], 'administrator', false) . '>' . esc_html__('Administrator', 'anypress-host') . '</option>'
+            . '<option value="editor"' . ($this->typed['role'] === 'editor' ? ' selected' : '') . '>' . esc_html__('Editor', 'anypress-host') . '</option>'
+            . '<option value="administrator"' . ($this->typed['role'] === 'administrator' ? ' selected' : '') . '>' . esc_html__('Administrator', 'anypress-host') . '</option>'
             . '</select></label>'
             . '<button class="button anypress-acct-btn is-primary fct-btn fct-btn-primary" type="submit" name="invite_send" value="1">' . esc_html__('Send invite', 'anypress-host') . '</button>'
             . '</form>';

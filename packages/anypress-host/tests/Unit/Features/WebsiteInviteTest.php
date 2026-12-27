@@ -29,7 +29,6 @@ class WebsiteInviteTest extends TestCase
         Functions\when('sanitize_email')->alias('trim');
         Functions\when('sanitize_key')->alias(fn ($key) => strtolower((string) $key));
         Functions\when('wp_unslash')->returnArg();
-        Functions\when('selected')->alias(fn ($a, $b, $echo = true) => (string) $a === (string) $b ? ' selected=\'selected\'' : '');
         Functions\when('is_email')->alias(fn ($email) => (bool) filter_var($email, FILTER_VALIDATE_EMAIL));
         Functions\when('get_current_user_id')->justReturn(self::OWNER_ID);
         Functions\when('wp_nonce_field')->justReturn('<input type="hidden" name="anypress_invite_nonce" value="good">');
@@ -81,7 +80,7 @@ class WebsiteInviteTest extends TestCase
         $html = $this->rendered();
 
         $this->assertStringContainsString('Invite someone to edit', $html);
-        $this->assertStringContainsString('<option value="editor" selected=\'selected\'>', $html);
+        $this->assertStringContainsString('<option value="editor" selected>', $html);
         $this->assertStringContainsString('<option value="administrator">', $html);
         $this->assertStringContainsString('id="invite_email_42"', $html);
         $this->assertStringContainsString('for="invite_email_42"', $html);
@@ -137,7 +136,7 @@ class WebsiteInviteTest extends TestCase
 
         $this->assertStringContainsString('value="Ana &quot;A&quot; Reyes"', $html);
         $this->assertStringContainsString('value="ana@example.com"', $html);
-        $this->assertStringContainsString('<option value="administrator" selected=\'selected\'>', $html);
+        $this->assertStringContainsString('<option value="administrator" selected>', $html);
     }
 
     public function test_a_login_made_without_its_email_says_how_to_get_the_link(): void
