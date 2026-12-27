@@ -89,20 +89,25 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
     // Invite someone to edit: an email the website already has is refused with its reason, a new one is sent.
     const invitePanel = () => page.locator('details.anypress-acct-panel', { hasText: 'Invite someone to edit' });
     if (!(await invitePanel().count())) await fail('no "Invite someone to edit" section on the Website page');
-    const sendInvite = async (email) => {
+    const sendInvite = async (email, role = 'editor') => {
         if ((await invitePanel().getAttribute('open')) === null) await invitePanel().locator('summary').click();
-        await invitePanel().locator('#invite_name').fill('Ana Reyes');
-        await invitePanel().locator('#invite_email').fill(email);
-        await invitePanel().locator('#invite_role').selectOption('editor');
+        await invitePanel().locator('[name=invite_name]').fill('Ana Reyes');
+        await invitePanel().locator('[name=invite_email]').fill(email);
+        await invitePanel().locator('[name=invite_role]').selectOption(role);
         await invitePanel().locator('button[name=invite_send]').click();
         await page.waitForLoadState('networkidle');
         return invitePanel().innerText();
     };
-    const taken = await sendInvite('taken@anypress.example');
+    const taken = await sendInvite('taken@anypress.example', 'administrator');
     if (!taken.includes('That email already has a login on this website.')) await fail(`taken email: ${taken}`);
+    // A refused invite keeps what the owner typed, the role included.
+    const kept = [await invitePanel().locator('[name=invite_email]').inputValue(), await invitePanel().locator('[name=invite_role]').inputValue()];
+    if (kept[0] !== 'taken@anypress.example' || kept[1] !== 'administrator') await fail(`refused invite lost the form: ${kept}`);
+    const noMail = await sendInvite('nomail@anypress.example');
+    if (!noMail.includes('could not send the email') || noMail.includes('Invite sent')) await fail(`email not sent: ${noMail}`);
     const sent = await sendInvite('ana@anypress.example');
     if (!sent.includes('Invite sent to ana@anypress.example')) await fail(`invite: ${sent}`);
-    const inviteCall = JSON.parse(await php("echo wp_json_encode(get_option('fake_api_calls'));")).find((c) => c.url.includes('/v1/tenants/invite') && c.body?.email === 'ana@anypress.example');
+    const inviteCall = JSON.parse(await php("echo wp_json_encode(get_option('fake_api_calls'));")).filter((c) => c.url.includes('/v1/tenants/invite') && c.body?.email === 'ana@anypress.example').at(-1);
     if (!inviteCall || inviteCall.method !== 'POST' || inviteCall.body.role !== 'editor' || inviteCall.body.name !== 'Ana Reyes') await fail(`invite call: ${JSON.stringify(inviteCall)}`);
     await invitePanel().screenshot({ path: resolve(OUT, `${label}-invite.png`) });
     await page.goto(portal.trim(), { waitUntil: 'networkidle' });

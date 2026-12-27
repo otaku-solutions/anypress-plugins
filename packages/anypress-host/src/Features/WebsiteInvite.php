@@ -21,6 +21,9 @@ class WebsiteInvite
     private ProvisioningApi $provisioning_api;
     private string $error = '';
     private string $sent_to = '';
+    private bool $emailed = true;
+    /** What the owner typed, shown again when the invite is refused. */
+    private array $typed = ['name' => '', 'email' => '', 'role' => 'editor'];
 
     public function __construct(ProvisioningApi $provisioning_api)
     {
@@ -35,27 +38,31 @@ class WebsiteInvite
         }
 
         AccountStyles::print_once();
+        $id = (string) $subscription_id;
         echo '<details class="anypress-acct-panel"' . ($this->error !== '' || $this->sent_to !== '' ? ' open' : '') . '>';
         echo '<summary>' . esc_html__('Invite someone to edit', 'anypress-host') . '</summary>';
         echo '<div class="anypress-acct-panel-body">';
         if ($this->error !== '') {
             echo '<p class="woocommerce-error anypress-acct-error">' . esc_html($this->error) . '</p>';
         }
-        if ($this->sent_to !== '') {
+        if ($this->sent_to !== '' && $this->emailed) {
             /* translators: %s: the invited person's email address */
             echo '<p class="anypress-acct-status is-ready">' . esc_html(sprintf(__('Invite sent to %s. They get an email with a link to set their password, then sign in to your website.', 'anypress-host'), $this->sent_to)) . '</p>';
+        } elseif ($this->sent_to !== '') {
+            /* translators: %s: the invited person's email address */
+            echo '<p class="woocommerce-error anypress-acct-error">' . esc_html(sprintf(__('The login for %s is made, but your website could not send the email. Ask them to open your website\'s sign-in page, click "Lost your password?" and enter this email to get the link.', 'anypress-host'), $this->sent_to)) . '</p>';
         }
         echo '<p>' . esc_html__('They get their own login to your website. An Editor can change pages, posts and images. An Administrator can change everything, including plugins and settings.', 'anypress-host') . '</p>';
         echo '<form method="post" action="" class="anypress-acct-form">'
             . wp_nonce_field(self::NONCE_ACTION . $subscription_id, self::NONCE_FIELD, true, false) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() markup.
-            . '<label for="invite_name">' . esc_html__('Name', 'anypress-host')
-            . ' <input type="text" class="input-text" name="invite_name" id="invite_name" required></label>'
-            . '<label for="invite_email">' . esc_html__('Email', 'anypress-host')
-            . ' <input type="email" class="input-text" name="invite_email" id="invite_email" required></label>'
-            . '<label for="invite_role">' . esc_html__('Role', 'anypress-host')
-            . ' <select name="invite_role" id="invite_role">'
-            . '<option value="editor">' . esc_html__('Editor', 'anypress-host') . '</option>'
-            . '<option value="administrator">' . esc_html__('Administrator', 'anypress-host') . '</option>'
+            . '<label for="invite_name_' . esc_attr($id) . '">' . esc_html__('Name', 'anypress-host')
+            . ' <input type="text" class="input-text" name="invite_name" id="invite_name_' . esc_attr($id) . '" value="' . esc_attr($this->typed['name']) . '" required></label>'
+            . '<label for="invite_email_' . esc_attr($id) . '">' . esc_html__('Email', 'anypress-host')
+            . ' <input type="email" class="input-text" name="invite_email" id="invite_email_' . esc_attr($id) . '" value="' . esc_attr($this->typed['email']) . '" required></label>'
+            . '<label for="invite_role_' . esc_attr($id) . '">' . esc_html__('Role', 'anypress-host')
+            . ' <select name="invite_role" id="invite_role_' . esc_attr($id) . '">'
+            . '<option value="editor"' . selected($this->typed['role'], 'editor', false) . '>' . esc_html__('Editor', 'anypress-host') . '</option>'
+            . '<option value="administrator"' . selected($this->typed['role'], 'administrator', false) . '>' . esc_html__('Administrator', 'anypress-host') . '</option>'
             . '</select></label>'
             . '<button class="button anypress-acct-btn is-primary fct-btn fct-btn-primary" type="submit" name="invite_send" value="1">' . esc_html__('Send invite', 'anypress-host') . '</button>'
             . '</form>';
@@ -67,6 +74,8 @@ class WebsiteInvite
     {
         $this->error = '';
         $this->sent_to = '';
+        $this->emailed = true;
+        $this->typed = ['name' => '', 'email' => '', 'role' => 'editor'];
         if (!isset($_POST['invite_send'])) {
             return;
         }
@@ -87,6 +96,7 @@ class WebsiteInvite
         $name = isset($_POST['invite_name']) ? trim(sanitize_text_field(wp_unslash($_POST['invite_name']))) : '';
         $email = isset($_POST['invite_email']) ? sanitize_email(wp_unslash($_POST['invite_email'])) : '';
         $role = isset($_POST['invite_role']) ? sanitize_key(wp_unslash($_POST['invite_role'])) : '';
+        $this->typed = ['name' => $name, 'email' => $email, 'role' => in_array($role, self::ROLES, true) ? $role : 'editor'];
         if ($name === '' || !is_email($email)) {
             $this->error = __('Enter their name and a valid email address.', 'anypress-host');
             return;
@@ -97,8 +107,10 @@ class WebsiteInvite
         }
 
         try {
-            $this->provisioning_api->invite_user($external_id, $name, $email, $role);
+            $made = $this->provisioning_api->invite_user($external_id, $name, $email, $role);
             $this->sent_to = $email;
+            $this->emailed = !(is_object($made) && isset($made->emailed) && $made->emailed === false);
+            $this->typed = ['name' => '', 'email' => '', 'role' => 'editor'];
         } catch (Exception $e) {
             $this->error = self::message($e);
         }

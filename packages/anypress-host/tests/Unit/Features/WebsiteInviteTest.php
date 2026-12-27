@@ -29,6 +29,7 @@ class WebsiteInviteTest extends TestCase
         Functions\when('sanitize_email')->alias('trim');
         Functions\when('sanitize_key')->alias(fn ($key) => strtolower((string) $key));
         Functions\when('wp_unslash')->returnArg();
+        Functions\when('selected')->alias(fn ($a, $b, $echo = true) => (string) $a === (string) $b ? ' selected=\'selected\'' : '');
         Functions\when('is_email')->alias(fn ($email) => (bool) filter_var($email, FILTER_VALIDATE_EMAIL));
         Functions\when('get_current_user_id')->justReturn(self::OWNER_ID);
         Functions\when('wp_nonce_field')->justReturn('<input type="hidden" name="anypress_invite_nonce" value="good">');
@@ -80,8 +81,10 @@ class WebsiteInviteTest extends TestCase
         $html = $this->rendered();
 
         $this->assertStringContainsString('Invite someone to edit', $html);
-        $this->assertStringContainsString('<option value="editor">', $html);
+        $this->assertStringContainsString('<option value="editor" selected=\'selected\'>', $html);
         $this->assertStringContainsString('<option value="administrator">', $html);
+        $this->assertStringContainsString('id="invite_email_42"', $html);
+        $this->assertStringContainsString('for="invite_email_42"', $html);
         $this->assertStringContainsString('name="anypress_invite_nonce"', $html);
         $this->assertStringNotContainsString(' open>', $html);
     }
@@ -123,6 +126,31 @@ class WebsiteInviteTest extends TestCase
 
         $this->assertStringContainsString('That email already has a login &lt;b&gt;here&lt;/b&gt;.', $html);
         $this->assertStringNotContainsString('Invite sent', $html);
+    }
+
+    public function test_a_refused_invite_keeps_what_the_owner_typed(): void
+    {
+        $this->post(['invite_name' => 'Ana "A" Reyes', 'invite_email' => 'ana@example.com', 'invite_role' => 'administrator']);
+        $this->api->expects('invite_user')->andThrow(new Exception('Failed: 409 - {"message":"That email already has a login on this website."}'));
+
+        $html = $this->rendered();
+
+        $this->assertStringContainsString('value="Ana &quot;A&quot; Reyes"', $html);
+        $this->assertStringContainsString('value="ana@example.com"', $html);
+        $this->assertStringContainsString('<option value="administrator" selected=\'selected\'>', $html);
+    }
+
+    public function test_a_login_made_without_its_email_says_how_to_get_the_link(): void
+    {
+        $this->post(['invite_name' => 'Ana', 'invite_email' => 'ana@example.com', 'invite_role' => 'editor']);
+        $this->api->expects('invite_user')->andReturn((object) ['login' => 'ana', 'emailed' => false]);
+
+        $html = $this->rendered();
+
+        $this->assertStringContainsString('could not send the email', $html);
+        $this->assertStringContainsString('Lost your password?', $html);
+        $this->assertStringNotContainsString('Invite sent', $html);
+        $this->assertStringContainsString('value=""', $html);
     }
 
     public function test_an_api_failure_says_to_try_again(): void

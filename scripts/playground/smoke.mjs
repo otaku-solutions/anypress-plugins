@@ -689,10 +689,16 @@ await check('invite: a person gets a login with the role picked and an email to 
     expectStatus(await site('POST', '/users', { name: 'Ana Reyes', email: 'not-an-email', role: 'editor' }), 400);
     const made = await site('POST', '/users', { name: 'Ana Reyes', email: 'ana@anypress.example', role: 'editor' });
     expectStatus(made, 201);
-    expect(made.data.login === 'ana' && made.data.role === 'editor', `answer: ${JSON.stringify(made.data)}`);
+    expect(made.data.login === 'ana' && made.data.role === 'editor' && made.data.emailed === true, `answer: ${JSON.stringify(made.data)}`);
     expectStatus(await site('POST', '/users', { name: 'Ana Again', email: 'ana@anypress.example', role: 'administrator' }), 409);
     const second = await site('POST', '/users', { name: 'Ana Other', email: 'ana@other.example', role: 'administrator' });
     expect(second.status === 201 && second.data.login === 'ana2' && second.data.role === 'administrator', `second ana: ${JSON.stringify(second.data)}`);
+    // WordPress logins are 60 characters at most: a long email's login is cut to fit, and its number still fits.
+    const long = 'a'.repeat(70);
+    const longOne = await site('POST', '/users', { name: 'Long One', email: `${long}@anypress.example`, role: 'editor' });
+    const longTwo = await site('POST', '/users', { name: 'Long Two', email: `${long}@other.example`, role: 'editor' });
+    expect(longOne.status === 201 && longOne.data.login === 'a'.repeat(60), `long login: ${JSON.stringify(longOne.data)}`);
+    expect(longTwo.status === 201 && longTwo.data.login === `${'a'.repeat(59)}2`, `long login taken: ${JSON.stringify(longTwo.data)}`);
 
     const mail = (await listEmails(php)).find((m) => m.to.some((to) => to.includes('ana@anypress.example')));
     expect(mail, 'no email to ana@anypress.example');

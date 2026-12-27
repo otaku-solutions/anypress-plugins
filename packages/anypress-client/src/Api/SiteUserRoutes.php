@@ -17,7 +17,10 @@ trait SiteUserRoutes
     /** The roles an owner can give: Editor runs pages and posts, Administrator runs everything. */
     private static array $invite_roles = ['editor', 'administrator'];
 
-    /** { name, email, role: editor|administrator } Answers the new login, 409 when the email already has one. */
+    /**
+     * { name, email, role: editor|administrator } Answers the new login and whether WordPress's email went out
+     * (emailed), 409 when the email already has one.
+     */
     public function invite_user(WP_REST_Request $request)
     {
         $name = trim(sanitize_text_field((string) $request->get_param('name')));
@@ -50,8 +53,15 @@ trait SiteUserRoutes
         if (is_wp_error($id)) {
             return $id;
         }
-        // WordPress's own "Login Details" email: the username and a link to set a password.
+        // WordPress's own "Login Details" email: the username and a link to set a password. wp_mail() says when it
+        // fails only through wp_mail_failed, so the answer tells the shop whether the email went out.
+        $emailed = true;
+        $failed = static function () use (&$emailed): void {
+            $emailed = false;
+        };
+        add_action('wp_mail_failed', $failed);
         wp_new_user_notification($id, null, 'user');
+        remove_action('wp_mail_failed', $failed);
         $user = get_userdata($id);
 
         return new WP_REST_Response([
@@ -60,17 +70,21 @@ trait SiteUserRoutes
             'name' => $name,
             'email' => $email,
             'role' => $role,
+            'emailed' => $emailed,
         ], 201);
     }
 
-    /** A login made from the email's name part (jane.doe), with a number added when it is taken. */
+    /**
+     * A login made from the email's name part (jane.doe), with a number added when it is taken, kept within
+     * WordPress's 60-character limit for logins.
+     */
     private function free_login(string $email): string
     {
-        $base = sanitize_user(strtolower(strstr($email, '@', true) ?: 'editor'), true) ?: 'editor';
+        $base = substr(sanitize_user(strtolower(strstr($email, '@', true) ?: 'editor'), true) ?: 'editor', 0, 60);
         $login = $base;
         $n = 2;
         while (username_exists($login)) {
-            $login = $base . $n;
+            $login = substr($base, 0, 60 - strlen((string) $n)) . $n;
             $n++;
         }
 
