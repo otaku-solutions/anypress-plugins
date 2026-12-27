@@ -758,7 +758,7 @@ echo json_encode(['about' => $about, 'draft' => $draft, 'link' => get_permalink(
     const list = await site('GET', '/redirects');
     expectStatus(list, 200);
     expect(list.data.redirects.some((r) => r.from === '/about-us' && r.to === made.link && r.code === 301), `list: ${JSON.stringify(list.data)}`);
-    for (const old of ['/about-us', '/about-us/', '/services.html']) {
+    for (const old of ['/about-us', '/about-us/', '/About-Us', '/services.html']) {
         const res = await fetch(`${base}${old}`, { redirect: 'manual' });
         expect(res.status === 301 && new URL(res.headers.get('location'), base).pathname === '/about/', `${old}: HTTP ${res.status} to ${res.headers.get('location')}`);
     }

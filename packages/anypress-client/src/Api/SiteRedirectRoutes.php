@@ -76,8 +76,9 @@ trait SiteRedirectRoutes
                 $skipped[] = ['from' => $from ?? (is_array($pair) ? (string) ($pair['from'] ?? '') : ''), 'reason' => $reason];
                 continue;
             }
+            // Any capitals: links and old bookmarks often differ in case from the old site's own address (/About-Us).
             $id = Redirection::from([
-                'sources' => [['pattern' => $from, 'comparison' => 'exact']],
+                'sources' => [['pattern' => $from, 'comparison' => 'exact', 'ignore' => 'case']],
                 'url_to' => $to,
                 'header_code' => '301',
                 'status' => 'active',
