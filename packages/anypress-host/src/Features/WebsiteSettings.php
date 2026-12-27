@@ -197,11 +197,18 @@ class WebsiteSettings
         }
 
         $add = [];
-        foreach (is_array($setup->records ?? null) ? $setup->records : [] as $record) {
-            $add[] = ['type' => (string) ($record->type ?? ''), 'name' => (string) ($record->name ?? ''), 'value' => (string) ($record->value ?? '')];
+        foreach (is_object($setup) && is_array($setup->records ?? null) ? $setup->records : [] as $record) {
+            if (is_object($record) && is_string($record->type ?? null) && is_string($record->value ?? null) && $record->value !== '') {
+                $add[] = ['type' => $record->type, 'name' => is_string($record->name ?? null) ? $record->name : '@', 'value' => $record->value];
+            }
+        }
+        if (!$add) {
+            // An answer with no records to add is no use to the customer: show the general records instead.
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- not printed here; every place that shows the message escapes it.
+            throw WebsiteSettingsError::from_api(new Exception('The domain setup answer had no records'));
         }
         $wanted = array_column($add, 'value');
-        $name = $add[0]['name'] ?? '@';
+        $name = $add[0]['name'];
         $remove = [];
         foreach (is_array($setup->currentAddresses ?? null) ? $setup->currentAddresses : [] as $address) {
             if (is_string($address) && !in_array($address, $wanted, true)) {

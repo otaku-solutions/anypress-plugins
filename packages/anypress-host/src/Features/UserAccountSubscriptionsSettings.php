@@ -58,7 +58,8 @@ class UserAccountSubscriptionsSettings
         )) . '</small>' : '') . '</summary>';
         echo '<div class="anypress-acct-panel-body">';
         $custom_domain = (string) $commerce->get_subscription_meta($subscription_id, Tenant::DOMAIN_NAME_META);
-        $setup_domain = $this->checked_domain !== '' ? $this->checked_domain : $custom_domain;
+        // After a name that wasn't a domain, show the error, not the website's current domain.
+        $setup_domain = $this->checked_domain !== '' ? $this->checked_domain : ($this->domain_error === '' ? $custom_domain : '');
         $setup = null;
         if ($setup_domain !== '') {
             try {
@@ -294,6 +295,9 @@ class UserAccountSubscriptionsSettings
 
     public function handle_update_subscription_domain($subscription_id)
     {
+        // One object renders every website's card on the page: start each card clean.
+        $this->checked_domain = '';
+        $this->domain_error = '';
         if (!isset($_POST['domain_name'])) {
             return;
         }
@@ -310,22 +314,27 @@ class UserAccountSubscriptionsSettings
             return;
         }
 
-        $domain = sanitize_text_field(wp_unslash($_POST['domain_name']));
+        $domain = WebsiteSettings::normalize_domain(sanitize_text_field(wp_unslash($_POST['domain_name'])));
         $action = isset($_POST['domain_action']) ? sanitize_key(wp_unslash($_POST['domain_action'])) : 'use';
         if ($action === 'check') {
-            $this->checked_domain = WebsiteSettings::normalize_domain($domain);
+            if (!self::is_valid_hostname($domain)) {
+                $this->domain_error = WebsiteSettings::INVALID_DOMAIN_MESSAGE;
+                return;
+            }
+            $this->checked_domain = $domain;
             return;
         }
         try {
             $this->website_settings->change_address($subscription_id, $domain);
         } catch (WebsiteSettingsError $e) {
-            // The form has only ever shown input errors; a failed API call leaves the address as it was.
-            if ($e->is_invalid_input()) {
+            // The address stays as it was. Say why when the customer can fix it (bad input, or the API's own
+            // reason); a failed API call shows nothing, as before.
+            if ($e->is_invalid_input() || $e->get_status() === 400) {
                 $this->domain_error = $e->getMessage();
-                // Show what the domain still needs, unless the name itself was not a domain.
-                if (self::is_valid_hostname(WebsiteSettings::normalize_domain($domain))) {
-                    $this->checked_domain = WebsiteSettings::normalize_domain($domain);
-                }
+            }
+            // Show what the domain still needs, unless the name itself was not a domain.
+            if (self::is_valid_hostname($domain)) {
+                $this->checked_domain = $domain;
             }
         }
     }

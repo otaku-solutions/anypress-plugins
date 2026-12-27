@@ -410,6 +410,59 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
         $this->assertStringContainsString('<code>203.0.113.10</code>', $html);
     }
 
+    public function test_an_empty_check_says_the_domain_is_not_valid(): void
+    {
+        $_POST = ['domain_name' => '  ', 'domain_action' => 'check', 'anypress_domain_nonce' => 'good'];
+        $this->api->shouldNotReceive('domain_setup');
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('Please enter a valid domain name', $html);
+        $this->assertStringNotContainsString('anypress-domain-setup', $html);
+    }
+
+    public function test_a_refused_domain_shows_the_api_reason_and_what_it_needs(): void
+    {
+        $_POST = ['domain_name' => 'mybakery.org', 'domain_action' => 'use', 'anypress_domain_nonce' => 'good'];
+        $this->api->allows('add_tenant_domain')->andThrow(new \Exception('Failed: 400 - {"statusCode":400,"message":"mybakery.org does not point to the store yet"}'));
+        $this->api->allows('domain_setup')->with('ext-123', 'mybakery.org')->andReturn($this->domainSetup(['domainName' => 'mybakery.org', 'currentAddresses' => ['185.230.63.107']]));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertDomainUnchanged();
+        $this->assertStringContainsString('mybakery.org does not point to the store yet', $html);
+        $this->assertStringContainsString('<code>185.230.63.107</code>', $html);
+        $this->assertStringContainsString('value="mybakery.org"', $html);
+    }
+
+    public function test_a_check_on_one_card_does_not_carry_to_the_next(): void
+    {
+        $_POST = ['domain_name' => 'mybakery.org', 'domain_action' => 'check', 'anypress_domain_nonce' => 'good'];
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup([]));
+        $this->renderDomainCard();
+
+        // The next card on the same page is another website; the form's nonce is not for it.
+        $other = self::SUBSCRIPTION_ID + 1;
+        $this->cart->meta[$other] = [Tenant::TENANT_EXTERNAL_ID_META => 'ext-456', Tenant::DOMAIN_NAME_META => ''];
+        ob_start();
+        $this->settings->render_edit_domain($other);
+        $html = ob_get_clean();
+
+        $this->assertStringNotContainsString('mybakery.org', $html);
+        $this->assertStringNotContainsString('anypress-domain-setup', $html);
+    }
+
+    public function test_an_answer_without_records_falls_back_to_the_general_records(): void
+    {
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn(new \stdClass());
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringNotContainsString('anypress-domain-setup', $html);
+        $this->assertStringContainsString('For a domain like example.com', $html);
+    }
+
     private function renderDomainCard(): string
     {
         $this->stubDnsOptions(['anypress_dns_a_records' => '203.0.113.10']);
