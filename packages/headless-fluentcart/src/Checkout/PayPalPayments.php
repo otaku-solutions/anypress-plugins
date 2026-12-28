@@ -115,7 +115,12 @@ final class PayPalPayments
             if (!self::isPayPalId($orderId)) {
                 return self::badId();
             }
-            $result = (new PayPal())->confirmSinglePayment($orderId, (string) $transaction->uuid);
+            // FluentCart looks the payment up by the PayPal order's own reference, so a PayPal order made for
+            // another order would confirm that one and leave this one unpaid: refuse it here instead.
+            $stored = (string) Arr::get((array) ($transaction->meta ?? []), 'paypal_order_id', '');
+            $result = $stored !== '' && $stored !== $orderId
+                ? ['code' => 422, 'body' => ['message' => __('That PayPal approval does not belong to this order.', 'headless-fluentcart')]]
+                : (new PayPal())->confirmSinglePayment($orderId, (string) $transaction->uuid);
         } else {
             return new WP_Error('headless_fluentcart_paypal_id', __('Send the PayPal order, subscription or setup token id the buttons gave back.', 'headless-fluentcart'), ['status' => 400]);
         }

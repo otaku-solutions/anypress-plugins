@@ -4,7 +4,7 @@ Tags: fluentcart, headless, rest api, ecommerce, checkout
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.8.0
+Stable tag: 0.8.1
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -63,6 +63,9 @@ Headless FluentCart sends data to two places itself. For updates, WordPress's ow
 Headless FluentCart is not made by or connected with the makers of FluentCart.
 
 == Changelog ==
+
+= 0.8.1 =
+* PayPal: confirming an order with a PayPal payment made for another order is now refused (402), instead of answering as if it went through with the order left unpaid.
 
 = 0.8.0 =
 * The routes moved to their own address, `/wp-json/headless-fluentcart/v1/` (they were under `/wp-json/fluent-cart/store/v1/`). Change the address your front end calls.
