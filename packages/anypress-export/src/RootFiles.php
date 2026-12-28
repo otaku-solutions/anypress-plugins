@@ -13,7 +13,7 @@ defined('ABSPATH') || exit;
 final class RootFiles
 {
     public const MAX_BYTES = 65536;
-    public const NAMES = '/^(robots\.txt|ads\.txt|app-ads\.txt|llms\.txt|BingSiteAuth\.xml|google[0-9a-f]{8,32}\.html|yandex_[0-9a-f]{8,32}\.html|baidu_verify_[A-Za-z0-9_-]{4,40}\.html|pinterest-[0-9a-f]{4,40}\.html)$/';
+    public const NAMES = '/^(robots\.txt|ads\.txt|app-ads\.txt|llms\.txt|BingSiteAuth\.xml|google[0-9a-f]{8,32}\.html|yandex_[0-9a-f]{8,32}\.html|baidu_verify_[A-Za-z0-9_-]{4,40}\.html|pinterest-[0-9a-f]{4,40}\.html)$/D';
 
     /**
      * Each such file in `$dir`, as name => contents, sorted by name.
@@ -28,8 +28,9 @@ final class RootFiles
         foreach ($names === false ? [] : $names as $name) {
             $path = "$dir/$name";
             if (!preg_match(self::NAMES, $name) || is_link($path) || !is_file($path) || !is_readable($path) || filesize($path) > self::MAX_BYTES) continue;
-            $text = file_get_contents($path); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file beside WordPress, read whole.
-            if ($text !== false) $found[$name] = $text;
+            // A file that grew past the limit since filesize() is left out, never cut short.
+            $text = file_get_contents($path, false, null, 0, self::MAX_BYTES + 1); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file beside WordPress, read whole.
+            if ($text !== false && strlen($text) <= self::MAX_BYTES) $found[$name] = $text;
         }
         ksort($found);
         return $found;

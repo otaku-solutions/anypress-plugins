@@ -111,7 +111,7 @@ trait SiteSeoRoutes
             if ($text === '') {
                 delete_post_meta($id, $key);
             } else {
-                update_post_meta($id, $key, $text);
+                update_post_meta($id, $key, wp_slash($text));
             }
         }
     }

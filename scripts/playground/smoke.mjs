@@ -821,6 +821,10 @@ PHP); echo '{}';`);
     const cleared = await site('PUT', `/pages/${made.data.id}`, { seo: { description: '' } });
     expectStatus(cleared, 200);
     expect(cleared.data.seo.description === null && cleared.data.seo.title === 'Our Services | Old Bakery', `cleared: ${JSON.stringify(cleared.data.seo)}`);
+
+    // A backslash in a search title is kept.
+    const slashed = await site('PUT', `/pages/${made.data.id}`, { seo: { title: 'Bread \\ Cakes' } });
+    expect(slashed.data?.seo?.title === 'Bread \\ Cakes', `slashed: ${JSON.stringify(slashed.data?.seo)}`);
 });
 
 await check("brand: AnyPress Client by default, the reseller's brand once anypress_brand_name is set", async () => {

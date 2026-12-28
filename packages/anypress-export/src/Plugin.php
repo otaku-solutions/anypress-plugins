@@ -192,7 +192,9 @@ final class Plugin
     public static function exporter(): Exporter
     {
         global $wpdb;
-        return new Exporter(new WpdbDatabase($wpdb), WP_CONTENT_DIR, ABSPATH);
+        // The site's public root: ABSPATH's parent when WordPress sits in its own folder (home and siteurl differ).
+        if (!function_exists('get_home_path')) require_once ABSPATH . 'wp-admin/includes/file.php';
+        return new Exporter(new WpdbDatabase($wpdb), WP_CONTENT_DIR, get_home_path());
     }
 
     public static function code(string $code): ImportCode

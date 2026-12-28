@@ -229,9 +229,13 @@ class SiteController
         if (is_wp_error($seo)) {
             return $seo;
         }
+        $saved = $this->update_post($changes);
+        if (is_wp_error($saved)) {
+            return $saved;
+        }
         $this->save_page_seo($page->ID, $seo);
 
-        return $this->save_page($changes);
+        return $this->page_details(get_post($saved));
     }
 
     /** { content } or { pattern }, plus position (a section number to insert before; leave out to add at the end). */

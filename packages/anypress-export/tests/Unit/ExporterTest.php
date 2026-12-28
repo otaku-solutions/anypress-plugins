@@ -204,6 +204,7 @@ final class ExporterTest extends TestCase
         // Not taken: WordPress's own files, other files, a link, and one too big to be one of these.
         file_put_contents("$root/wp-config.php", '<?php // secrets');
         file_put_contents("$root/notes.txt", 'private');
+        file_put_contents("$root/robots.txt\n", 'a name with a line break');
         file_put_contents("$root/llms.txt", str_repeat('x', RootFiles::MAX_BYTES + 1));
         symlink('/etc/hostname', "$root/yandex_0123456789abcdef.html");
 
