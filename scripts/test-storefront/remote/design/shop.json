@@ -47,7 +47,7 @@
    "example": {
     "name": "Juniper Street Bakery",
     "what": "A neighbourhood bakery with its menu, opening hours and cake orders.",
-    "url": "https://t-c54f40af.stores.anypress.site/"
+    "url": ""
    },
    "can": [
     [
@@ -145,9 +145,9 @@
     "Franchise locations"
    ],
    "example": {
-    "name": "Still Water Yoga",
-    "what": "A yoga studio where students pick a class and book a spot.",
-    "url": "https://t-9687c2a7.stores.anypress.site/"
+    "name": "Calm Roots Wellness",
+    "what": "A massage and coaching studio where clients book a private session online.",
+    "url": "https://anypress.io/try?type=bookings"
    },
    "can": [
     [
@@ -247,7 +247,7 @@
    "example": {
     "name": "Fern & Clay Ceramics",
     "what": "A pottery studio selling handmade mugs, bowls and vases.",
-    "url": "https://t-34df1b8c.stores.anypress.site/"
+    "url": ""
    },
    "can": [
     [
@@ -348,7 +348,7 @@
    "example": {
     "name": "Brightside Guitar School",
     "what": "Online guitar courses with a members' practice room.",
-    "url": "https://t-de81a042.stores.anypress.site/"
+    "url": ""
    },
    "can": [
     [
@@ -449,7 +449,7 @@
    "example": {
     "name": "Riverbend Business Alliance",
     "what": "A local business group with memberships, events and a members' forum.",
-    "url": "https://t-d6478888.stores.anypress.site/"
+    "url": ""
    },
    "can": [
     [

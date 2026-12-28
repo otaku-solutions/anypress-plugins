@@ -642,7 +642,7 @@ foreach ( $ap_data['types'] as $ap_i => $ap_type ) {
 					. ap_h( ap_e( $ap_type['name'] ), 2, array( 'anchor' => $ap_type['id'] ) ) . "\n\n"
 					. ap_p( ap_e( $ap_type['pitch'] ), array( 'fontSize' => 'medium' ) ) . "\n\n"
 					. ap_list( array_map( 'ap_e', $ap_type['inBox'] ) )
-					. ( $ap_brand['examples'] ? "\n\n" . ap_p( 'See one working: <a href="' . esc_url( $ap_type['example']['url'] ) . '">' . ap_e( $ap_type['example']['name'] ) . '</a>, ' . ap_e( lcfirst( $ap_type['example']['what'] ) ), array( 'textColor' => 'secondary', 'fontSize' => 'small' ) ) : '' ),
+					. ( $ap_brand['examples'] && '' !== $ap_type['example']['url'] ? "\n\n" . ap_p( 'See one working: <a href="' . esc_url( $ap_type['example']['url'] ) . '">' . ap_e( $ap_type['example']['name'] ) . '</a>, ' . ap_e( lcfirst( $ap_type['example']['what'] ) ), array( 'textColor' => 'secondary', 'fontSize' => 'small' ) ) : '' ),
 					'36%',
 				),
 				array( ap_grid( $ap_size_cards, '10rem', 'medium', 3, 'anypress-size-grid' ), '64%' ),
@@ -921,7 +921,7 @@ foreach ( $ap_data['types'] as $ap_type ) {
 		$ap_content = ap_band( ap_head( 'What happens next', 'Buy now, and we set it all up.' ) . "\n\n" . ap_grid( $ap_after_buy, '16rem', 'large', 3, 'anypress-steps' ), 'brand-soft', 'next' ) . "\n\n"
 		. ap_band(
 			ap_head( 'What you get', $ap_type['headline'], $ap_type['pitch'] ) . "\n\n" . ap_grid( $ap_features, '13rem', 'medium', 4, 'anypress-features' ) . "\n\n"
-			. ap_p( 'Made for ' . ap_e( implode( ', ', array_map( 'lcfirst', array_slice( $ap_type['idealFor'], 0, -1 ) ) ) . ' and ' . lcfirst( end( $ap_type['idealFor'] ) ) ) . '.' . ( $ap_brand['examples'] ? ' See one working: <a href="' . esc_url( $ap_type['example']['url'] ) . '">' . ap_e( $ap_type['example']['name'] ) . '</a>.' : '' ), array( 'align' => 'center', 'textColor' => 'secondary' ) ),
+			. ap_p( 'Made for ' . ap_e( implode( ', ', array_map( 'lcfirst', array_slice( $ap_type['idealFor'], 0, -1 ) ) ) . ' and ' . lcfirst( end( $ap_type['idealFor'] ) ) ) . '.' . ( $ap_brand['examples'] && '' !== $ap_type['example']['url'] ? ' See one working: <a href="' . esc_url( $ap_type['example']['url'] ) . '">' . ap_e( $ap_type['example']['name'] ) . '</a>.' : '' ), array( 'align' => 'center', 'textColor' => 'secondary' ) ),
 			'',
 			'what'
 		) . "\n\n"
