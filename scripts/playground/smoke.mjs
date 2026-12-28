@@ -408,6 +408,11 @@ await check('abilities: refused when signed out, or without the capability', asy
     expect(contributor.status === 403, `contributor: HTTP ${contributor.status}`);
 });
 
+await check('abilities: add-image turns away a document link', async () => {
+    const doc = await ability('anypress/add-image', { url: 'https://example.com/menu.pdf' });
+    expect(doc.status >= 400 && JSON.stringify(doc.data).includes('not an image'), `document: HTTP ${doc.status} ${JSON.stringify(doc.data).slice(0, 200)}`);
+});
+
 await check('abilities: overview, then a page built and undone', async () => {
     const site = await ability('anypress/get-site');
     expectStatus(site, 200);

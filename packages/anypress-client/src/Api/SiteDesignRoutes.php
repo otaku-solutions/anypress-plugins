@@ -181,7 +181,7 @@ trait SiteDesignRoutes
         require_once ABSPATH . 'wp-admin/includes/file.php';
         require_once ABSPATH . 'wp-admin/includes/image.php';
         $alt = sanitize_text_field((string) ($request->get_param('alt') ?? ''));
-        if (preg_match('/\.(pdf|docx?|xlsx?|pptx?)$/i', (string) wp_parse_url($url, PHP_URL_PATH))) {
+        if (self::is_document_link($url)) {
             return $this->add_document($url);
         }
         $id = media_sideload_image($url, 0, $alt ?: null, 'id');
@@ -193,6 +193,21 @@ trait SiteDesignRoutes
         }
 
         return ['id' => $id, 'url' => wp_get_attachment_url($id), 'alt' => $alt];
+    }
+
+    /** { url, alt? } The add-image ability: an image only, never a document, since its id goes into an image block. */
+    public function add_image(WP_REST_Request $request)
+    {
+        if (self::is_document_link((string) $request->get_param('url'))) {
+            return $this->bad('That link is a document, not an image.');
+        }
+
+        return $this->add_media($request);
+    }
+
+    private static function is_document_link(string $url): bool
+    {
+        return (bool) preg_match('/\.(pdf|docx?|xlsx?|pptx?)$/i', (string) wp_parse_url($url, PHP_URL_PATH));
     }
 
     /** Downloads a document and adds it to the media library, under WordPress's own file type checks. */
