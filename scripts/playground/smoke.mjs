@@ -408,6 +408,11 @@ await check('abilities: refused when signed out, or without the capability', asy
     expect(contributor.status === 403, `contributor: HTTP ${contributor.status}`);
 });
 
+await check('abilities: add-image turns away a document link', async () => {
+    const doc = await ability('anypress/add-image', { url: 'https://example.com/menu.pdf' });
+    expect(doc.status >= 400 && JSON.stringify(doc.data).includes('not an image'), `document: HTTP ${doc.status} ${JSON.stringify(doc.data).slice(0, 200)}`);
+});
+
 await check('abilities: overview, then a page built and undone', async () => {
     const site = await ability('anypress/get-site');
     expectStatus(site, 200);
@@ -765,6 +770,66 @@ echo json_encode(['about' => $about, 'draft' => $draft, 'link' => get_permalink(
         const res = await fetch(`${base}${old}`, { redirect: 'manual' });
         expect(res.status === 301 && new URL(res.headers.get('location'), base).pathname === '/about/', `${old}: HTTP ${res.status} to ${res.headers.get('location')}`);
     }
+});
+
+await check("seo: a rebuilt site keeps its search engines' site checks, each page's search title and description in Rank Math, and its linked documents", async () => {
+    const php = async (code) => {
+        const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; require_once ABSPATH . 'wp-admin/includes/plugin.php'; ${code}` });
+        return out.text.slice(out.text.search(/[[{]/));
+    };
+    await php(`deactivate_plugins('seo-by-rank-math/rank-math.php'); echo '{}';`);
+    expectStatus(await site('GET', '/seo', undefined, { sign: false }), 401);
+    expectStatus(await site('GET', '/seo'), 409);
+    const on = await php(`$r = activate_plugin('seo-by-rank-math/rank-math.php'); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_message() : null]);`);
+    expect(JSON.parse(on).error === null, `Rank Math on: ${on}`);
+    // A code as the search engine gives it, or its whole <meta> tag.
+    const set = await site('PUT', '/seo', { verification: { google: 'abc-DEF_123', bing: '<meta name="msvalidate.01" content="0123ABCD" />' } });
+    expectStatus(set, 200);
+    expect(set.data.verification.google === 'abc-DEF_123' && set.data.verification.bing === '0123ABCD' && set.data.verification.yandex === null, `set: ${JSON.stringify(set.data)}`);
+    expectStatus(await site('PUT', '/seo', { verification: { google: '"><script>alert(1)</script>' } }), 400);
+    expectStatus(await site('PUT', '/seo', { verification: { myspace: 'x' } }), 400);
+    expect((await site('GET', '/seo')).data.verification.google === 'abc-DEF_123', 'a refused change keeps the codes');
+
+    // A page made with its old search title and description; a bad one makes no page.
+    expectStatus(await site('POST', '/pages', { title: 'Broken', seo: { title: 5 } }), 400);
+    const made = await site('POST', '/pages', { title: 'Our Services', status: 'publish', seo: { title: 'Our Services | Old Bakery', description: 'Fresh bread every morning.' } });
+    expectStatus(made, 200);
+    const read = await site('GET', `/pages/${made.data.id}`);
+    expect(read.data.seo.title === 'Our Services | Old Bakery' && read.data.seo.description === 'Fresh bread every morning.', `page seo: ${JSON.stringify(read.data.seo)}`);
+    expect(JSON.parse(await php(`echo json_encode(get_posts(['post_type' => 'page', 'title' => 'Broken', 'post_status' => 'any', 'fields' => 'ids']));`)).length === 0, 'a refused page is not made');
+
+    // What search engines see: the site checks on the home page, the page's own title and description.
+    const home = await (await fetch(`${base}/?seo=${Date.now()}`)).text();
+    expect(home.includes('<meta name="google-site-verification" content="abc-DEF_123"') && home.includes('<meta name="msvalidate.01" content="0123ABCD"'), 'home page site checks');
+    const page = await (await fetch(`${read.data.link}${read.data.link.includes('?') ? '&' : '?'}seo=${Date.now()}`)).text();
+    expect(/<title>Our Services \| Old Bakery<\/title>/.test(page) && page.includes('<meta name="description" content="Fresh bread every morning."'), `page head: ${page.slice(0, 1500)}`);
+
+    // A document the old site linked to goes into the media library, so its old address can redirect to it.
+    await php(`file_put_contents(WPMU_PLUGIN_DIR . '/fake-pdf.php', <<<'PHP'
+<?php
+add_filter('pre_http_request', function ($pre, $args, $url) {
+    if ($url !== 'https://www.w3.org/old-site/price-list.pdf') {
+        return $pre;
+    }
+    file_put_contents($args['filename'], "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+
+    return ['headers' => ['content-type' => 'application/pdf'], 'body' => '', 'response' => ['code' => 200, 'message' => 'OK'], 'cookies' => [], 'filename' => $args['filename']];
+}, 10, 3);
+PHP); echo '{}';`);
+    const pdf = await site('POST', '/media', { url: 'https://www.w3.org/old-site/price-list.pdf' });
+    expectStatus(pdf, 200);
+    expect(/price-list\.pdf$/.test(pdf.data.url), `document: ${JSON.stringify(pdf.data)}`);
+    expect(JSON.parse(await php(`echo json_encode(['mime' => get_post_mime_type(${pdf.data.id})]);`)).mime === 'application/pdf', 'saved as a PDF');
+    await php(`unlink(WPMU_PLUGIN_DIR . '/fake-pdf.php'); echo '{}';`);
+
+    // "" hands the description back to Rank Math.
+    const cleared = await site('PUT', `/pages/${made.data.id}`, { seo: { description: '' } });
+    expectStatus(cleared, 200);
+    expect(cleared.data.seo.description === null && cleared.data.seo.title === 'Our Services | Old Bakery', `cleared: ${JSON.stringify(cleared.data.seo)}`);
+
+    // A backslash in a search title is kept.
+    const slashed = await site('PUT', `/pages/${made.data.id}`, { seo: { title: 'Bread \\ Cakes' } });
+    expect(slashed.data?.seo?.title === 'Bread \\ Cakes', `slashed: ${JSON.stringify(slashed.data?.seo)}`);
 });
 
 await check("brand: AnyPress Client by default, the reseller's brand once anypress_brand_name is set", async () => {

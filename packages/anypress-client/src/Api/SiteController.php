@@ -20,7 +20,8 @@ use WP_REST_Server;
  * The design routes (patterns, styles, header and footer, menus, images) are in the SiteDesignRoutes trait, and the
  * shop's products (FluentCart, written by its own importer) in SiteProductRoutes. SiteLanguageRoutes turns the
  * website's languages on or off and makes a page's copy in another language. SiteUserRoutes invites a person to edit
- * the website, for the owner's account page on the shop.
+ * the website, for the owner's account page on the shop. SiteSeoRoutes keeps search engines' site checks and each
+ * page's search title and description in Rank Math.
  */
 class SiteController
 {
@@ -30,6 +31,7 @@ class SiteController
     use SiteLanguageRoutes;
     use SiteUserRoutes;
     use SiteRedirectRoutes;
+    use SiteSeoRoutes;
 
     public const ROUTE = '/site';
     private const ID = '(?P<id>\d+)';
@@ -79,6 +81,8 @@ class SiteController
             ['/users', WP_REST_Server::CREATABLE, 'invite_user'],
             ['/redirects', WP_REST_Server::READABLE, 'list_redirects'],
             ['/redirects', WP_REST_Server::CREATABLE, 'add_redirects'],
+            ['/seo', WP_REST_Server::READABLE, 'get_seo'],
+            ['/seo', WP_REST_Server::EDITABLE, 'update_seo'],
         ];
         foreach ($routes as [$path, $methods, $callback]) {
             register_rest_route(PluginBootstrap::API_V1_NAMESPACE, self::ROUTE . $path, [
@@ -166,7 +170,7 @@ class SiteController
         return $this->page_details($page);
     }
 
-    /** { title, content?, status?: draft|publish } New pages are drafts unless asked otherwise. */
+    /** { title, content?, status?: draft|publish, seo?: { title?, description? } } New pages are drafts unless asked otherwise. */
     public function create_page(WP_REST_Request $request)
     {
         $title = sanitize_text_field((string) $request->get_param('title'));
@@ -177,6 +181,10 @@ class SiteController
         if (is_wp_error($content)) {
             return $content;
         }
+        $seo = $this->page_seo_changes($request->get_param('seo'));
+        if (is_wp_error($seo)) {
+            return $seo;
+        }
         $id = wp_insert_post([
             'post_type' => 'page',
             'post_title' => $title,
@@ -185,11 +193,15 @@ class SiteController
             'comment_status' => 'closed',
             'ping_status' => 'closed',
         ], true);
+        if (is_wp_error($id)) {
+            return $id;
+        }
+        $this->save_page_seo($id, $seo);
 
-        return is_wp_error($id) ? $id : $this->page_summary(get_post($id));
+        return $this->page_summary(get_post($id));
     }
 
-    /** { title?, content?, status?: draft|publish, slug? } */
+    /** { title?, content?, status?: draft|publish, slug?, seo?: { title?, description? } } */
     public function update_page(WP_REST_Request $request)
     {
         $page = $this->page($request);
@@ -213,8 +225,17 @@ class SiteController
             }
             $changes['post_content'] = $content;
         }
+        $seo = $this->page_seo_changes($request->get_param('seo'));
+        if (is_wp_error($seo)) {
+            return $seo;
+        }
+        $saved = $this->update_post($changes);
+        if (is_wp_error($saved)) {
+            return $saved;
+        }
+        $this->save_page_seo($page->ID, $seo);
 
-        return $this->save_page($changes);
+        return $this->page_details(get_post($saved));
     }
 
     /** { content } or { pattern }, plus position (a section number to insert before; leave out to add at the end). */
@@ -316,6 +337,7 @@ class SiteController
         return $this->page_summary($page) + [
             'outline' => SiteSections::outline(parse_blocks($page->post_content)),
             'content' => $page->post_content,
+            'seo' => $this->page_seo($page->ID),
         ];
     }
 

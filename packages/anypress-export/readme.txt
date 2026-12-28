@@ -4,7 +4,7 @@ Tags: migration, move site, export, backup, anypress
 Requires at least: 5.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.4
+Stable tag: 1.3.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -23,9 +23,12 @@ From WP-CLI: `wp anypress-export send <code>` and `wp anypress-export status --w
 
 = What it sends, and where =
 
-The plugin sends this site's database and its `wp-content` folder (plugins, themes, must-use plugins, uploads, languages; caches and backup archives are left out) to the AnyPress address inside the import code you paste, and nowhere else. Nothing is sent until you paste a code and start. AnyPress: https://anypress.io
+The plugin sends this site's database, its `wp-content` folder (plugins, themes, must-use plugins, uploads, languages; caches and backup archives are left out), and the files search engines and ad networks read beside WordPress (robots.txt, ads.txt, app-ads.txt, llms.txt and the Google, Bing, Yandex, Baidu and Pinterest ownership files) to the AnyPress address inside the import code you paste, and nowhere else. Nothing is sent until you paste a code and start. AnyPress: https://anypress.io
 
 == Changelog ==
+
+= 1.3.0 =
+* The export also carries the files search engines and ad networks read beside WordPress: robots.txt, ads.txt, app-ads.txt, llms.txt and the site ownership files from Google, Bing, Yandex, Baidu and Pinterest.
 
 = 1.2.4 =
 * Every step of the export moves forward, even on a slow server that spends a whole request getting started.

@@ -167,17 +167,23 @@ trait SiteDesignRoutes
         return is_wp_error($saved) ? $saved : ['id' => $menu->ID, 'title' => get_the_title($menu->ID), 'content' => get_post_field('post_content', $menu->ID)];
     }
 
-    /** { url, alt? } Copies an image from a public https link into the media library. */
+    /**
+     * { url, alt? } Copies an image, or a document (PDF, Word, Excel, PowerPoint) a moved site linked to, from a public
+     * https link into the media library.
+     */
     public function add_media(WP_REST_Request $request)
     {
         $url = esc_url_raw((string) $request->get_param('url'), ['https']);
         if ($url === '' || !wp_http_validate_url($url)) {
-            return $this->bad('Give a public https link to an image.');
+            return $this->bad('Give a public https link to an image or a document.');
         }
         require_once ABSPATH . 'wp-admin/includes/media.php';
         require_once ABSPATH . 'wp-admin/includes/file.php';
         require_once ABSPATH . 'wp-admin/includes/image.php';
         $alt = sanitize_text_field((string) ($request->get_param('alt') ?? ''));
+        if (self::is_document_link($url)) {
+            return $this->add_document($url);
+        }
         $id = media_sideload_image($url, 0, $alt ?: null, 'id');
         if (is_wp_error($id)) {
             return $id;
@@ -187,5 +193,38 @@ trait SiteDesignRoutes
         }
 
         return ['id' => $id, 'url' => wp_get_attachment_url($id), 'alt' => $alt];
+    }
+
+    /** { url, alt? } The add-image ability: an image only, never a document, since its id goes into an image block. */
+    public function add_image(WP_REST_Request $request)
+    {
+        if (self::is_document_link((string) $request->get_param('url'))) {
+            return $this->bad('That link is a document, not an image.');
+        }
+
+        return $this->add_media($request);
+    }
+
+    private static function is_document_link(string $url): bool
+    {
+        return (bool) preg_match('/\.(pdf|docx?|xlsx?|pptx?)$/i', (string) wp_parse_url($url, PHP_URL_PATH));
+    }
+
+    /** Downloads a document and adds it to the media library, under WordPress's own file type checks. */
+    private function add_document(string $url)
+    {
+        $file = download_url($url, 60);
+        if (is_wp_error($file)) {
+            return $file;
+        }
+        $upload = ['name' => sanitize_file_name(wp_basename((string) wp_parse_url($url, PHP_URL_PATH))), 'tmp_name' => $file];
+        $id = media_handle_sideload($upload, 0);
+        if (is_wp_error($id)) {
+            wp_delete_file($file);
+
+            return $id;
+        }
+
+        return ['id' => $id, 'url' => wp_get_attachment_url($id), 'alt' => ''];
     }
 }

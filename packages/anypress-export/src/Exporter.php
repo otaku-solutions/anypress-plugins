@@ -13,8 +13,9 @@ defined('ABSPATH') || exit;
  * array the caller keeps between requests (an option on the site); run() advances it until its time
  * budget is spent. The WP-CLI command runs it to the end in one go.
  *
- * The archive holds database.sql, anypress.json (what AnyPress needs to know about the site) and
- * wp-content/, which is what the AnyPress store agent imports.
+ * The archive holds database.sql, anypress.json (what AnyPress needs to know about the site),
+ * wp-content/, and under root/ the top-level files search engines read (RootFiles), which is what the
+ * AnyPress store agent imports.
  */
 final class Exporter
 {
@@ -27,11 +28,15 @@ final class Exporter
     private $db;
     /** @var string */
     private $contentDir;
+    /** @var string|null */
+    private $rootDir;
 
-    public function __construct(Database $db, string $contentDir)
+    /** `$rootDir` is WordPress's own folder (ABSPATH), where robots.txt and the like are; null leaves them out. */
+    public function __construct(Database $db, string $contentDir, ?string $rootDir = null)
     {
         $this->db = $db;
         $this->contentDir = rtrim($contentDir, '/');
+        $this->rootDir = $rootDir;
     }
 
     /**
@@ -224,6 +229,9 @@ final class Exporter
         $tar->open();
         if (empty($state['packedBytes'])) {
             $tar->addString('anypress.json', (string) file_get_contents("$work/anypress.json"), time());
+            foreach ($this->rootDir === null ? [] : RootFiles::read($this->rootDir) as $name => $text) {
+                $tar->addString("root/$name", $text, time());
+            }
             $state['position'] = -1;
         }
         $list = fopen("$work/files.txt", 'rb');
