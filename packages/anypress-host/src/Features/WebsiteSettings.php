@@ -171,6 +171,68 @@ class WebsiteSettings
         return ['url' => $link->url, 'dns_provider' => $provider, 'conflict' => null];
     }
 
+    /**
+     * What the customer changes at their DNS host to point $domain at the website: who runs its DNS (null when the
+     * nameservers could not be looked up), the records to delete (addresses it has now that aren't the website's),
+     * the records to add, whether it already points only at the website, and the one-click link when the DNS host
+     * offers one.
+     *
+     * @return array{domain: string, dns_host: string|null, nameservers: string[], points_here: bool,
+     *     remove: list<array{type: string, name: string, value: string}>, add: list<array{type: string, name: string, value: string}>,
+     *     connect_url: string|null, conflict: string|null}
+     * @throws WebsiteSettingsError for a domain that isn't valid or can't be used, or when the API can't be reached
+     */
+    public function domain_setup($subscription_id, string $domain): array
+    {
+        $domain = self::normalize_domain($domain);
+        if (!UserAccountSubscriptionsSettings::is_valid_hostname($domain)) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- not printed here; every place that shows the message escapes it.
+            throw WebsiteSettingsError::invalid_input(self::INVALID_DOMAIN_MESSAGE);
+        }
+        try {
+            $setup = $this->provisioning_api->domain_setup($this->external_id($subscription_id), $domain);
+        } catch (Exception $e) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- not printed here; every place that shows the message escapes it.
+            throw WebsiteSettingsError::from_api($e);
+        }
+
+        $add = [];
+        foreach (is_object($setup) && is_array($setup->records ?? null) ? $setup->records : [] as $record) {
+            if (is_object($record) && is_string($record->type ?? null) && is_string($record->value ?? null) && $record->value !== '') {
+                $add[] = ['type' => $record->type, 'name' => is_string($record->name ?? null) ? $record->name : '@', 'value' => $record->value];
+            }
+        }
+        if (!$add) {
+            // An answer with no records to add is no use to the customer: show the general records instead.
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- not printed here; every place that shows the message escapes it.
+            throw WebsiteSettingsError::from_api(new Exception('The domain setup answer had no records'));
+        }
+        $wanted = array_column($add, 'value');
+        $name = $add[0]['name'];
+        $remove = [];
+        foreach (is_array($setup->currentAddresses ?? null) ? $setup->currentAddresses : [] as $address) {
+            if (is_string($address) && !in_array($address, $wanted, true)) {
+                $remove[] = ['type' => strpos($address, ':') !== false ? 'AAAA' : 'A', 'name' => $name, 'value' => $address];
+            }
+        }
+        $host = $setup->dnsHost ?? null;
+        $connect = $setup->connect ?? null;
+        $url = is_object($connect) && !empty($connect->supported) && is_string($connect->url ?? null) && strpos($connect->url, 'https://') === 0
+            ? $connect->url : null;
+        $conflict = is_object($connect) && is_string($connect->conflict ?? null) && trim($connect->conflict) !== '' ? trim($connect->conflict) : null;
+
+        return [
+            'domain' => $domain,
+            'dns_host' => is_object($host) && is_string($host->name ?? null) && $host->name !== '' ? $host->name : null,
+            'nameservers' => is_object($host) && is_array($host->nameservers ?? null) ? array_values(array_filter($host->nameservers, 'is_string')) : [],
+            'points_here' => !empty($setup->pointsHere),
+            'remove' => $remove,
+            'add' => $add,
+            'connect_url' => $url,
+            'conflict' => $conflict,
+        ];
+    }
+
     /** The API's own explanation for a refused request (400), else a generic message. */
     public static function api_error_message(Exception $e): string
     {

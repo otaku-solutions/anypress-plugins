@@ -30,10 +30,15 @@
     "products": "node products.mjs",
     "courses": "node courses.mjs",
     "calendly": "node calendly.mjs",
+    "surecart": "node surecart.mjs",
+    "studiocart": "node studiocart.mjs",
+    "armember": "node armember.mjs",
+    "form-subscriptions": "node form-subscriptions.mjs",
     "circle": "node circle.mjs",
     "lms": "node lms.mjs",
     "memberpress": "node memberpress.mjs",
     "move": "node move.mjs",
+    "move-preview": "node move-preview.mjs",
     "languages": "node languages.mjs",
     "mail-log": "node mail-log.mjs",
     "download-site": "node download-site.mjs",
@@ -46,9 +51,13 @@
     "skool": "node skool.mjs",
     "prospects": "node prospects.mjs",
     "back-office": "node back-office.mjs",
-    "staging-api": "node staging-api.mjs"
+    "staging-api": "node staging-api.mjs",
+    "bbpress": "node bbpress.mjs",
+    "headless-fluentcart": "node headless-fluentcart.mjs",
+    "headless-fluentcart-stripe": "node headless-fluentcart-stripe.mjs",
+    "headless-fluentcart-paypal": "node headless-fluentcart-paypal.mjs"
   },
   "dependencies": {
-    "@wp-playground/cli": "3.1.64"
+    "@wp-playground/cli": "3.1.72"
   }
 }

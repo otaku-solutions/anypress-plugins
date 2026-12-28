@@ -42,83 +42,7 @@
       "line": "7.1",
       "places": [
         {
-          "file": "scripts/playground/circle.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/courses.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/crm-switch.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/domains.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/editor-assistant.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/email-preview.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/export.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/forms.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/highlevel.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/languages.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/lms.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/moving.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/phone.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/products.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/shop-preview.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/shop-switch.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/smoke.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/support.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/mail-log.mjs",
-          "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
-        },
-        {
-          "file": "scripts/playground/community-portal.mjs",
+          "file": "scripts/playground/versions.mjs",
           "match": "PLAYGROUND_WP \\|\\| '(?<version>[0-9.]+)'"
         }
       ]
@@ -222,6 +146,16 @@
       ]
     },
     {
+      "name": "Rank Math (Playground tests)",
+      "source": "wordpress-plugin:seo-by-rank-math",
+      "places": [
+        {
+          "file": "scripts/playground/smoke.mjs",
+          "match": "seo\\-by\\-rank\\-math\\.(?<version>[0-9][0-9.]*[0-9])\\.zip"
+        }
+      ]
+    },
+    {
       "name": "Fluent Support (Playground tests)",
       "source": "wordpress-plugin:fluent-support",
       "places": [
@@ -238,6 +172,16 @@
         {
           "file": "scripts/playground/highlevel.mjs",
           "match": "WPF_VERSION \\|\\| '(?<version>[0-9.]+)'"
+        }
+      ]
+    },
+    {
+      "name": "Dolt (History and branches checks)",
+      "source": "github:dolthub/dolt",
+      "places": [
+        {
+          "file": "scripts/dolt/compose.yml",
+          "match": "DOLT_VERSION:-(?<version>[0-9.]+)\\}"
         }
       ]
     }

@@ -17,13 +17,13 @@ import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP_ZIP, storePhp } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const HOST = resolve(ROOT, 'packages/anypress-host');
 const API = process.env.ANYPRESS_API_DIR || resolve(ROOT, '../anypress-api');
-const WP = `https://wordpress.org/wordpress-${process.env.PLAYGROUND_WP || '7.1.5'}.zip`;
 const SHOP_PORT = Number(process.env.SHOP_PORT || 9450);
 const COMMUNITY_PORT = Number(process.env.COMMUNITY_PORT || 9451);
 const SHOP = `http://127.0.0.1:${SHOP_PORT}`;
@@ -45,7 +45,8 @@ const theme = { step: 'installTheme', themeData: literal(resolve(HERE, 'preview-
 
 const shop = await runCLI({
     command: 'server',
-    wp: WP,
+    wp: WP_ZIP,
+    ...storePhp(),
     php: '8.3',
     port: SHOP_PORT,
     blueprint: {
@@ -67,7 +68,8 @@ const shop = await runCLI({
 
 const community = await runCLI({
     command: 'server',
-    wp: WP,
+    wp: WP_ZIP,
+    ...storePhp('community'),
     php: '8.3',
     port: COMMUNITY_PORT,
     blueprint: {

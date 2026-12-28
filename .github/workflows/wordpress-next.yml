@@ -1,0 +1,94 @@
+name: Next WordPress
+# Every Monday: the key Playground tests on the newest WordPress beta or release candidate, so a change in the
+# next WordPress shows up before stores move to it. With no beta out, they run on the newest release, which can
+# be newer than the one stores run (scripts/playground/versions.mjs). It reports; it never runs on pull requests.
+on:
+  schedule:
+    - cron: "17 15 * * 1"
+  workflow_dispatch:
+    inputs:
+      wordpress:
+        description: A WordPress version to try instead (for example 7.3-RC1); empty for the newest beta or release
+        required: false
+permissions:
+  contents: read
+jobs:
+  version:
+    name: Find the next WordPress
+    runs-on: ubuntu-latest
+    outputs:
+      wordpress: ${{ steps.find.outputs.wordpress }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - id: find
+        env:
+          WANTED: ${{ inputs.wordpress }}
+        # The same list Playground's "beta" uses (api.wordpress.org's beta channel): a beta or RC when one is
+        # offered, else the newest release.
+        run: |
+          node --input-type=module -e '
+            let version = process.env.WANTED;
+            let why = "asked for";
+            if (!version) {
+              const { offers } = await (await fetch("https://api.wordpress.org/core/version-check/1.7/?channel=beta")).json();
+              const versions = offers.map((o) => o.version);
+              version = versions.find((v) => /-(beta|RC)\d*$/i.test(v));
+              why = "newest beta or RC";
+              if (!version) {
+                version = versions[0];
+                why = "no beta or RC is out, so the newest release";
+              }
+            }
+            const zip = await fetch(`https://wordpress.org/wordpress-${version}.zip`, { method: "HEAD" });
+            if (!zip.ok) throw new Error(`No download for WordPress ${version} (${zip.status})`);
+            const { appendFileSync } = await import("node:fs");
+            appendFileSync(process.env.GITHUB_OUTPUT, `wordpress=${version}\n`);
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Testing on WordPress ${version} (${why}).\n`);
+            console.log(`WordPress ${version} (${why})`);
+          '
+
+  test:
+    name: ${{ matrix.test }} on WordPress ${{ needs.version.outputs.wordpress }}
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [smoke, export, forms, support, back-office]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checkout the store template
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: anypress-api
+          sparse-checkout: |
+            templates/anypress-store/roles.json
+            templates/anypress-store/build.sh
+          sparse-checkout-cone-mode: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        run: |
+          for package in anypress-client anypress-host anypress-export; do
+            (cd "packages/$package" && composer install --no-dev --no-interaction --no-progress --quiet)
+          done
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: ${{ matrix.test }}
+        working-directory: scripts/playground
+        env:
+          PLAYGROUND_WP: ${{ needs.version.outputs.wordpress }}
+          ANYPRESS_API_DIR: ${{ github.workspace }}/anypress-api
+        run: npm run ${{ matrix.test }}

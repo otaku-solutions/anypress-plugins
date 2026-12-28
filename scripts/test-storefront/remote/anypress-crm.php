@@ -76,8 +76,6 @@ final class AnyPress_CRM
         add_action('fluent_cart/subscription_canceled', [self::class, 'after_cancel_emails'], 99, 1);
 
         // The day they cancel, AnyPress Host's "stays online until" email also asks why, so it's the only email that day.
-        add_filter('anypress_suspend_scheduled_email_body', [self::class, 'ask_why_they_left'], 20, 1);
-        add_filter('anypress_suspend_scheduled_email_headers', [self::class, 'replies_to_support'], 20, 1);
 
         // FluentCart makes a WordPress account at every first purchase; its "New Sales" email already tells the admin.
         add_filter('wp_send_new_user_notification_to_admin', '__return_false');
@@ -477,15 +475,6 @@ final class AnyPress_CRM
         return false;
     }
 
-    /** Adds the why-did-you-leave question (once the win-back's own day-0 email) above the sign-off. */
-    public static function ask_why_they_left($body)
-    {
-        $ask = '<p>Could you hit reply and tell us why you cancelled, in a sentence or two? Too expensive, missing something, '
-            . "didn't have time to set it up? We read every answer, and it shapes what we build next.</p>\n\n                &nbsp;\n\n                ";
-        $at = strpos((string) $body, '<p>Regards,</p>');
-        return $at === false ? $body : substr_replace($body, $ask, $at, 0);
-    }
-
     public static function note_checkout_account($user_id)
     {
         self::$checkout_accounts[(int) $user_id] = true;
@@ -514,14 +503,6 @@ final class AnyPress_CRM
             . "and the link works for 24 hours (after that, use \"Lost your password?\" on the sign-in page).</p>\n\n                ";
         $at = strpos((string) $body, '<p><a href="{{ tenant_one_click_login_url }}"');
         return $at === false ? $body : substr_replace($body, $set, $at, 0);
-    }
-
-    /** Replies to the cancellation email reach a person. */
-    public static function replies_to_support($headers)
-    {
-        $headers = (array) $headers;
-        $headers[] = 'Reply-To: AnyPress <support@anypress.io>';
-        return $headers;
     }
 
     public static function on_order_paid($data)

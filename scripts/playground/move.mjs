@@ -2,7 +2,7 @@
 // store, so no site type: a plain WordPress with the AnyPress theme, FluentCommunity and Tutor LMS from wordpress.org).
 // Tutor LMS makes a course, an enrolment and progress with its own functions and is then switched off. Checks: no
 // switch is a WordPress ability; every switch is a WP-CLI command and the course check runs from it; the Tools, Migrate to Fluent page lists every switch; its Check
-// changes nothing; its Switch makes the FluentCommunity course with the student and progress; its Undo takes it back
+// changes nothing; its Switch makes the FluentCommunity course with the student and progress; its grades button downloads the CSV; its Undo takes it back
 // out; the Tutor LMS data never changes; and with AnyPress Client active, Otaku Migration for Fluent does nothing.
 //
 //   cd scripts/playground && npm ci
@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 import { wpCLI } from '@wp-playground/blueprints';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,13 +24,12 @@ const ROOT = resolve(HERE, '../..');
 const MOVE = resolve(ROOT, 'packages/otaku-migration-for-fluent');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WP = process.env.PLAYGROUND_WP || '7.1.3';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9408);
 const SERVE = process.argv.includes('--serve');
-const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.12.0';
+const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.17.0';
 const TUTOR = process.env.TUTOR || 'latest-stable';
-const SWITCHES = ['forms', 'shop', 'edd', 'crm', 'support', 'affiliate', 'community', 'course', 'circle', 'skool', 'calendly', 'memberpress'];
+const SWITCHES = ['forms', 'shop', 'edd', 'crm', 'support', 'affiliate', 'community', 'course', 'circle', 'skool', 'calendly', 'memberpress', 'surecart', 'studiocart', 'armember', 'bbpress', 'form-subscriptions'];
 
 for (const [path, fix] of [
     [resolve(MOVE, 'lib/Moving/CourseImport.php'), 'run scripts/build-move.sh'],
@@ -48,7 +48,10 @@ const blueprint = {
     features: { networking: true },
     steps: [
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true } },
-        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar' } },
+        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar' } },
+        { step: 'writeFile', path: '/wordpress/wp-cli.yml', data: 'require:\n  - /tmp/wp-cli-no-pager.php\n' },
+        // WP-CLI 3 looks for a pager with `command -v less`, which crashes Playground's PHP: help prints as it is.
+        { step: 'writeFile', path: '/tmp/wp-cli-no-pager.php', data: "<?php putenv('PAGER=');\n" },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-community.${FLUENT_COMMUNITY}.zip` }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/tutor.${TUTOR}.zip` }, options: { activate: true } },
@@ -59,7 +62,8 @@ const blueprint = {
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(),
     php: PHP,
     port: PORT,
     blueprint,
@@ -116,9 +120,8 @@ const expect = (condition, message) => {
 const short = (value) => String(JSON.stringify(value)).slice(0, 900);
 
 /** The Migrate to Fluent page as an administrator sees it. */
-const page = () => php(`require_once ABSPATH . 'wp-admin/includes/admin.php'; set_current_screen('tools_page_otaku-migration-for-fluent'); do_action('admin_menu');
+const page = (key = '') => php(`require_once ABSPATH . 'wp-admin/includes/admin.php'; set_current_screen('tools_page_otaku-migration-for-fluent'); do_action('admin_menu'); ${key ? `$_GET['switch'] = '${key}';` : ''}
     $hook = get_plugin_page_hook('otaku-migration-for-fluent', 'tools.php'); ob_start(); if ($hook) { do_action($hook); } echo json_encode(['hook' => $hook, 'html' => ob_get_clean()]);`);
-/** Presses one of the page's buttons, as the form posts it to admin-post.php. */
 const press = (key, act) => php(`$_POST = $_REQUEST = ['action' => 'otaku_migration', 'switch' => '${key}', 'act' => '${act}', 'from' => 'tutor', '_wpnonce' => wp_create_nonce('otaku_migration'), '_wp_http_referer' => '/wp-admin/tools.php?page=otaku-migration-for-fluent'];
     add_filter('wp_redirect', function ($to) { echo json_encode(['redirect' => $to, 'result' => get_transient('otaku_migration_result_1')]); return false; });
     do_action('admin_post_otaku_migration');`);
@@ -171,27 +174,43 @@ await check('the course switch checks from WP-CLI and changes nothing', async ()
     expect(!(await course()).course, 'a course was made');
 });
 
-await check('Tools, Migrate to Fluent lists every switch with Check, Switch and Undo', async () => {
+await check('Tools, Migrate to Fluent lists every switch, Tutor LMS found on this site first', async () => {
     const { hook, html } = await page();
     expect(hook && html.includes('Migrate to Fluent'), short({ hook, html: html?.slice(0, 300) }));
-    for (const k of SWITCHES) expect(html.includes(`id="switch-${k}"`), `no ${k} card`);
-    expect((html.match(/value="check"/g) || []).length === SWITCHES.length, 'a Check button per switch');
-    expect(html.includes('type="password" id="circle-token"') && html.includes('type="password" id="calendly-token"'), 'the Circle and Calendly tokens are password fields');
-    expect(html.includes('type="file" accept=".csv,text/csv" id="skool-csv"') && html.includes('type="number" id="skool-space"') && html.includes('enctype="multipart/form-data"'), 'the Skool card takes the members CSV as a file upload and a space id');
+    for (const k of SWITCHES) expect(html.includes(`id="switch-${k}"`), `no ${k} row`);
+    const site = html.slice(html.indexOf('Found on this site'), html.indexOf('From an online service'));
+    expect(site.includes('id="switch-course"') && site.includes('Found: Tutor LMS'), `the course switch is under Found on this site: ${site.slice(0, 600)}`);
+    expect(html.includes('Not on this site') && /page=otaku-migration-for-fluent(&amp;|&#038;|&)switch=course/.test(html), 'the others fold away and each row opens its switch');
+    expect(!html.includes('<form'), 'the list runs nothing');
     expect(!/ (onclick|style)=/.test(html), 'no inline script or style attributes (they are enqueued)');
+});
+
+await check('Each switch opens on its own with Check, Switch and Undo, and its fields', async () => {
+    for (const k of SWITCHES) {
+        const { html } = await page(k);
+        expect(['check', 'switch', 'undo'].every((a) => html.includes(`name="act" value="${a}"`)), `${k}: Check, Switch and Undo`);
+        expect(html.includes('All switches') && html.includes('otaku-migration-steps'), `${k}: back link and steps`);
+        expect(!/ (onclick|style)=/.test(html), `${k}: no inline script or style attributes`);
+    }
+    expect((await page('circle')).html.includes('type="password" id="circle-token"') && (await page('calendly')).html.includes('type="password" id="calendly-token"'), 'the Circle and Calendly tokens are password fields');
+    const surecart = (await page('surecart')).html;
+    expect(surecart.includes('<select') && surecart.includes('id="surecart-mode"') && surecart.includes('value="test"'), 'the SureCart switch picks live or test mode from a list');
+    const skool = (await page('skool')).html;
+    expect(skool.includes('type="file" accept=".csv,text/csv" id="skool-csv"') && skool.includes('type="number" id="skool-space"') && skool.includes('enctype="multipart/form-data"'), 'the Skool switch takes the members CSV as a file upload and a space id');
 });
 
 await check('Check on the page says what would come across and changes nothing', async () => {
     const pressed = await press('course', 'check');
-    expect(pressed.redirect?.includes('page=otaku-migration-for-fluent#switch-course'), short(pressed));
+    expect(pressed.redirect?.includes('page=otaku-migration-for-fluent&switch=course#report'), short(pressed));
     const report = pressed.result?.result;
     expect(report?.dry_run === true && report.preflight?.ready === true, short(report));
     expect(report.preflight.sources.tutor.counts.courses === 1, short(report.preflight.sources.tutor));
     const after = await course();
     expect(!after.course, `a course was made: ${short(after)}`);
-    const { html } = await page();
+    const { html } = await page('course');
     expect(html.includes('Check: nothing was changed') && html.includes('Dry run: nothing was changed.'), 'the result shows on the page');
-    expect(!(await page()).html.includes('Check: nothing was changed'), 'the result shows once');
+    expect(html.includes('class="is-current" aria-current="step">2. Switch'), 'the steps move on to Switch');
+    expect(!(await page('course')).html.includes('Check: nothing was changed'), 'the result shows once');
 });
 
 await check('Switch on the page makes the FluentCommunity course with the student and progress', async () => {
@@ -203,6 +222,15 @@ await check('Switch on the page makes the FluentCommunity course with the studen
     expect(JSON.stringify(made.students) === '["ana"]' && made.lessons.length === 2 && made.done === 1, short(made));
     const again = await press('course', 'check');
     expect(String(JSON.stringify(again.result?.result)).includes('already ran here'), `running again is refused: ${short(again)}`);
+});
+
+await check('the course switch offers the grades CSV, and its button downloads it', async () => {
+    const { html } = await page('course');
+    expect(html.includes('Download Tutor LMS grades (CSV)') && html.includes('name="action" value="otaku_migration_grades"'), 'no grades button on the course switch');
+    const out = await php(`$_POST = $_REQUEST = ['action' => 'otaku_migration_grades', 'from' => 'tutor', '_wpnonce' => wp_create_nonce('otaku_migration_grades')];
+        $GLOBALS['csv'] = ''; ob_start(function ($chunk) { $GLOBALS['csv'] .= $chunk; return ''; }); register_shutdown_function(function () { echo json_encode(['csv' => $GLOBALS['csv']]); });
+        do_action('admin_post_otaku_migration_grades');`);
+    expect(String(out.csv).startsWith('"Course","Student","Email","Type","Item","Date","Score","Result","Submission"\r\n'), short(out));
 });
 
 await check('Undo on the page takes out only what the switch added; Tutor LMS data never changed', async () => {

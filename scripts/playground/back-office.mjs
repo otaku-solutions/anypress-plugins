@@ -24,6 +24,8 @@ import { dirname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
+import { captureEmails, listEmails } from './emails.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -31,7 +33,6 @@ const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const API = process.env.ANYPRESS_API_DIR || resolve(ROOT, '../anypress-api');
 const TEMPLATE = resolve(API, 'templates/anypress-store');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9431);
 const TYPE = 'back-office';
@@ -61,6 +62,7 @@ if (!roles[TYPE]) {
 const blueprint = {
     features: { networking: true },
     steps: [
+        captureEmails,
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true, FLUENTMAIL_SIMULATE_EMAILS: true, WP_ENVIRONMENT_TYPE: 'local' } },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         ...SLUGS.map((slug) => ({ step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/${slug}.${pins[slug]}.zip` }, options: { activate: true } })),
@@ -73,7 +75,8 @@ const blueprint = {
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(TYPE),
     php: PHP,
     port: PORT,
     blueprint,
@@ -111,8 +114,8 @@ try {
     check(active.crm && active.forms && active.support && active.smtp, 'FluentCRM, Fluent Forms, Fluent Support and FluentSMTP are on', JSON.stringify(active));
     check(!active.booking, 'FluentBooking, which Back Office leaves out, is off');
 
-    // The owner's set-up: an incoming webhook, and an automation that starts on "Customer" and tags the contact
-    // "Welcome Sent", standing in for a welcome email.
+    // The owner's set-up: an incoming webhook, and an automation that starts on "Customer", tags the contact
+    // "Welcome Sent" and sends a welcome email, saved the way FluentCRM's editor saves one (saveEmailAction).
     const setup = await php(`
         $customer = \\FluentCrm\\App\\Models\\Tag::firstOrCreate(['slug' => 'customer'], ['title' => 'Customer']);
         $welcomed = \\FluentCrm\\App\\Models\\Tag::firstOrCreate(['slug' => 'welcome-sent'], ['title' => 'Welcome Sent']);
@@ -124,6 +127,15 @@ try {
         \\FluentCrm\\App\\Models\\FunnelSequence::create([
             'funnel_id' => $funnel->id, 'action_name' => 'add_contact_to_tag', 'title' => 'Tag Welcome Sent', 'type' => 'sequence',
             'sequence' => 1, 'status' => 'published', 'settings' => ['tags' => [$welcomed->id]], 'delay' => 0, 'c_delay' => 0,
+        ]);
+        $email = \\FluentCrm\\App\\Models\\FunnelCampaign::create(array_merge(\\FluentCrm\\App\\Models\\FunnelCampaign::getMock(), [
+            'parent_id' => $funnel->id, 'type' => 'funnel_email_campaign', 'title' => $funnel->title . ' (' . $funnel->id . ')',
+            'email_subject' => 'Welcome to Takewon, {{contact.first_name}}', 'email_body' => '<p>Hi {{contact.first_name}}, your Takewon account is ready.</p>',
+        ]));
+        \\FluentCrm\\App\\Models\\FunnelSequence::create([
+            'funnel_id' => $funnel->id, 'action_name' => 'send_custom_email', 'title' => 'Welcome email', 'type' => 'sequence',
+            'sequence' => 2, 'status' => 'published', 'delay' => 0, 'c_delay' => 0,
+            'settings' => ['reference_campaign' => $email->id, 'send_email_to_type' => 'contact', 'send_email_custom' => '', 'campaign' => []],
         ]);
         // What FluentCRM does when an automation is saved in its editor: note which triggers published automations use.
         (new \\FluentCrm\\App\\Hooks\\Handlers\\FunnelHandler())->resetFunnelIndexes();
@@ -174,6 +186,12 @@ try {
     check(ava?.tags.includes('Customer') && !ava.tags.includes('Trial'), 'Customer is added and Trial taken off', JSON.stringify(ava));
     check(ava?.runs === 1, 'the "Tag Applied" automation started for Customer', JSON.stringify(ava));
     check(ava?.tags.includes('Welcome Sent'), "the automation's first step ran", JSON.stringify(ava));
+    const welcome = (await listEmails(php)).filter((m) => m.to.some((to) => to.includes('ava@anypress.example')));
+    check(
+        welcome.length === 1 && welcome[0].subject === 'Welcome to Takewon, Ava' && welcome[0].html.includes('Hi Ava, your Takewon account is ready.'),
+        "FluentCRM sends the automation's welcome email to her, filled in",
+        JSON.stringify(welcome.map((m) => [m.to, m.subject])),
+    );
 
     // A cancel takes Customer off, then a new payment adds it back: a real second "tag added" event, and the
     // automation still runs once per contact (the same enrolment, not a fresh one).
@@ -185,6 +203,7 @@ try {
     ava = await contact();
     check(ava?.tags.includes('Customer'), 'paying again adds Customer back', JSON.stringify(ava));
     check(ava?.runs === 1 && ava.enrolment === firstEnrolment, 'adding Customer again does not start it again', JSON.stringify(ava));
+    check((await listEmails(php)).filter((m) => m.subject.startsWith('Welcome to Takewon')).length === 1, 'and does not send the welcome email twice');
 
     // Help in the app: a ticket through Fluent Support's REST API, signed in with the application password.
     const auth = `Basic ${Buffer.from(`${setup.user}:${setup.password}`).toString('base64')}`;

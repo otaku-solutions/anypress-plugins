@@ -21,23 +21,23 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const API = process.env.ANYPRESS_API_DIR || resolve(ROOT, '../waas-provisioning-api');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9404);
 const SERVE = process.argv.includes('--serve');
 const SITE_TYPE = process.env.SITE_TYPE || 'online-store';
 const SITE_KEY = randomBytes(24).toString('hex');
 // The store template's versions (waas-provisioning-api templates/anypress-store/build.sh).
-const POLYLANG = 'polylang.3.9.2.zip';
+const POLYLANG = 'polylang.3.9.3.zip';
 const FLUENT = {
-    'online-store': { zip: 'fluent-cart.2.3.3.zip', slug: 'fluent-cart' },
-    community: { zip: 'fluent-community.2.15.0.zip', slug: 'fluent-community' },
+    'online-store': { zip: 'fluent-cart.2.3.5.zip', slug: 'fluent-cart' },
+    community: { zip: 'fluent-community.2.19.0.zip', slug: 'fluent-community' },
 }[SITE_TYPE];
 
 if (!FLUENT) {
@@ -95,7 +95,8 @@ add_filter('http_request_args', function ($args) {
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(SITE_TYPE),
     php: PHP,
     port: PORT,
     blueprint,

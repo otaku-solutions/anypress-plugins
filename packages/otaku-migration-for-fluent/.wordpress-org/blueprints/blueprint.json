@@ -1,0 +1,70 @@
+{
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "meta": {
+    "title": "Otaku Migration for Fluent",
+    "description": "A WordPress site with a Tutor LMS course and three students at different points, FluentCommunity and Otaku Migration for Fluent, open on the Courses switch: press Check, then Switch, then Undo.",
+    "author": "Otaku Solutions"
+  },
+  "landingPage": "/wp-admin/tools.php?page=otaku-migration-for-fluent&switch=course",
+  "preferredVersions": {
+    "php": "8.3",
+    "wp": "latest"
+  },
+  "features": {
+    "networking": true
+  },
+  "login": true,
+  "steps": [
+    {
+      "step": "setSiteOptions",
+      "options": {
+        "blogname": "Hearth Bakery School",
+        "permalink_structure": "/%postname%/"
+      }
+    },
+    {
+      "step": "installTheme",
+      "themeData": {
+        "resource": "url",
+        "url": "https://github.com/otaku-solutions/anypress-theme/releases/latest/download/anypress.zip"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "wordpress.org/plugins",
+        "slug": "tutor"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "wordpress.org/plugins",
+        "slug": "fluent-community"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "wordpress.org/plugins",
+        "slug": "otaku-migration-for-fluent"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php\n// Sample Tutor LMS school: one course, two topics, five lessons and three students at different points, made with Tutor LMS's own functions.\nrequire_once '/wordpress/wp-load.php';\n\nif (get_option('otaku_migration_demo_seeded')) {\n    return;\n}\n\n$para = static fn ($text) => \"<!-- wp:paragraph -->\\n<p>$text</p>\\n<!-- /wp:paragraph -->\";\n$make = static fn ($type, $title, $parent = 0, $content = '', $order = 0) => wp_insert_post([\n    'post_type'    => $type,\n    'post_title'   => $title,\n    'post_parent'  => $parent,\n    'post_content' => $content,\n    'post_status'  => 'publish',\n    'menu_order'   => $order,\n    'post_author'  => 1,\n], true);\n\n$course = $make('courses', 'Sourdough From Scratch', 0, $para('Make a starter, then bake a loaf you are proud of, in five short lessons.'));\nupdate_post_meta($course, '_tutor_course_price_type', 'free');\nupdate_post_meta($course, '_tutor_course_level', 'beginner');\n\n$starter = $make('topics', 'Your Starter', $course, '', 1);\n$l1 = $make('lesson', 'What a Starter Is', $starter, $para('Flour, water and time: the wild yeast does the rest.'), 1);\n$l2 = $make('lesson', 'Feeding Your Starter', $starter, $para('Feed it twice a day and keep it somewhere warm.'), 2);\n$l3 = $make('lesson', 'When It Is Ready', $starter, $para('It doubles in four to six hours and smells sweet and sour.'), 3);\n\n$loaf = $make('topics', 'Your First Loaf', $course, '', 2);\n$l4 = $make('lesson', 'Mixing and Folding', $loaf, $para('Mix, rest, then fold every half hour for two hours.'), 1);\n$l5 = $make('lesson', 'Shaping and Baking', $loaf, $para('Shape it tight, proof it overnight, bake it hot in a lidded pot.'), 2);\n\n$students = [\n    ['maya', 'Maya Chen', [$l1, $l2, $l3, $l4, $l5]],\n    ['leo', 'Leo Rivera', [$l1, $l2, $l3]],\n    ['sam', 'Sam Okafor', [$l1]],\n];\nforeach ($students as [$login, $name, $done]) {\n    [$first, $last] = explode(' ', $name);\n    $user = wp_insert_user([\n        'user_login'   => $login,\n        'user_email'   => $login . '@anypress.example',\n        'user_pass'    => wp_generate_password(),\n        'first_name'   => $first,\n        'last_name'    => $last,\n        'display_name' => $name,\n        'role'         => 'subscriber',\n    ]);\n    $enrolment = \\Tutor\\Models\\EnrollmentModel::do_enroll($course, 0, $user);\n    wp_update_post(['ID' => $enrolment, 'post_status' => 'completed']);\n    foreach ($done as $lesson) {\n        \\Tutor\\Models\\LessonModel::mark_lesson_complete($lesson, $user);\n    }\n}\n\n// Tutor LMS opens its setup wizard or welcome page on the first wp-admin visit: mark both seen, so the Preview lands on the switch.\nupdate_option('tutor_wizard', 'active');\nupdate_option('tutor-new-feature', TUTOR_VERSION);\nupdate_option('otaku_migration_demo_seeded', 1);\n"
+    }
+  ]
+}

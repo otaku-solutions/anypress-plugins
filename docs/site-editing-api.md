@@ -27,8 +27,8 @@ A signature is accepted within 5 minutes of `t`, and each `n` only once. Signed 
 | GET | `/site` | Site name, tagline, address, theme, home page |
 | GET | `/site/pages` | Pages (id, title, slug, status, link, modified) |
 | POST | `/site/pages` | New page `{ title, content?, status? }`; a draft unless `status` is `publish` |
-| GET | `/site/pages/{id}` | A page with its outline (sections) and block markup |
-| PATCH | `/site/pages/{id}` | `{ title?, slug?, status?, content? }` |
+| GET | `/site/pages/{id}` | A page with its outline (sections), block markup and `seo` (`title`, `description`: Rank Math's search title and description, `null` when Rank Math's own are used) |
+| PATCH | `/site/pages/{id}` | `{ title?, slug?, status?, content?, seo? }`; `seo` is `{ title?, description? }` saved in Rank Math, `""` hands one back to Rank Math. `POST /site/pages` takes `seo` too |
 | POST | `/site/pages/{id}/sections` | Adds `{ pattern }` or `{ content }` before section `position`, or at the end |
 | PUT | `/site/pages/{id}/sections/{n}` | Replaces section n with `{ pattern }` or `{ content }` |
 | DELETE | `/site/pages/{id}/sections/{n}` | Removes section n |
@@ -49,9 +49,14 @@ A signature is accepted within 5 minutes of `t`, and each `n` only once. Signed 
 | GET | `/site/languages` | Whether the site is in more than one language (Polylang, installed off on every store): `on`, `available`, `ready`, its `languages` (the site's own first, with each one's `code` and `pages` once ready) and the `choices` it can add |
 | PUT | `/site/languages` | `{ on, languages? }`: on with WordPress locales besides the site's own (up to 9), or off. Turning on sets Polylang up on the next visit (translation files download, a language switcher joins the menus, existing pages get the site's own language); read until `ready` is true. Off takes the switcher out and turns Polylang off; translated pages stay as ordinary pages |
 | POST | `/site/pages/{id}/translations` | `{ language }`: the page's copy in another of the site's languages, made as a linked draft with the original's title and content if it doesn't exist (`created`). Translate its text with PATCH `/site/pages/{id}` and publish it. While Languages is on, pages show their `language` and `translations` (code to page id) |
-| POST | `/site/media` | Copies an image from a public https link `{ url, alt? }` into the media library |
+| POST | `/site/media` | Copies an image, or a document (PDF, Word, Excel, PowerPoint), from a public https link `{ url, alt? }` into the media library |
 | GET | `/site/products` | The shop's FluentCart products, newest first: id, title, status, link and the address each was added from |
 | POST | `/site/products` | Adds 1 to 20 products `{ products: [{ title, description?, excerpt?, url?, status?, images?, categories?, variants?: [{ title?, sku?, price, compareAtPrice?, available? }] }] }` to FluentCart, as drafts unless `status` is `publish`. Prices are amounts such as `"19.99"`. Up to 10 https photos go into the media library and the product's gallery. A product whose `url` was added before is left as it is. Each result has `status` (`created`, `exists` or `failed` with a `reason`), the product's `id`, `link` and `productStatus` (`draft` or `publish`), and how many `images` came in |
+| POST | `/site/users` | `{ name, email, role }` with role `editor` or `administrator`: a WordPress login for the person (username from the email's name part, at most 60 characters, a number added when taken) and WordPress's own email with a link to set their password. 201 with `id`, `login`, `name`, `email`, `role` and `emailed` (false when WordPress could not send the email); 409 when the email already has a login. The API calls it only from `POST /v1/tenants/invite` (the owner's account page on the shop) and refuses it on its general site route |
+| GET | `/site/redirects` | Rank Math's redirects: `redirects` (`id`, `from` (a path on this site), `match`, `to`, `code`, `hits`) and `count`. 409 when Rank Math or its Redirections module is off |
+| GET | `/site/seo` | The search engines' site checks in Rank Math: `verification` (`google`, `bing`, `baidu`, `yandex`, `pinterest`, `norton`; `null` when unset). 409 when Rank Math is off |
+| PUT | `/site/seo` | `{ verification: { google?, bing?, … } }`: each the code a search engine gives, or its whole `<meta>` tag (the code is taken from it); `""` removes one. Rank Math prints them on the home page. 400 for an unknown search engine or a code with other characters |
+| POST | `/site/redirects` | `{ redirects: [{ from, to }] }`, at most 200: `from` is an old page's address (a path, or a full link whose path is used), `to` a published page's id or a path on this site. Each is saved as a 301 through Rank Math's own Redirections (turned on if it is off), so it shows and can be changed or deleted under Rank Math > Redirections. 201 with `added` (`id`, `from`, `to`) and `skipped` (`from`, `reason`): the home page, an address a published page already has, one that already redirects, a page that isn't published, an address outside the site, or a redirect to itself. 200 when nothing was added |
 
 The product routes need FluentCart on the site, and use FluentCart's own importer from its FluentCart Migrator add-on, which stores ship installed but switched off: the add-on's code is loaded for the request only and the add-on stays off.
 
@@ -60,7 +65,7 @@ A section is a top-level block of a page (the whitespace between blocks doesn't 
 ## Safety
 
 - Content goes through WordPress's post HTML filter (`wp_kses_post`), so scripts and event attributes are removed, as for an author without `unfiltered_html`. Style changes go through `WP_Theme_JSON::remove_insecure_properties`.
-- No route runs code, installs plugins or themes, or changes settings outside design and content.
+- No route runs code, installs plugins or themes, or changes settings outside design and content. The exceptions: `/site/users` adds a person the owner invited, `/site/redirects` adds redirects in Rank Math, and `/site/seo` sets Rank Math's site checks.
 - WordPress keeps a revision of every page, header, footer, menu and style change. Before the first change to one that has no revision yet (a page from the template or a new draft), its current state is saved as a revision too, so that first change can be undone.
 
 ## Sign In With Your Website

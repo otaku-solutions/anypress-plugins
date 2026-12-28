@@ -11,7 +11,8 @@ use FluentCommunity\App\Models\SpaceUserPivot;
  * the membership runs out.
  *
  * Payments stay where they are unless "billing" is asked for: then active Stripe subscriptions move to FluentCart and
- * keep renewing in Stripe (MemberPressBilling). Subscriptions on other gateways (PayPal) renew with details only that
+ * keep renewing in Stripe (MemberPressBilling). With "sales", past payments come into FluentCart as orders, so its
+ * reports show each membership's sales (MemberPressSales). Subscriptions on other gateways (PayPal) renew with details only that
  * gateway holds, so they stay in MemberPress; those members subscribe again through FluentCart from a date the owner
  * picks.
  *
@@ -31,6 +32,9 @@ class MemberPressImport extends NativeImport
 
     /** Whether to move active Stripe subscriptions to FluentCart, for this run only. */
     private bool $billing = false;
+
+    /** Whether to bring past payments into FluentCart, for this run only. */
+    private bool $sales = false;
 
     /** @var array|null Worked out once per request. */
     private ?array $plan = null;
@@ -66,6 +70,10 @@ class MemberPressImport extends NativeImport
             'type' => 'boolean',
             'default' => false,
             'description' => 'Also move active Stripe subscriptions to FluentCart (FluentCart must be active), so they keep renewing in Stripe and FluentCart records the renewals. PayPal and other gateways stay in MemberPress.',
+        ], 'sales' => [
+            'type' => 'boolean',
+            'default' => false,
+            'description' => 'Also bring past payments into FluentCart as orders, with their dates, amounts and refunds and without emails (FluentCart must be active), so its reports show each membership\'s sales.',
         ]];
     }
 
@@ -78,6 +86,7 @@ class MemberPressImport extends NativeImport
             }
         }
         $this->billing = !empty($input['billing']);
+        $this->sales = !empty($input['sales']);
         $this->plan = null;
     }
 
@@ -98,6 +107,9 @@ class MemberPressImport extends NativeImport
             $counts['subscriptions'] = self::active_subscriptions();
             if ($this->billing) {
                 $counts['stripe_subscriptions'] = array_sum(array_map('count', MemberPressBilling::stripe_subscriptions()['by_membership']));
+            }
+            if ($this->sales) {
+                $counts += MemberPressSales::counts($this->payments());
             }
         }
         $name = defined('MEPR_VERSION') ? 'MemberPress' : __('MemberPress (switched off, its memberships are still here)', 'anypress-client');
@@ -132,6 +144,9 @@ class MemberPressImport extends NativeImport
         $warnings = $this->billing
             ? MemberPressBilling::warnings(MemberPressBilling::stripe_subscriptions())
             : [__('Payments don\'t move: MemberPress\'s subscriptions keep renewing through its payment gateway until they are cancelled. To move Stripe subscriptions to FluentCart (they keep renewing in Stripe), run this with billing on. Otherwise pick a date to switch members to FluentCart, then cancel the MemberPress subscriptions.', 'anypress-client')];
+        if ($this->sales) {
+            $warnings = array_merge($warnings, MemberPressSales::warnings($this->payments()));
+        }
         if (!function_exists('FluentCrmApi')) {
             $warnings[] = __('FluentCRM isn\'t active, so members get their spaces but no MemberPress tags or end dates.', 'anypress-client');
         }
@@ -189,6 +204,15 @@ class MemberPressImport extends NativeImport
             MemberPressBilling::carry(MemberPressBilling::stripe_subscriptions(), array_map(fn ($m) => $m['title'], $this->plan()), $state, $save);
             /* translators: %d: a number of subscriptions. */
             $state['fixed'][] = sprintf(__('%d Stripe subscriptions now renew in FluentCart, with the same Stripe subscription.', 'anypress-client'), count($state['billing']['subscriptions']));
+        }
+        if ($this->sales && CourseSales::fluentcart_active()) {
+            MemberPressSales::carry($this->payments(), $state, $save);
+            /* translators: %d: a number of orders. */
+            $state['fixed'][] = sprintf(__('%d past payments are in FluentCart as orders.', 'anypress-client'), count($state['sales']['orders']));
+            if ($state['sales']['no_buyer']) {
+                /* translators: %d: a number of payments. */
+                $state['fixed'][] = sprintf(_n('%d payment stayed behind because its member\'s account no longer exists.', '%d payments stayed behind because their members\' accounts no longer exist.', (int) $state['sales']['no_buyer'], 'anypress-client'), (int) $state['sales']['no_buyer']);
+            }
         }
 
         return $state;
@@ -258,6 +282,13 @@ class MemberPressImport extends NativeImport
     protected function remove(array $state, bool $dry_run): array
     {
         $removed = ['access' => 0, 'spaces' => 0, 'contacts' => 0, 'tags' => 0];
+        // Past orders first: undo can refuse there (FluentCart off, or an order open on a product), and must refuse
+        // before members lose access. They may also use billing's products, which billing's undo then takes out.
+        if (isset($state['sales'])) {
+            foreach (CourseSales::remove((array) $state['sales'], $dry_run) as $item => $count) {
+                $removed['fluentcart_past_' . $item] = $count;
+            }
+        }
         $made = array_map('intval', array_values((array) ($state['spaces'] ?? [])));
         foreach ((array) ($state['joined'] ?? []) as [$space, $user_id]) {
             $member = self::rows('fcom_space_user', 'space_id = %d AND user_id = %d', [(int) $space, (int) $user_id]);
@@ -314,14 +345,36 @@ class MemberPressImport extends NativeImport
 
     protected function lost(string $source): array
     {
+        $past = $this->sales ? '' : ' ' . __('Past payments stay in MemberPress (run this with sales on to bring them into FluentCart\'s reports).', 'anypress-client');
+
         return [
-            $this->billing
-                ? __('Subscriptions on PayPal and other gateways besides Stripe: they keep running in MemberPress until cancelled, and those members subscribe again through FluentCart. Past payments stay in MemberPress.', 'anypress-client')
-                : __('Payments and subscriptions: they keep running in MemberPress until cancelled. Members subscribe again through FluentCart (or run this with billing on to move Stripe subscriptions).', 'anypress-client'),
+            ($this->billing
+                ? __('Subscriptions on PayPal and other gateways besides Stripe: they keep running in MemberPress until cancelled, and those members subscribe again through FluentCart.', 'anypress-client')
+                : __('Subscriptions: they keep running in MemberPress until cancelled. Members subscribe again through FluentCart (or run this with billing on to move Stripe subscriptions).', 'anypress-client')) . $past,
             __('Expired, cancelled and refunded memberships: only members whose membership is active now get access.', 'anypress-client'),
             __('MemberPress\'s rules for which pages each membership opens: put that content in the membership\'s space or course instead.', 'anypress-client'),
             __('Coupons, account pages, membership pricing pages and MemberPress shortcodes.', 'anypress-client'),
         ];
+    }
+
+    /**
+     * Past payments for the sales part. With billing on, each Stripe subscription billing moves has its first payment
+     * in billing's parent order already, so that payment is left out here.
+     */
+    private function payments(): array
+    {
+        $skip = [];
+        if ($this->billing) {
+            foreach (MemberPressBilling::stripe_subscriptions()['by_membership'] as $items) {
+                foreach ($items as $item) {
+                    if ($item['first']) {
+                        $skip[] = $item['first']['id'];
+                    }
+                }
+            }
+        }
+
+        return MemberPressSales::payments($skip);
     }
 
     /**

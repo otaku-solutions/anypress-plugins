@@ -23,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 import { wpCLI } from '@wp-playground/blueprints';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -30,13 +31,12 @@ const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const API = process.env.ANYPRESS_API_DIR || resolve(ROOT, '../waas-provisioning-api');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9405);
 const SERVE = process.argv.includes('--serve');
 const SITE_TYPE = 'community';
 // The version the store template installs (templates/anypress-store/build.sh).
-const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.15.0';
+const FLUENT_COMMUNITY = process.env.FLUENT_COMMUNITY || '2.19.0';
 const SITE_KEY = randomBytes(24).toString('hex');
 const USER_TOKEN = randomBytes(24).toString('hex');
 const REPORTS = process.env.COURSES_REPORT_DIR;
@@ -56,7 +56,10 @@ const blueprint = {
     steps: [
         // Background updates and WP-Cron off: nothing changes mid-test, and cron sends no email.
         { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true } },
-        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar' } },
+        { step: 'writeFile', path: '/tmp/wp-cli.phar', data: { resource: 'url', url: 'https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar' } },
+        { step: 'writeFile', path: '/wordpress/wp-cli.yml', data: 'require:\n  - /tmp/wp-cli-no-pager.php\n' },
+        // WP-CLI 3 looks for a pager with `command -v less`, which crashes Playground's PHP: help prints as it is.
+        { step: 'writeFile', path: '/tmp/wp-cli-no-pager.php', data: "<?php putenv('PAGER=');\n" },
         { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(THEME) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-community.${FLUENT_COMMUNITY}.zip` }, options: { activate: true } },
         { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
@@ -93,7 +96,8 @@ add_action('fluent_community/course/enrolled', function ($course, $user_id) { wp
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(SITE_TYPE),
     php: PHP,
     port: PORT,
     blueprint,
@@ -264,6 +268,10 @@ delete_option('course_test_mail');
 echo json_encode(['seed' => compact('a', 'b', 'c', 'existing'), 'learndash_active' => defined('LEARNDASH_VERSION'), 'roles' => get_option('anypress_tenant_roles'), 'fcom' => is_plugin_active('fluent-community/fluent-community.php')]);
 `);
 
+await check("PHP takes a community store's 512 MB uploads (versions.mjs storePhp)", async () => {
+    const ini = await php("echo json_encode(['upload' => ini_get('upload_max_filesize'), 'post' => ini_get('post_max_size')]);");
+    expect(ini.upload === '512M' && ini.post === '512M', short(ini));
+});
 await check('seed: a community store with FluentCommunity on, LearnDash data and no LearnDash plugin', async () => {
     expect(seed.seed && seed.seed.existing > 0, short(seed));
     expect(seed.fcom === true && seed.learndash_active === false, short(seed));

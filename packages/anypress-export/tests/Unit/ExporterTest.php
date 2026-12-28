@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use AnyPressExport\Api;
 use AnyPressExport\ApiError;
 use AnyPressExport\Exporter;
+use AnyPressExport\RootFiles;
 use AnyPressExport\ImportCode;
 use PHPUnit\Framework\TestCase;
 
@@ -192,6 +193,36 @@ final class ExporterTest extends TestCase
         $this->assertFileDoesNotExist("$out/wp-content/uploads/" . basename($work) . '/database.sql');
     }
 
+    public function testCarriesTheTopLevelFilesSearchEnginesRead(): void
+    {
+        $root = "$this->dir/root";
+        mkdir($root);
+        file_put_contents("$root/robots.txt", "User-agent: *\nDisallow: /private/\nSitemap: https://old.example/sitemap_index.xml\n");
+        file_put_contents("$root/ads.txt", "google.com, pub-123, DIRECT, f08c47fec0942fa0\n");
+        file_put_contents("$root/google1a2b3c4d5e6f7a8b.html", 'google-site-verification: google1a2b3c4d5e6f7a8b.html');
+        file_put_contents("$root/BingSiteAuth.xml", '<users><user>ABC</user></users>');
+        // Not taken: WordPress's own files, other files, a link, and one too big to be one of these.
+        file_put_contents("$root/wp-config.php", '<?php // secrets');
+        file_put_contents("$root/notes.txt", 'private');
+        file_put_contents("$root/robots.txt\n", 'a name with a line break');
+        file_put_contents("$root/llms.txt", str_repeat('x', RootFiles::MAX_BYTES + 1));
+        symlink('/etc/hostname', "$root/yandex_0123456789abcdef.html");
+
+        $api = new FakeApi(self::code());
+        $exporter = new Exporter(new FakeDatabase(), "$this->dir/content", $root);
+        $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", ['home' => 'https://old.example']);
+        while ($state['step'] !== 'moving') $state = $exporter->run($state, $api, 1.0);
+
+        file_put_contents("$this->dir/export.tar.gz", $api->uploaded);
+        exec('tar -tzf ' . escapeshellarg("$this->dir/export.tar.gz") . ' 2>&1', $names, $code);
+        $this->assertSame(0, $code, implode("\n", $names));
+        $this->assertSame(['root/BingSiteAuth.xml', 'root/ads.txt', 'root/google1a2b3c4d5e6f7a8b.html', 'root/robots.txt'], array_values(array_filter($names, function ($n) {
+            return strpos($n, 'root/') === 0;
+        })));
+        exec('tar -xzf ' . escapeshellarg("$this->dir/export.tar.gz") . ' -C ' . escapeshellarg("$this->dir/out") . ' 2>&1', $output, $code);
+        $this->assertSame(file_get_contents("$root/robots.txt"), file_get_contents("$this->dir/out/root/robots.txt"));
+    }
+
     public function testStopsWhenTheExportOutgrowsTheStore(): void
     {
         file_put_contents("$this->dir/content/uploads/big.bin", random_bytes(200000));
@@ -210,7 +241,11 @@ final class ExporterTest extends TestCase
         $api = new FakeApi(self::code());
         $exporter = new Exporter(new FakeDatabase(), "$this->dir/content");
         $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", []);
-        while (!($state['step'] === 'pack' && $state['packedBytes'] > 0)) $state = $exporter->run($state, $api, 0.001);
+        // One step per request, so the archive is caught part-way through packing.
+        for ($i = 0; !($state['step'] === 'pack' && $state['packedBytes'] > 0); $i++) {
+            $state = $exporter->run($state, $api, 0);
+            $this->assertLessThan(1000, $i, 'stuck at ' . $state['step']);
+        }
         $this->assertSame('pack', $state['step']);
         // A request that wrote part of the next step and died before its state was saved.
         file_put_contents($state['work'] . '/export.tar.gz', 'half-written garbage', FILE_APPEND);
@@ -221,6 +256,20 @@ final class ExporterTest extends TestCase
         $this->assertSame($big, file_get_contents("$this->dir/out/wp-content/uploads/big.bin"));
     }
 
+    public function testEveryRequestMovesForwardEvenWithNoTimeLeft(): void
+    {
+        // A slow server can spend a request's whole budget opening the archive: each request must still do
+        // one piece of work, or the export never finishes.
+        file_put_contents("$this->dir/content/uploads/big.bin", random_bytes(1048576));
+        $api = new FakeApi(self::code());
+        $exporter = new Exporter(new FakeDatabase(), "$this->dir/content");
+        $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", []);
+        for ($i = 0; $state['step'] !== 'moving'; $i++) {
+            $state = $exporter->run($state, $api, 0);
+            $this->assertLessThan(1000, $i, 'stuck at ' . $state['step']);
+        }
+    }
+
     public function testUploadsInPartsAndCarriesOnAfterDroppedPartsAndExpiredLinks(): void
     {
         $big = random_bytes(3 * 1048576 + 1234);
@@ -229,20 +278,22 @@ final class ExporterTest extends TestCase
         $api->parts = true;
         $exporter = new Exporter(new FakeDatabase(), "$this->dir/content");
         $state = $exporter->begin(self::code(), $api, "$this->dir/content/uploads", []);
+        // Requests with no time left do one step each, so every part is seen going up on its own. A time
+        // budget could let one request pack, upload every part and finish before the parts are ever seen.
         for ($i = 0; !isset($state['parts']); $i++) {
-            $state = $exporter->run($state, $api, 0.001);
-            $this->assertLessThan(100000, $i);
+            $state = $exporter->run($state, $api, 0);
+            $this->assertLessThan(1000, $i, 'stuck at ' . $state['step']);
         }
         $archive = (string) file_get_contents($state['work'] . '/export.tar.gz');
 
         // Part 1 goes up; then a request dies after sending part 2 but before saving that it did.
         for ($i = 0; count($api->partData) < 1; $i++) {
-            $state = json_decode(json_encode($exporter->run($state, $api, 0.001)), true);
+            $state = json_decode(json_encode($exporter->run($state, $api, 0)), true);
             $this->assertLessThan(100, $i);
         }
         $before = $state;
         for ($i = 0; count($api->partData) < 2; $i++) {
-            $state = $exporter->run($state, $api, 0.001);
+            $state = $exporter->run($state, $api, 0);
             $this->assertLessThan(100, $i);
         }
         $state = $before;

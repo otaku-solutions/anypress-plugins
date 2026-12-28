@@ -16,9 +16,15 @@ use OtakuMigration\Lib\Moving\CalendlyImport;
 use OtakuMigration\Lib\Moving\CircleImport;
 use OtakuMigration\Lib\Moving\CommunityImport;
 use OtakuMigration\Lib\Moving\CourseImport;
+use OtakuMigration\Lib\Moving\CourseGradesCommand;
 use OtakuMigration\Lib\Moving\ImportCommand;
 use OtakuMigration\Lib\Moving\MemberPressImport;
 use OtakuMigration\Lib\Moving\SkoolImport;
+use OtakuMigration\Lib\Moving\StudioCartImport;
+use OtakuMigration\Lib\Moving\ARMemberImport;
+use OtakuMigration\Lib\Moving\BbPressImport;
+use OtakuMigration\Lib\Moving\FormSubscriptionsImport;
+use OtakuMigration\Lib\Moving\SureCartImport;
 use OtakuMigration\Lib\Moving\SupportImport;
 use OtakuMigration\Lib\Shop\ShopCommand;
 use OtakuMigration\Lib\Shop\ShopSwitch;
@@ -37,7 +43,7 @@ class Plugin
         $forms = new FormsSwitch();
         $shop = new ShopSwitch();
         $crm = new CrmSwitch();
-        $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new MemberPressImport()];
+        $imports = [new SupportImport(), new AffiliateImport(), new CommunityImport(), new CourseImport(), new CircleImport(), new SkoolImport(), new CalendlyImport(), new SureCartImport(), new StudioCartImport(), new ARMemberImport(), new FormSubscriptionsImport(), new MemberPressImport(), new BbPressImport()];
 
         new MovePage($forms, $shop, $crm, ...$imports);
 
@@ -48,6 +54,7 @@ class Plugin
             foreach ($imports as $import) {
                 \WP_CLI::add_command('otaku-migration ' . $import->key(), new ImportCommand($import));
             }
+            \WP_CLI::add_command('otaku-migration course grades', new CourseGradesCommand($imports[3]));
         }
     }
 }

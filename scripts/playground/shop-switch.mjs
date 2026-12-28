@@ -18,12 +18,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 import { validateBlueprintDeclaration, wpCLI } from '@wp-playground/blueprints';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9402);
 const SERVE = process.argv.includes('--serve');
@@ -45,7 +45,6 @@ if (!validation.valid) {
     console.error('shop-switch/blueprint.json is not a valid Blueprint:', JSON.stringify(validation.errors, null, 2));
     process.exit(1);
 }
-const WP_ZIP = `https://wordpress.org/wordpress-${WP}.zip`;
 blueprint.preferredVersions = { php: PHP, wp: WP_ZIP };
 blueprint.login = SERVE;
 // No background updates or cron: a core update mid-test puts the site in maintenance mode.
@@ -83,6 +82,7 @@ async function runMode(hpos) {
     const cli = await runCLI({
         command: 'server',
         wp: WP_ZIP,
+        ...storePhp(),
         php: PHP,
         port: PORT,
         blueprint,

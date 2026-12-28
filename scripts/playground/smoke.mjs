@@ -10,7 +10,7 @@
 //
 // Needs Node 24.18+ and packages/anypress-client/vendor (composer install in packages/anypress-client).
 // Environment:
-//   PLAYGROUND_WP, PLAYGROUND_PHP   WordPress and PHP versions (default 7.1.3 and 8.3, what the store template uses)
+//   PLAYGROUND_WP, PLAYGROUND_PHP   WordPress and PHP versions (default the WordPress in versions.mjs and PHP 8.3, what stores run)
 //   STARTER_PAGES                   local copy of anypress-patterns.php; default: the API repo's main branch
 //   PLAYGROUND_PORT                 default 9400
 //
@@ -23,10 +23,11 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { captureEmails, listEmails } from './emails.mjs';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9400);
 const SERVE = process.argv.includes('--serve');
@@ -35,9 +36,11 @@ const THEME = resolve(ROOT, 'scripts/playground/preview-zips/anypress.zip');
 // AnyPress Blocks, which every store has (carousel, popup, counter...): the preview zip too.
 const BLOCKS = resolve(ROOT, 'scripts/playground/preview-zips/anypress-blocks.zip');
 // WordPress's MCP Adapter, as the store template ships it: installed, off until the owner turns it on.
-const MCP_ADAPTER = 'https://downloads.wordpress.org/plugin/mcp-adapter.0.7.2.zip';
+const MCP_ADAPTER = 'https://downloads.wordpress.org/plugin/mcp-adapter.0.7.4.zip';
 // AutomatorWP, on every site type: its abilities (create an automation, run actions) are tools of the site's MCP server too.
-const AUTOMATORWP = 'https://downloads.wordpress.org/plugin/automatorwp.6.1.2.zip';
+const AUTOMATORWP = 'https://downloads.wordpress.org/plugin/automatorwp.6.1.9.zip';
+// Rank Math, on every site type: its Redirections keep a rebuilt site's old addresses working (Api\SiteRedirectRoutes).
+const RANK_MATH = 'https://downloads.wordpress.org/plugin/seo-by-rank-math.1.0.285.zip';
 const STARTER_PAGES_URL =
     'https://raw.githubusercontent.com/otaku-solutions/anypress-api/main/templates/anypress-store/mu-plugins/anypress-patterns.php';
 // A throwaway key for this test site only; real stores get theirs from the API as ANYPRESS_SITE_KEY.
@@ -65,6 +68,9 @@ const blueprint = {
         { step: 'installPlugin', pluginData: { resource: 'literal', name: 'anypress-blocks.zip', contents: readFileSync(BLOCKS) }, options: { activate: true } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: MCP_ADAPTER }, options: { activate: false } },
         { step: 'installPlugin', pluginData: { resource: 'url', url: AUTOMATORWP }, options: { activate: true } },
+        { step: 'installPlugin', pluginData: { resource: 'url', url: RANK_MATH }, options: { activate: true } },
+        // As the store template's presets.php: account step skipped and wizard marked done, or Rank Math loads no modules.
+        { step: 'setSiteOptions', options: { rank_math_registration_skip: 1, rank_math_is_configured: 1 } },
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/anypress-patterns.php', data: starterPages },
         // The business details a purchase leaves on a store, with the checkout's optional "what does your business do".
         {
@@ -99,6 +105,7 @@ add_filter('determine_current_user', function ($id) {
 `,
         },
         { step: 'setSiteOptions', options: { blogname: 'Playground Store', permalink_structure: '/%postname%/' } },
+        captureEmails,
     ],
 };
 
@@ -106,7 +113,8 @@ const cli = await runCLI({
     command: 'server',
     // The release zip from wordpress.org, as the store template's build uses (Playground's default mirror isn't
     // reachable from every network).
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(),
     php: PHP,
     port: PORT,
     blueprint,
@@ -198,6 +206,16 @@ function expectStatus(res, status) {
 
 let pageId;
 let firstRevision;
+
+await check("PHP runs with a store's limits (versions.mjs storePhp)", async () => {
+    const out = await cli.playground.run({
+        code: `<?php echo json_encode(array_map('ini_get', ['memory_limit' => 'memory_limit', 'upload_max_filesize' => 'upload_max_filesize', 'post_max_size' => 'post_max_size', 'max_execution_time' => 'max_execution_time']));`,
+    });
+    const ini = JSON.parse(out.text);
+    // A store's values (anypress-api src/provisioner/coolify/compose.ts), not Playground's 2000M and no time limit.
+    const store = { memory_limit: '256M', upload_max_filesize: '64M', post_max_size: '64M', max_execution_time: '120' };
+    expect(JSON.stringify(ini) === JSON.stringify(store), `php.ini: ${out.text}`);
+});
 
 await check('unsigned requests are refused', async () => {
     const res = await site('GET', '', undefined, { sign: false });
@@ -366,8 +384,8 @@ await check('abilities: listed with all three safety hints', async () => {
     // check-shop and switch-shop (shop-switch.mjs), check-crm and switch-crm (crm-switch.mjs), and check- and switch-
     // support, affiliate and community (moving.mjs), check-course and switch-course (courses.mjs), and check-circle and
     // switch-circle (circle.mjs), check-skool and switch-skool (skool.mjs), check-calendly and switch-calendly (calendly.mjs), check-memberpress and
-    // switch-memberpress (memberpress.mjs), and get-languages and translate-page (languages.mjs).
-    expect(list.length === 48, `${list.length} abilities: ${list.map((a) => a.name).join(', ')}`);
+    // switch-memberpress (memberpress.mjs), check-surecart and switch-surecart (surecart.mjs), check-armember and switch-armember (armember.mjs), check-bbpress and switch-bbpress (bbpress.mjs), course-grades (lms.mjs), and get-languages and translate-page (languages.mjs).
+    expect(list.length === 59, `${list.length} abilities: ${list.map((a) => a.name).join(', ')}`);
     const unsure = list.filter((a) => ['readonly', 'destructive', 'idempotent'].some((k) => typeof a.meta?.annotations?.[k] !== 'boolean'));
     expect(!unsure.length, `missing hints: ${unsure.map((a) => a.name).join(', ')}`);
 });
@@ -388,6 +406,11 @@ await check('abilities: refused when signed out, or without the capability', asy
     expect(nobody.status === 401, `signed out: HTTP ${nobody.status}`);
     const contributor = await ability('anypress/update-styles', { styles: { color: { background: '#000000' } } }, { as: 'contributor' });
     expect(contributor.status === 403, `contributor: HTTP ${contributor.status}`);
+});
+
+await check('abilities: add-image turns away a document link', async () => {
+    const doc = await ability('anypress/add-image', { url: 'https://example.com/menu.pdf' });
+    expect(doc.status >= 400 && JSON.stringify(doc.data).includes('not an image'), `document: HTTP ${doc.status} ${JSON.stringify(doc.data).slice(0, 200)}`);
 });
 
 await check('abilities: overview, then a page built and undone', async () => {
@@ -664,6 +687,149 @@ await check('preview: a signed link shows a kit home page in the kit\'s look, an
     expectStatus(missing, 404);
     const viaAbility = await ability('anypress/preview-pattern', { name: home.name });
     expect(viaAbility.status === 200 && viaAbility.data.url.includes('anypress_preview='), `preview-pattern: HTTP ${viaAbility.status}`);
+});
+
+await check('invite: a person gets a login with the role picked and an email to set their password', async () => {
+    const php = async (code) => {
+        const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; ${code}` });
+        return out.text.slice(out.text.search(/[[{]/));
+    };
+    expectStatus(await site('POST', '/users', { name: 'Ana Reyes', email: 'ana@anypress.example', role: 'editor' }, { sign: false }), 401);
+    expectStatus(await site('POST', '/users', { name: 'Ana Reyes', email: 'ana@anypress.example', role: 'subscriber' }), 400);
+    expectStatus(await site('POST', '/users', { name: 'Ana Reyes', email: 'not-an-email', role: 'editor' }), 400);
+    const made = await site('POST', '/users', { name: 'Ana Reyes', email: 'ana@anypress.example', role: 'editor' });
+    expectStatus(made, 201);
+    expect(made.data.login === 'ana' && made.data.role === 'editor' && made.data.emailed === true, `answer: ${JSON.stringify(made.data)}`);
+    expectStatus(await site('POST', '/users', { name: 'Ana Again', email: 'ana@anypress.example', role: 'administrator' }), 409);
+    const second = await site('POST', '/users', { name: 'Ana Other', email: 'ana@other.example', role: 'administrator' });
+    expect(second.status === 201 && second.data.login === 'ana2' && second.data.role === 'administrator', `second ana: ${JSON.stringify(second.data)}`);
+    // WordPress logins are 60 characters at most: a long email's login is cut to fit, and its number still fits.
+    const long = 'a'.repeat(70);
+    const longOne = await site('POST', '/users', { name: 'Long One', email: `${long}@anypress.example`, role: 'editor' });
+    const longTwo = await site('POST', '/users', { name: 'Long Two', email: `${long}@other.example`, role: 'editor' });
+    expect(longOne.status === 201 && longOne.data.login === 'a'.repeat(60), `long login: ${JSON.stringify(longOne.data)}`);
+    expect(longTwo.status === 201 && longTwo.data.login === `${'a'.repeat(59)}2`, `long login taken: ${JSON.stringify(longTwo.data)}`);
+
+    const mail = (await listEmails(php)).find((m) => m.to.some((to) => to.includes('ana@anypress.example')));
+    expect(mail, 'no email to ana@anypress.example');
+    const url = /\S*wp-login\.php\?\S+/.exec(mail.text);
+    expect(url, `no set-password link in: ${mail.text.slice(0, 300)}`);
+    const params = new URL(url[0].replace(/[<>]/g, '')).searchParams;
+    expect(params.get('action') === 'rp', `not a set-password link: ${url[0]}`);
+    const link = [url[0], params.get('key'), params.get('login')];
+    // Following the link and choosing a password, as wp-login.php's reset form does, then signing in with it.
+    const signedIn = JSON.parse(await php(`
+$u = check_password_reset_key(${JSON.stringify(link[1])}, ${JSON.stringify(link[2])});
+if (is_wp_error($u)) { echo json_encode(['error' => $u->get_error_code()]); return; }
+reset_password($u, 'Sourdough-42-rye');
+$in = wp_authenticate(${JSON.stringify(link[2])}, 'Sourdough-42-rye');
+echo json_encode(is_wp_error($in) ? ['error' => $in->get_error_code()] : ['login' => $in->user_login, 'roles' => $in->roles, 'name' => $in->display_name]);`));
+    expect(signedIn.login === 'ana' && signedIn.roles.includes('editor') && signedIn.name === 'Ana Reyes', `sign-in: ${JSON.stringify(signedIn)}`);
+});
+
+await check('redirects: old addresses of a rebuilt site answer 301 to their new pages through Rank Math', async () => {
+    const php = async (code) => {
+        const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; ${code}` });
+        return out.text.slice(out.text.search(/[[{]/));
+    };
+    // Rank Math is on in every store; on Playground it is off by this point (the blueprint's activation doesn't stay), so turn it on.
+    const on = await php(`require_once ABSPATH . 'wp-admin/includes/plugin.php'; $r = activate_plugin('seo-by-rank-math/rank-math.php'); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_message() : null]);`);
+    expect(JSON.parse(on).error === null, `Rank Math on: ${on}`);
+    const made = JSON.parse(await php(`
+\\RankMath\\Helper::update_modules(['redirections' => 'off']);
+$about = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'About', 'post_name' => 'about']);
+$draft = wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Team']);
+echo json_encode(['about' => $about, 'draft' => $draft, 'link' => get_permalink($about)]);`));
+    expectStatus(await site('GET', '/redirects', undefined, { sign: false }), 401);
+    expectStatus(await site('GET', '/redirects'), 409);
+    expectStatus(await site('POST', '/redirects', { redirects: [] }), 400);
+    const added = await site('POST', '/redirects', {
+        redirects: [
+            { from: 'https://old-site.example/about-us/', to: made.about },
+            { from: 'services.html?ref=menu', to: '/about/' },
+            { from: '/', to: made.about },
+            { from: '/about', to: made.about },
+            { from: '/team', to: made.draft },
+            { from: '/gone', to: 'https://elsewhere.example/' },
+            { from: '/loop', to: '/loop' },
+            { from: ['/a-list'], to: made.about },
+        ],
+    });
+    expectStatus(added, 201);
+    expect(added.data.added.map((a) => a.from).join() === '/about-us,/services.html', `added: ${JSON.stringify(added.data)}`);
+    expect(added.data.skipped.length === 6, `skipped: ${JSON.stringify(added.data.skipped)}`);
+    // An old address that isn't text is reported as empty, not as PHP's "Array".
+    expect(added.data.skipped[5].from === '', `skipped list address: ${JSON.stringify(added.data.skipped[5])}`);
+    const again = await site('POST', '/redirects', { redirects: [{ from: '/about-us', to: made.about }] });
+    expectStatus(again, 200);
+    expect(/already redirects/.test(again.data.skipped[0]?.reason ?? ''), `again: ${JSON.stringify(again.data)}`);
+    const list = await site('GET', '/redirects');
+    expectStatus(list, 200);
+    expect(list.data.redirects.some((r) => r.from === '/about-us' && r.to === made.link && r.code === 301), `list: ${JSON.stringify(list.data)}`);
+    for (const old of ['/about-us', '/about-us/', '/About-Us', '/services.html']) {
+        const res = await fetch(`${base}${old}`, { redirect: 'manual' });
+        expect(res.status === 301 && new URL(res.headers.get('location'), base).pathname === '/about/', `${old}: HTTP ${res.status} to ${res.headers.get('location')}`);
+    }
+});
+
+await check("seo: a rebuilt site keeps its search engines' site checks, each page's search title and description in Rank Math, and its linked documents", async () => {
+    const php = async (code) => {
+        const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; require_once ABSPATH . 'wp-admin/includes/plugin.php'; ${code}` });
+        return out.text.slice(out.text.search(/[[{]/));
+    };
+    await php(`deactivate_plugins('seo-by-rank-math/rank-math.php'); echo '{}';`);
+    expectStatus(await site('GET', '/seo', undefined, { sign: false }), 401);
+    expectStatus(await site('GET', '/seo'), 409);
+    const on = await php(`$r = activate_plugin('seo-by-rank-math/rank-math.php'); echo json_encode(['error' => is_wp_error($r) ? $r->get_error_message() : null]);`);
+    expect(JSON.parse(on).error === null, `Rank Math on: ${on}`);
+    // A code as the search engine gives it, or its whole <meta> tag.
+    const set = await site('PUT', '/seo', { verification: { google: 'abc-DEF_123', bing: '<meta name="msvalidate.01" content="0123ABCD" />' } });
+    expectStatus(set, 200);
+    expect(set.data.verification.google === 'abc-DEF_123' && set.data.verification.bing === '0123ABCD' && set.data.verification.yandex === null, `set: ${JSON.stringify(set.data)}`);
+    expectStatus(await site('PUT', '/seo', { verification: { google: '"><script>alert(1)</script>' } }), 400);
+    expectStatus(await site('PUT', '/seo', { verification: { myspace: 'x' } }), 400);
+    expect((await site('GET', '/seo')).data.verification.google === 'abc-DEF_123', 'a refused change keeps the codes');
+
+    // A page made with its old search title and description; a bad one makes no page.
+    expectStatus(await site('POST', '/pages', { title: 'Broken', seo: { title: 5 } }), 400);
+    const made = await site('POST', '/pages', { title: 'Our Services', status: 'publish', seo: { title: 'Our Services | Old Bakery', description: 'Fresh bread every morning.' } });
+    expectStatus(made, 200);
+    const read = await site('GET', `/pages/${made.data.id}`);
+    expect(read.data.seo.title === 'Our Services | Old Bakery' && read.data.seo.description === 'Fresh bread every morning.', `page seo: ${JSON.stringify(read.data.seo)}`);
+    expect(JSON.parse(await php(`echo json_encode(get_posts(['post_type' => 'page', 'title' => 'Broken', 'post_status' => 'any', 'fields' => 'ids']));`)).length === 0, 'a refused page is not made');
+
+    // What search engines see: the site checks on the home page, the page's own title and description.
+    const home = await (await fetch(`${base}/?seo=${Date.now()}`)).text();
+    expect(home.includes('<meta name="google-site-verification" content="abc-DEF_123"') && home.includes('<meta name="msvalidate.01" content="0123ABCD"'), 'home page site checks');
+    const page = await (await fetch(`${read.data.link}${read.data.link.includes('?') ? '&' : '?'}seo=${Date.now()}`)).text();
+    expect(/<title>Our Services \| Old Bakery<\/title>/.test(page) && page.includes('<meta name="description" content="Fresh bread every morning."'), `page head: ${page.slice(0, 1500)}`);
+
+    // A document the old site linked to goes into the media library, so its old address can redirect to it.
+    await php(`file_put_contents(WPMU_PLUGIN_DIR . '/fake-pdf.php', <<<'PHP'
+<?php
+add_filter('pre_http_request', function ($pre, $args, $url) {
+    if ($url !== 'https://www.w3.org/old-site/price-list.pdf') {
+        return $pre;
+    }
+    file_put_contents($args['filename'], "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n");
+
+    return ['headers' => ['content-type' => 'application/pdf'], 'body' => '', 'response' => ['code' => 200, 'message' => 'OK'], 'cookies' => [], 'filename' => $args['filename']];
+}, 10, 3);
+PHP); echo '{}';`);
+    const pdf = await site('POST', '/media', { url: 'https://www.w3.org/old-site/price-list.pdf' });
+    expectStatus(pdf, 200);
+    expect(/price-list\.pdf$/.test(pdf.data.url), `document: ${JSON.stringify(pdf.data)}`);
+    expect(JSON.parse(await php(`echo json_encode(['mime' => get_post_mime_type(${pdf.data.id})]);`)).mime === 'application/pdf', 'saved as a PDF');
+    await php(`unlink(WPMU_PLUGIN_DIR . '/fake-pdf.php'); echo '{}';`);
+
+    // "" hands the description back to Rank Math.
+    const cleared = await site('PUT', `/pages/${made.data.id}`, { seo: { description: '' } });
+    expectStatus(cleared, 200);
+    expect(cleared.data.seo.description === null && cleared.data.seo.title === 'Our Services | Old Bakery', `cleared: ${JSON.stringify(cleared.data.seo)}`);
+
+    // A backslash in a search title is kept.
+    const slashed = await site('PUT', `/pages/${made.data.id}`, { seo: { title: 'Bread \\ Cakes' } });
+    expect(slashed.data?.seo?.title === 'Bread \\ Cakes', `slashed: ${JSON.stringify(slashed.data?.seo)}`);
 });
 
 await check("brand: AnyPress Client by default, the reseller's brand once anypress_brand_name is set", async () => {

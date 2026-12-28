@@ -17,6 +17,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -62,14 +63,15 @@ const blueprint = {
 const cli = await runCLI({
     command: 'server',
     php: '8.3',
-    wp: '7.1.4',
+    wp: WP_ZIP,
+    ...storePhp(SITE_TYPE),
     port: 9419,
     blueprint,
     mount: [{ hostPath: CLIENT, vfsPath: '/wordpress/wp-content/plugins/anypress-client' }],
     verbosity: 'quiet',
 });
 const base = cli.serverUrl.replace(/\/$/, '');
-console.log(`Playground at ${base}, site type ${SITE_TYPE}, WordPress 7.1.4, PHP 8.3, FluentCart ${FLUENT_CART}`);
+console.log(`Playground at ${base}, site type ${SITE_TYPE}, WordPress ${WP}, PHP 8.3, FluentCart ${FLUENT_CART}`);
 
 async function php(code) {
     const out = await cli.playground.run({ code: `<?php require '/wordpress/wp-load.php'; ${code}` });

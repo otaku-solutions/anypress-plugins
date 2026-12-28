@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP_ZIP, storePhp } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DESIGN = resolve(HERE, '../test-storefront/remote/design');
@@ -22,7 +23,8 @@ const PORT = Number(process.env.PLAYGROUND_PORT || 9420);
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${process.env.PLAYGROUND_WP || '7.1.5'}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(),
     php: '8.3',
     port: PORT,
     blueprint: {

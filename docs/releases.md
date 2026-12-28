@@ -7,6 +7,7 @@ The plugins update from one channel only: the AnyPress API they are connected to
 | anypress-host | `anypress-host` | Storefront, from the channel. An admin clicks Update. |
 | anypress-payments | `anypress-payments` | Storefront, from the channel, with anypress-host's API credentials. |
 | anypress-client | `anypress-client` | **Never by itself.** It comes with the store's template version; a store gets a newer one by moving to a newer version (`moveTenantToAVersion`). Its release zips are for template builds. |
+| headless-fluentcart | `headless-fluentcart` | Goes on other people's FluentCart shops, so it doesn't use the channel: each stable release is also a GitHub release with `headless-fluentcart.zip`, `SHA256SUMS` and `headless-fluentcart.zip.sig` (the release signature). Shops get it through WordPress's own update screens: the plugin's `Update URI` points at this repository, and it installs a release only when the zip matches its checksum and signature. |
 
 ## How a Site Updates
 
@@ -27,8 +28,8 @@ Settings in `wp-config.php`:
 
 ## Releasing
 
-1. Merge to `main`.
-2. Run the **Tag and release plugin** workflow (Actions tab, or `POST /repos/<owner>/<repo>/actions/workflows/tag-release.yml/dispatches`) with the tag, the changelog and optionally the commit (main's newest by default). It tags the commit and runs step 3 itself. Or tag the commit and push the tag yourself: `anypress-host-v2.3.0`, `anypress-payments-v0.2.0`, `anypress-client-v2.3.0`. A `-beta.N` suffix (`anypress-host-v2.4.0-beta.1`) publishes to the beta channel only. An annotated tag's message becomes the changelog.
+1. Merge to `main`. A merge that raises a plugin's version in its header releases that version by itself (**Release on merge**, which runs step 2 for it with the merge commit's message as the changelog), so steps 2 and 3 are only needed to release an older commit.
+2. Run the **Tag and release plugin** workflow (Actions tab, or `POST /repos/<owner>/<repo>/actions/workflows/tag-release.yml/dispatches`) with the tag, the changelog and optionally the commit (main's newest by default). It tags the commit and runs step 3 itself. Or tag the commit and push the tag yourself: `anypress-host-v2.3.0`, `anypress-payments-v0.2.0`, `anypress-client-v2.3.0`, `headless-fluentcart-v0.5.0`. A `-beta.N` suffix (`anypress-host-v2.4.0-beta.1`) publishes to the beta channel only. An annotated tag's message becomes the changelog.
 3. The **Release plugin** workflow builds the zip (`composer install --no-dev`, version stamped from the tag into the header and the version constant, no tests), signs it, checks the signature against the keys the plugins trust, and uploads `releases/<slug>/<version>/<slug>.zip` and `manifest.json`. Then it moves the channel forward: a stable release also moves beta, and a channel never moves back to an older release. A version that is already in the bucket is never overwritten.
 4. To give a tested beta to stable sites without rebuilding it: **Promote release** (package, version).
 
@@ -47,8 +48,8 @@ To publish releases to your own API (for example from a fork), make your own key
    ```
 
 2. Add the **whole PEM file** (including the `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----` lines) as the repository's GitHub Actions secret `WAAS_RELEASE_SIGNING_KEY`, for example `gh secret set WAAS_RELEASE_SIGNING_KEY -R <owner>/<repo> < anypress-release-signing.pem`. Keep the file offline, or delete it once the secret is set and accept that losing the secret means rotating the key.
-3. Put the printed public key (44 characters ending in `=`) into `Updater::PUBLIC_KEYS` and run `scripts/sync-updater.sh`; releases built after that verify.
+3. Put the printed public key (44 characters ending in `=`) into `Updater::PUBLIC_KEYS` and run `scripts/sync-updater.sh`, and put it into Headless FluentCart's own list, `Updates::PUBLIC_KEYS` in `packages/headless-fluentcart/src/Updates.php`; releases built after that verify.
 4. Create an R2 API token with **Object Read & Write** on your releases bucket only, and add it as the secrets `R2_RELEASES_ACCESS_KEY_ID` and `R2_RELEASES_SECRET_ACCESS_KEY`. Add the repository variables `R2_ENDPOINT` = `https://<account id>.r2.cloudflarestorage.com` and `R2_RELEASES_BUCKET` = your bucket name.
 5. The API needs read access to the bucket: `RELEASES_S3_BUCKET` and a read token (`RELEASES_S3_ACCESS_KEY_ID`, `RELEASES_S3_SECRET_ACCESS_KEY`) in its environment.
 
-Rotating the key: add the new public key next to the old one in `PUBLIC_KEYS` and release that, switch the secret to the new private key, and remove the old public key a release later.
+Rotating the key: add the new public key next to the old one in both `PUBLIC_KEYS` lists (`Updater` and Headless FluentCart's `Updates`) and release both, switch the secret to the new private key, and remove the old public key a release later.

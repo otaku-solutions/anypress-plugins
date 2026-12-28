@@ -16,12 +16,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP, WP_ZIP, storePhp } from './versions.mjs';
 import { validateBlueprintDeclaration, wpCLI } from '@wp-playground/blueprints';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
-const WP = process.env.PLAYGROUND_WP || '7.1.5';
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9401);
 const SERVE = process.argv.includes('--serve');
@@ -45,7 +45,6 @@ if (!validation.valid) {
 blueprint.login = SERVE;
 // The release zip from wordpress.org, as the store template's build uses ("latest" resolves to a mirror that isn't
 // reachable from every network).
-const WP_ZIP = `https://wordpress.org/wordpress-${WP}.zip`;
 blueprint.preferredVersions = { php: PHP, wp: WP_ZIP };
 // PHP warnings and notices go to wp-content/debug.log, checked at the end.
 blueprint.steps.unshift({ step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: true, WP_DEBUG_DISPLAY: false, AUTOMATIC_UPDATER_DISABLED: true, DISABLE_WP_CRON: true } });
@@ -70,6 +69,7 @@ add_filter('determine_current_user', function ($id) {
 const cli = await runCLI({
     command: 'server',
     wp: WP_ZIP,
+    ...storePhp(),
     php: PHP,
     port: PORT,
     blueprint,

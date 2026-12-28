@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Fake AnyPress API (domains check)
- * Answers the AnyPress API's domain routes for the domains check, and records what the Host plugin sent.
+ * Answers the AnyPress API's domain and invite routes for the domains check, and records what the Host plugin sent.
  */
 add_filter('pre_http_request', function ($pre, $args, $url) {
     if (strpos($url, 'https://api.example.test') !== 0) {
@@ -20,6 +20,26 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
         ]];
     } elseif ($path === '/v1/tenants/domains/buy') {
         $body = ['domainName' => 'mybakery.com', 'status' => 'registering', 'paidBy' => 'storefront'];
+    } elseif ($path === '/v1/tenants/domain-setup') {
+        // mybakery.org: DNS at Wix, still pointing at the old site. ready.example: already pointing here.
+        parse_str((string) wp_parse_url($url, PHP_URL_QUERY), $query);
+        $ready = ($query['domainName'] ?? '') === 'ready.example';
+        $body = [
+            'domainName' => $query['domainName'] ?? '',
+            'records' => [['type' => 'A', 'name' => '@', 'host' => $query['domainName'] ?? '', 'value' => '203.0.113.10']],
+            'currentAddresses' => $ready ? ['203.0.113.10'] : ['185.230.63.107'],
+            'pointsHere' => $ready,
+            'connect' => null,
+            'dnsHost' => ['name' => 'Wix', 'nameservers' => ['ns1.wix.com', 'ns2.wix.com']],
+        ];
+    } elseif ($path === '/v1/tenants/invite') {
+        // taken@anypress.example already has a login on the website.
+        $sent = json_decode((string) ($args['body'] ?? ''), true) ?: [];
+        if (($sent['email'] ?? '') === 'taken@anypress.example') {
+            return ['headers' => [], 'body' => wp_json_encode(['statusCode' => 409, 'message' => 'That email already has a login on this website.']), 'response' => ['code' => 409, 'message' => 'Conflict'], 'cookies' => [], 'filename' => null];
+        }
+        // nomail@anypress.example gets a login, but the website could not send the email.
+        $body = ['id' => 7, 'login' => 'ana', 'name' => $sent['name'] ?? '', 'email' => $sent['email'] ?? '', 'role' => $sent['role'] ?? '', 'emailed' => ($sent['email'] ?? '') !== 'nomail@anypress.example'];
     } elseif ($path === '/v1/tenants/domains/bought/renew') {
         $body = ['domainName' => 'mybakery.com', 'status' => 'active'];
     }

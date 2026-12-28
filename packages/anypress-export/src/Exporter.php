@@ -13,8 +13,9 @@ defined('ABSPATH') || exit;
  * array the caller keeps between requests (an option on the site); run() advances it until its time
  * budget is spent. The WP-CLI command runs it to the end in one go.
  *
- * The archive holds database.sql, anypress.json (what AnyPress needs to know about the site) and
- * wp-content/, which is what the AnyPress store agent imports.
+ * The archive holds database.sql, anypress.json (what AnyPress needs to know about the site),
+ * wp-content/, and under root/ the top-level files search engines read (RootFiles), which is what the
+ * AnyPress store agent imports.
  */
 final class Exporter
 {
@@ -27,11 +28,15 @@ final class Exporter
     private $db;
     /** @var string */
     private $contentDir;
+    /** @var string|null */
+    private $rootDir;
 
-    public function __construct(Database $db, string $contentDir)
+    /** `$rootDir` is WordPress's own folder (ABSPATH), where robots.txt and the like are; null leaves them out. */
+    public function __construct(Database $db, string $contentDir, ?string $rootDir = null)
     {
         $this->db = $db;
         $this->contentDir = rtrim($contentDir, '/');
+        $this->rootDir = $rootDir;
     }
 
     /**
@@ -92,7 +97,8 @@ final class Exporter
             throw new \RuntimeException(__('AnyPress Export was updated while it was packing this site. Choose Cancel, then start again with the same code.', 'anypress-export'));
         }
         $deadline = microtime(true) + $seconds;
-        while (microtime(true) < $deadline) {
+        // Always one step, even with no time left: a slow server can spend the whole budget getting started.
+        do {
             switch ($state['step']) {
                 case 'preflight':
                     $state = $this->preflight($state);
@@ -119,7 +125,7 @@ final class Exporter
                 default:
                     return $state;
             }
-        }
+        } while (microtime(true) < $deadline);
         return $state;
     }
 
@@ -178,7 +184,8 @@ final class Exporter
         }
         $dump = new SqlDump($this->db, $file);
         $tables = count($state['tables']);
-        while ($state['table'] < $tables && microtime(true) < $deadline) {
+        $did = 0;
+        while ($state['table'] < $tables && ($did++ === 0 || microtime(true) < $deadline)) {
             $table = $state['tables'][$state['table']];
             $cursor = $dump->dumpBatch($table, (array) $state['cursor'], $state['stats'][$table] ?? null);
             if (!empty($cursor['done'])) {
@@ -222,11 +229,15 @@ final class Exporter
         $tar->open();
         if (empty($state['packedBytes'])) {
             $tar->addString('anypress.json', (string) file_get_contents("$work/anypress.json"), time());
+            foreach ($this->rootDir === null ? [] : RootFiles::read($this->rootDir) as $name => $text) {
+                $tar->addString("root/$name", $text, time());
+            }
             $state['position'] = -1;
         }
         $list = fopen("$work/files.txt", 'rb');
         $finished = false;
-        while (microtime(true) < $deadline) {
+        $did = 0;
+        while ($did++ === 0 || microtime(true) < $deadline) {
             if ($state['position'] === -1) {
                 [$path, $name, $next] = ["$work/database.sql", 'database.sql', 0];
             } else {

@@ -245,7 +245,7 @@ class SiteAbilities
                 'input' => $object(['id' => $id, 'language' => ['type' => 'string', 'description' => 'A language code from get-languages, like es.']], ['id', 'language']),
             ],
             'add-image' => [
-                'run' => ['add', 'add_media', 'upload_files'],
+                'run' => ['add', 'add_image', 'upload_files'],
                 'label' => 'Add an image',
                 'description' => 'Copies an image from a public https link into the media library and returns its id and address for image blocks.',
                 'input' => $object(['url' => ['type' => 'string', 'format' => 'uri'], 'alt' => ['type' => 'string', 'description' => 'Alt text describing the image.']], ['url']),

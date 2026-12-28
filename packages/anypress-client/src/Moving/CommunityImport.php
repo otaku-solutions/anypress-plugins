@@ -238,7 +238,6 @@ class CommunityImport extends NativeImport
     protected function unsupported(): array
     {
         return [
-            'bbpress/bbpress.php' => 'bbPress forums',
             'peepso-core/peepso.php' => 'PeepSo',
             'wpforo/wpforo.php' => 'wpForo',
             'ultimate-member/ultimate-member.php' => 'Ultimate Member',

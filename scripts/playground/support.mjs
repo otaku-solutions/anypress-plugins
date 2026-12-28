@@ -10,20 +10,24 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP_ZIP, storePhp } from './versions.mjs';
+import { captureEmails, clearEmails, listEmails } from './emails.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOST = resolve(HERE, '../../packages/anypress-host');
-const FS_VERSION = process.env.FLUENT_SUPPORT || '2.5.1';
+const FS_VERSION = process.env.FLUENT_SUPPORT || '2.5.2';
 // A test secret only, made up here.
 const SECRET = `whsec_${Buffer.alloc(24, 9).toString('base64')}`;
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${process.env.PLAYGROUND_WP || '7.1.5'}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(),
     php: '8.3',
     port: Number(process.env.PLAYGROUND_PORT || 9441),
     blueprint: {
         steps: [
+            captureEmails,
             { step: 'defineWpConfigConsts', consts: { WP_DEBUG: true, WP_DEBUG_LOG: '/tmp/debug.log', WP_DEBUG_DISPLAY: false } },
             { step: 'installTheme', themeData: { resource: 'literal', name: 'anypress.zip', contents: readFileSync(resolve(HERE, 'preview-zips/anypress.zip')) }, options: { activate: true } },
             { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-support.${FS_VERSION}.zip` }, options: { activate: true } },
@@ -101,6 +105,17 @@ check(other.status === 404, "another customer can't read it", String(other.statu
 const otherReply = await desk({ action: 'reply', customer: { email: 'eve@example.com' }, ticketId: id, content: 'hi' });
 check(otherReply.status === 404, "or reply to it", String(otherReply.status));
 
+// Fluent Support's own emails, kept by emails.mjs: the customer hears about the agent's answer, the team about hers.
+const mails = await listEmails(php);
+const toDana = mails.filter((m) => m.to.includes(dana.email));
+check(
+    toDana.length === 1 && toDana[0].subject === `Re: Booking page error #${id}` && toDana[0].from === 'AnyPress <support@shop.example>' && toDana[0].text.includes('An agent just replied'),
+    'the customer gets one email about the agent\'s answer, from the mailbox',
+    JSON.stringify(toDana.map((m) => [m.from, m.subject])),
+);
+const toTeam = mails.filter((m) => m.subject === `New Response: Booking page error #${id}`);
+check(toTeam.length === 1 && toTeam[0].text.includes('Thanks! It also happens on my phone.') && !toTeam[0].to.includes(dana.email), 'the team gets the customer\'s reply by email', JSON.stringify(mails.map((m) => [m.to, m.subject])));
+check(!mails.some((m) => m.to.includes('eve@example.com')), 'nobody else is emailed', JSON.stringify(mails.map((m) => m.to)));
 const closed = await desk({ action: 'close', customer: dana, ticketId: id });
 check(closed.status === 200 && closed.body?.ticket?.status === 'closed', 'close closes it', JSON.stringify(closed.body));
 const reopened = await desk({ action: 'reply', customer: dana, ticketId: id, content: 'Back again, sorry.' });
@@ -129,6 +144,15 @@ const page = JSON.parse(
 );
 check(page.option > 0 && page.portal === page.option && page.pages === 1, 'one Support page, set as the portal page', JSON.stringify(page));
 const portal = await fetch(page.url);
+
+// Once the Support page exists, the "View Ticket" link in an answer's email opens it.
+await clearEmails(php);
+await php(`
+    wp_set_current_user(1);
+    (new \\FluentSupport\\App\\Services\\Tickets\\ResponseService())->createResponse(['content' => '<p>Fixed now.</p>', 'conversation_type' => 'response'], \\FluentSupport\\App\\Models\\Agent::where('user_id', 1)->first(), \\FluentSupport\\App\\Models\\Ticket::find(${Number(id) || 0}));
+`);
+const answer = (await listEmails(php)).find((m) => m.to.includes(dana.email));
+check(Boolean(answer?.html.includes(`href="${page.url.replace(/\/$/, '')}?fs_view=ticket`)), "the answer's email links to the Support page", answer?.html.match(/href="([^"]*ticket_id[^"]*)"/)?.[1] ?? 'no email');
 check(portal.status === 200, 'the Support page opens', String(portal.status));
 
 const log = await php("echo @file_get_contents('/tmp/debug.log');");

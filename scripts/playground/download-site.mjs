@@ -14,12 +14,12 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCLI } from '@wp-playground/cli';
+import { WP_ZIP, storePhp } from './versions.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
-const WP = process.env.PLAYGROUND_WP || '7.1.4';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9431);
 const SITE_TYPE = process.env.SITE_TYPE || 'website';
 const SITE_KEY = randomBytes(24).toString('hex');
@@ -30,7 +30,8 @@ mkdirSync(OUT, { recursive: true });
 
 const cli = await runCLI({
     command: 'server',
-    wp: `https://wordpress.org/wordpress-${WP}.zip`,
+    wp: WP_ZIP,
+    ...storePhp(SITE_TYPE),
     php: '8.3',
     port: PORT,
     blueprint: {
