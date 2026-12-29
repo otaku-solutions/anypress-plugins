@@ -359,35 +359,62 @@ class UserAccountSubscriptionsSettings
             return;
         }
 
-        echo '<div class="anypress-launch-check"><p><strong>' . esc_html__('Launch check', 'anypress-host') . '</strong> ';
+        echo '<section class="anypress-launch"><div class="anypress-launch-head"><div><h4>' . esc_html__('Launch check', 'anypress-host') . '</h4>';
         if ($this->launch_rechecked || !$check['done']) {
-            echo esc_html($this->launch_rechecked
-                ? __('Checking again. The result shows here within ten minutes.', 'anypress-host')
-                : __('We test your forms, emails and pages once your domain points here. The result shows here within ten minutes, and we email it to you.', 'anypress-host')) . '</p></div>';
+            echo '</div><span class="anypress-acct-status is-busy"><i></i>' . esc_html__('Checking', 'anypress-host') . '</span></div>'
+                . '<p class="anypress-launch-wait">' . esc_html($this->launch_rechecked
+                    ? __('Checking again. The result shows here within ten minutes.', 'anypress-host')
+                    : __('We test your forms, emails and pages once your domain points here. The result shows here within ten minutes, and we email it to you.', 'anypress-host')) . '</p></section>';
             return;
         }
 
         $to_fix = count(array_filter($check['items'], fn ($item) => $item['status'] === 'fail'));
-        echo esc_html($to_fix === 0
-            ? __('Everything passed.', 'anypress-host')
+        $to_look = count(array_filter($check['items'], fn ($item) => $item['status'] === 'warn'));
+        $checked = $check['checked_at'] !== null ? strtotime($check['checked_at']) : false;
+        if ($checked) {
+            echo '<p>' . esc_html(sprintf(
+                /* translators: %s: date and time the check ran */
+                __('Checked %s', 'anypress-host'),
+                wp_date(get_option('date_format') . ' ' . get_option('time_format'), $checked)
+            )) . '</p>';
+        }
+        echo '</div>';
+        if ($to_fix > 0) {
             /* translators: %d: how many checks failed */
-            : sprintf(_n('%d thing to fix.', '%d things to fix.', $to_fix, 'anypress-host'), $to_fix)) . '</p>';
-        $labels = [
-            'pass' => ['is-ready', __('Passed', 'anypress-host')],
-            'warn' => ['is-busy', __('Have a look', 'anypress-host')],
-            'fail' => ['is-attention', __('Fix', 'anypress-host')],
+            echo '<span class="anypress-acct-status is-attention"><i></i>' . esc_html(sprintf(_n('%d to fix', '%d to fix', $to_fix, 'anypress-host'), $to_fix)) . '</span>';
+        } elseif ($to_look > 0) {
+            /* translators: %d: how many checks need a look */
+            echo '<span class="anypress-acct-status is-busy"><i></i>' . esc_html(sprintf(_n('%d to look at', '%d to look at', $to_look, 'anypress-host'), $to_look)) . '</span>';
+        } else {
+            echo '<span class="anypress-acct-status is-ready"><i></i>' . esc_html__('All passed', 'anypress-host') . '</span>';
+        }
+        echo '</div>';
+
+        // What to fix first, then what to look at, then what passed.
+        $order = ['fail' => 0, 'warn' => 1, 'pass' => 2];
+        $items = $check['items'];
+        usort($items, fn ($a, $b) => $order[$a['status']] <=> $order[$b['status']]);
+        $marks = [
+            'pass' => ['&#10003;', __('Passed', 'anypress-host')],
+            'warn' => ['!', __('Look', 'anypress-host')],
+            'fail' => ['&#10005;', __('Fix', 'anypress-host')],
         ];
-        echo '<ul>';
-        foreach ($check['items'] as $item) {
-            [$class, $label] = $labels[$item['status']];
-            echo '<li><span class="anypress-acct-status ' . esc_attr($class) . '"><i></i>' . esc_html($label) . '</span> <b>'
-                . esc_html($item['title']) . '</b>' . ($item['detail'] !== '' ? ' ' . esc_html($item['detail']) : '') . '</li>';
+        echo '<ul class="anypress-launch-list">';
+        foreach ($items as $item) {
+            [$icon, $label] = $marks[$item['status']];
+            echo '<li class="is-' . esc_attr($item['status']) . '">'
+                . '<span class="anypress-launch-icon" aria-hidden="true">' . $icon . '</span>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed entity above.
+                . '<span class="anypress-launch-title">' . esc_html($item['title']) . '</span>'
+                . '<span class="anypress-launch-label">' . esc_html($label) . '</span>'
+                . ($item['detail'] !== '' ? '<p class="anypress-launch-detail">' . esc_html($item['detail']) . '</p>' : '')
+                . '</li>';
         }
         echo '</ul>';
-        echo '<form method="post" action="" class="anypress-acct-form">'
+        echo '<div class="anypress-launch-foot"><p>' . esc_html__('Fixed something? Run the check again; no email is sent.', 'anypress-host') . '</p>'
+            . '<form method="post" action="">'
             . $nonce_field // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() markup.
             . '<button class="button anypress-acct-btn fct-btn fct-btn-secondary" type="submit" name="launch_recheck" value="1">' . esc_html__('Check again', 'anypress-host') . '</button>'
-            . '</form></div>';
+            . '</form></div></section>';
     }
 
     /** "Check again" on the launch check; only the website's owner, from this card's form, may. */

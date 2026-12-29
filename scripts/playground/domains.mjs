@@ -89,15 +89,15 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
     await php("$s = \\FluentCart\\App\\Models\\Subscription::query()->where('item_name', 'Website Small')->orderBy('id', 'desc')->first(); $s->updateMeta('anypress_domain_name', 'ready.example');");
     await page.goto(portal.trim(), { waitUntil: 'networkidle' });
     await own.locator('summary').click();
-    const launch = page.locator('.anypress-launch-check');
+    const launch = page.locator('.anypress-launch');
     const launchText = (await launch.count()) ? await launch.innerText() : '';
-    for (const want of ['Launch check', '1 thing to fix', 'Passed', 'Secure address (https)', 'Fix', 'Form: Contact', 'no FluentCRM contact was made']) {
+    for (const want of ['Launch check', '1 to fix', 'PASSED', 'Secure address', 'FIX', 'Form: Contact', 'no FluentCRM contact was made', 'Check again']) {
         if (!launchText.includes(want)) { console.log(launchText || (await own.innerText())); await fail(`launch check is missing "${want}"`); }
     }
-    await own.screenshot({ path: resolve(OUT, `${label}-launch-check.png`) });
+    await launch.screenshot({ path: resolve(OUT, `${label}-launch-check.png`) });
     await launch.locator('button[name=launch_recheck]').click();
     await page.waitForLoadState('networkidle');
-    const again = await page.locator('.anypress-launch-check').innerText();
+    const again = await page.locator('.anypress-launch').innerText();
     if (!again.includes('Checking again')) await fail(`Check again: ${again}`);
     const recheck = JSON.parse(await php("echo wp_json_encode(get_option('fake_api_calls'));")).filter((c) => c.method === 'POST' && c.url.includes('/v1/tenants/launch-check?externalId=ext-bakery'));
     if (!recheck.length) await fail('Check again did not reach the API');

@@ -477,10 +477,15 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
 
         $html = $this->renderDomainCard();
 
-        $this->assertStringContainsString('<strong>Launch check</strong> 1 thing to fix.', $html);
-        $this->assertStringContainsString('<span class="anypress-acct-status is-ready"><i></i>Passed</span> <b>Secure address (https)</b>', $html);
-        $this->assertStringContainsString('<span class="anypress-acct-status is-attention"><i></i>Fix</span> <b>Form: &lt;Contact&gt;</b> The test entry did not reach FluentCRM.', $html);
-        $this->assertStringContainsString('<span class="anypress-acct-status is-busy"><i></i>Have a look</span> <b>Old address</b>', $html);
+        $this->assertStringContainsString('<h4>Launch check</h4>', $html);
+        $this->assertStringContainsString('<span class="anypress-acct-status is-attention"><i></i>1 to fix</span>', $html);
+        $this->assertStringContainsString('<li class="is-fail"><span class="anypress-launch-icon" aria-hidden="true">&#10005;</span><span class="anypress-launch-title">Form: &lt;Contact&gt;</span><span class="anypress-launch-label">Fix</span><p class="anypress-launch-detail">The test entry did not reach FluentCRM.</p></li>', $html);
+        $this->assertStringContainsString('<li class="is-warn">', $html);
+        $this->assertStringContainsString('<p>Checked December 29, 2026 12:00 pm</p>', $html);
+        $this->assertStringContainsString('<span class="anypress-launch-title">Secure address (https)</span><span class="anypress-launch-label">Passed</span>', $html);
+        // Fix first, then look, then passed.
+        $this->assertLessThan(strpos($html, 'is-warn'), strpos($html, 'is-fail'));
+        $this->assertLessThan(strpos($html, 'is-pass'), strpos($html, 'is-warn'));
         $this->assertStringNotContainsString('Unknown status', $html);
         $this->assertStringContainsString('name="launch_recheck"', $html);
     }
@@ -550,6 +555,7 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
         Functions\when('esc_url')->alias(fn ($v) => htmlspecialchars($v, ENT_QUOTES));
         Functions\when('sanitize_key')->alias(fn ($v) => strtolower(preg_replace('/[^a-z0-9_\-]/i', '', $v)));
         Functions\when('wp_nonce_field')->justReturn('');
+        Functions\when('wp_date')->justReturn('December 29, 2026 12:00 pm');
         ob_start();
         $this->settings->render_edit_domain(self::SUBSCRIPTION_ID);
         return ob_get_clean();
