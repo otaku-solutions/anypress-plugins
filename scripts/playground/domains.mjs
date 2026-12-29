@@ -84,6 +84,25 @@ for (const [label, width, height] of [['desk', 1440, 900], ['phone', 390, 844]])
     const ready = await page.locator('.anypress-domain-setup').innerText();
     if (!ready.includes('Connected') || !ready.includes('ready.example points to your website') || ready.includes('Add these records')) await fail(`connected domain: ${ready}`);
     await page.locator('details.anypress-acct-panel', { hasText: 'Use your own domain' }).screenshot({ path: resolve(OUT, `${label}-own-domain-connected.png`) });
+
+    // Once the website's own domain points here: the launch check's list, then "Check again".
+    await php("$s = \\FluentCart\\App\\Models\\Subscription::query()->where('item_name', 'Website Small')->orderBy('id', 'desc')->first(); $s->updateMeta('anypress_domain_name', 'ready.example');");
+    await page.goto(portal.trim(), { waitUntil: 'networkidle' });
+    await own.locator('summary').click();
+    const launch = page.locator('.anypress-launch');
+    const launchText = (await launch.count()) ? await launch.innerText() : '';
+    for (const want of ['Launch check', '1 to fix', 'PASSED', 'Secure address', 'FIX', 'Form: Contact', 'no FluentCRM contact was made', 'Check again']) {
+        if (!launchText.includes(want)) { console.log(launchText || (await own.innerText())); await fail(`launch check is missing "${want}"`); }
+    }
+    await launch.screenshot({ path: resolve(OUT, `${label}-launch-check.png`) });
+    await launch.locator('button[name=launch_recheck]').click();
+    await page.waitForLoadState('networkidle');
+    const again = await page.locator('.anypress-launch').innerText();
+    if (!again.includes('Checking again')) await fail(`Check again: ${again}`);
+    const recheck = JSON.parse(await php("echo wp_json_encode(get_option('fake_api_calls'));")).filter((c) => c.method === 'POST' && c.url.includes('/v1/tenants/launch-check?externalId=ext-bakery'));
+    if (!recheck.length) await fail('Check again did not reach the API');
+    await php("$s = \\FluentCart\\App\\Models\\Subscription::query()->where('item_name', 'Website Small')->orderBy('id', 'desc')->first(); $s->updateMeta('anypress_domain_name', 'bakery.stores.example'); delete_option('fake_launch_again');");
+    console.log('  ok    the launch check of the website\'s own domain, with what to fix, and Check again');
     await page.goto(portal.trim(), { waitUntil: 'networkidle' });
 
     // Invite someone to edit: an email the website already has is refused with its reason, a new one is sent.

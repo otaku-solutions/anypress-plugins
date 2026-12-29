@@ -5,6 +5,7 @@ namespace AnyPressClient\Api;
 use AnyPressClient\Core\BusinessProfile;
 use AnyPressClient\Core\SignedRequest;
 use AnyPressClient\Core\SiteSections;
+use AnyPressClient\Features\LaunchCheck;
 use AnyPressClient\Features\PluginBootstrap;
 use WP_Error;
 use WP_REST_Request;
@@ -21,7 +22,8 @@ use WP_REST_Server;
  * shop's products (FluentCart, written by its own importer) in SiteProductRoutes. SiteLanguageRoutes turns the
  * website's languages on or off and makes a page's copy in another language. SiteUserRoutes invites a person to edit
  * the website, for the owner's account page on the shop. SiteSeoRoutes keeps search engines' site checks and each
- * page's search title and description in Rank Math.
+ * page's search title and description in Rank Math. /launch-check is the store's part of the launch check
+ * (Features\LaunchCheck).
  */
 class SiteController
 {
@@ -83,6 +85,8 @@ class SiteController
             ['/redirects', WP_REST_Server::CREATABLE, 'add_redirects'],
             ['/seo', WP_REST_Server::READABLE, 'get_seo'],
             ['/seo', WP_REST_Server::EDITABLE, 'update_seo'],
+            ['/launch-check', WP_REST_Server::READABLE, 'launch_check_pages'],
+            ['/launch-check', WP_REST_Server::CREATABLE, 'run_launch_check'],
         ];
         foreach ($routes as [$path, $methods, $callback]) {
             register_rest_route(PluginBootstrap::API_V1_NAMESPACE, self::ROUTE . $path, [
@@ -134,6 +138,29 @@ class SiteController
     public function get_business(): array
     {
         return BusinessProfile::read();
+    }
+
+    /** The launch check's pages (Features\LaunchCheck): { pages: paths of the home page and published pages and posts }. */
+    public function launch_check_pages(): array
+    {
+        return ['pages' => LaunchCheck::pages()];
+    }
+
+    /**
+     * { domain, to: the owner's email or null, items: what the API found from outside } Tests the forms, emails the
+     * owner the whole list when `to` is given: { items, emailed }.
+     */
+    public function run_launch_check(WP_REST_Request $request)
+    {
+        $domain = sanitize_text_field((string) $request->get_param('domain'));
+        $to = $request->get_param('to');
+        $to = is_string($to) && is_email($to) ? sanitize_email($to) : null;
+        $items = $request->get_param('items');
+        if ($domain === '' || !is_array($items)) {
+            return $this->bad('Send domain and items.');
+        }
+
+        return LaunchCheck::run($domain, $to, $items);
     }
 
     /** { about: { what?, who?, area?, hours?, contact?, voice?, notes? } } Only the fields given change; "" clears one. */

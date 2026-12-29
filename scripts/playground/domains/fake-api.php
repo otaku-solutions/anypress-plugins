@@ -40,6 +40,27 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
         }
         // nomail@anypress.example gets a login, but the website could not send the email.
         $body = ['id' => 7, 'login' => 'ana', 'name' => $sent['name'] ?? '', 'email' => $sent['email'] ?? '', 'role' => $sent['role'] ?? '', 'emailed' => ($sent['email'] ?? '') !== 'nomail@anypress.example'];
+    } elseif ($path === '/v1/tenants/launch-check') {
+        // The launch check of ready.example: run, one form to fix; "Check again" starts it over.
+        $again = ($args['method'] ?? 'GET') === 'POST' || get_option('fake_launch_again');
+        if (($args['method'] ?? 'GET') === 'POST') {
+            update_option('fake_launch_again', 1, false);
+        }
+        $body = ['launchCheck' => [
+            'domainName' => 'ready.example',
+            'status' => $again ? 'waiting' : 'done',
+            'checkedAt' => $again ? null : '2026-12-29T20:00:00.000Z',
+            'items' => $again ? [] : [
+                ['id' => 'https', 'title' => 'Secure address', 'status' => 'pass', 'detail' => 'Your website opens securely at https://ready.example/'],
+                ['id' => 'http-redirect', 'title' => 'http:// sends visitors to https://', 'status' => 'pass', 'detail' => 'Visitors who type http://ready.example are sent to the secure address.'],
+                ['id' => 'old-address', 'title' => 'Old address sends visitors to the new one', 'status' => 'warn', 'detail' => 'bakery.stores.example does not send visitors on to ready.example. Links you shared with the old address may not reach the new one: write to support.'],
+                ['id' => 'search', 'title' => 'Search engines can list your pages', 'status' => 'pass', 'detail' => 'Search engines may list your home page and the 4 other published pages.'],
+                ['id' => 'form-3', 'title' => 'Form: Contact', 'status' => 'fail', 'detail' => 'The test entry was saved but no FluentCRM contact was made. Check the form\'s FluentCRM feed.'],
+                ['id' => 'form-4', 'title' => 'Form: Newsletter', 'status' => 'pass', 'detail' => 'A test entry arrived and reached FluentCRM.'],
+                ['id' => 'email', 'title' => 'Email from your website', 'status' => 'pass', 'detail' => 'This email is the test.'],
+            ],
+            'emailedTo' => $again ? null : 'owner@anypress.example',
+        ]];
     } elseif ($path === '/v1/tenants/domains/bought/renew') {
         $body = ['domainName' => 'mybakery.com', 'status' => 'active'];
     }
