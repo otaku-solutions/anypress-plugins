@@ -250,7 +250,31 @@ class ARMemberAddresses
             ]);
             $made[] = (int) $row->id;
         }
+        if ($made) {
+            self::locate($customer, $address);
+        }
 
         return $made;
+    }
+
+    /**
+     * FluentCart's Customers list shows the customer's own country, state, city and postcode (columns on the customer,
+     * not its addresses), so fill the empty ones from the address the member came across with.
+     */
+    private static function locate(int $customer, array $address): void
+    {
+        $row = \FluentCart\App\Models\Customer::find($customer);
+        if (!$row) {
+            return;
+        }
+        $fill = [];
+        foreach (['country', 'state', 'city', 'postcode'] as $field) {
+            if ((string) $row->{$field} === '' && (string) ($address[$field] ?? '') !== '') {
+                $fill[$field] = (string) $address[$field];
+            }
+        }
+        if ($fill) {
+            \FluentCart\App\Models\Customer::where('id', $customer)->update($fill);
+        }
     }
 }

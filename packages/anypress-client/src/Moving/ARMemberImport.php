@@ -306,6 +306,7 @@ class ARMemberImport extends NativeImport
         return [
             __('ARMember\'s content rules (which pages each plan opens), its forms, profile pages, coupons, emails and shortcodes stay in ARMember: set them up again with FluentCart and FluentCommunity or FluentCRM.', 'anypress-client'),
             __('Free plans and plans members have cancelled: they run to their end date in ARMember and aren\'t made FluentCart subscriptions.', 'anypress-client'),
+            __('Plans that lapsed in ARMember (suspended after a failed payment, overdue, or past their grace period) aren\'t made FluentCart subscriptions, though ARMember still lists them on the member: their past payments come across as orders.', 'anypress-client'),
             __('Subscriptions charged automatically by PayPal or any gateway but Stripe stay in ARMember, which keeps receiving their renewals.', 'anypress-client'),
             __('Payments that weren\'t completed (pending, failed or cancelled) stay in ARMember\'s payment log.', 'anypress-client'),
         ];
@@ -434,6 +435,11 @@ class ARMemberImport extends NativeImport
         if ($cancelled) {
             /* translators: %s: a list of members and plans. */
             $fixed[] = sprintf(__('Cancelled in ARMember, so they run to their end date there and weren\'t made subscriptions: %s.', 'anypress-client'), self::listed($cancelled));
+        }
+        $lapsed = array_column(array_filter($this->members(), fn ($item) => $item['lapsed'] && !$item['cancelled']), 'label');
+        if ($lapsed) {
+            /* translators: %s: a list of members and plans. */
+            $fixed[] = sprintf(__('Lapsed in ARMember (a failed or overdue payment, or a grace period that ended), so they weren\'t made subscriptions; their past payments came across as orders: %s.', 'anypress-client'), self::listed($lapsed));
         }
         if ($retained) {
             /* translators: %d: a number of subscriptions. */
@@ -742,6 +748,7 @@ class ARMemberImport extends NativeImport
         $now = time();
         foreach (self::holders() as $user_id => $plan_ids) {
             $user = get_userdata($user_id);
+            $suspended = array_map('intval', (array) get_user_meta($user_id, 'arm_user_suspended_plan_ids', true));
             foreach ($plan_ids as $plan_id) {
                 $meta = (array) get_user_meta($user_id, 'arm_user_plan_' . $plan_id, true);
                 $detail = !empty($meta['arm_current_plan_detail']) ? (object) (array) $meta['arm_current_plan_detail'] : ($plans[$plan_id] ?? null);
@@ -762,6 +769,7 @@ class ARMemberImport extends NativeImport
                     'detail' => $detail,
                     'meta' => $meta,
                     'cancelled' => !empty($meta['arm_cencelled_plan']),
+                    'lapsed' => in_array($plan_id, $suspended, true) || self::lapsed($meta, $now),
                     'logs' => $logs[$user_id . ':' . $plan_id] ?? [],
                     'trials' => $trials[$user_id . ':' . $plan_id] ?? [],
                 ];
@@ -780,7 +788,7 @@ class ARMemberImport extends NativeImport
     {
         $out = [];
         foreach ($this->members() as $item) {
-            if ($item['cancelled']) {
+            if ($item['cancelled'] || $item['lapsed']) {
                 continue;
             }
             $meta = $item['meta'];
@@ -803,6 +811,23 @@ class ARMemberImport extends NativeImport
         }
 
         return $out;
+    }
+
+    /**
+     * Whether a member's plan has lapsed though ARMember still lists it: ARMember keeps a plan on the member when a
+     * payment fails (it puts it in arm_user_suspended_plan_ids, checked by the caller) and keeps a plan the member pays
+     * each period after the period ends. So a grace period that has ended, or a member-paid plan whose next payment
+     * is past due, lapsed too (ARMember's own daily check may not have run, with ARMember switched off).
+     */
+    private static function lapsed(array $meta, int $now): bool
+    {
+        $grace = (string) ($meta['arm_grace_period_end'] ?? '');
+        if (!empty($meta['arm_is_user_in_grace']) && $grace !== '' && (is_numeric($grace) ? (int) $grace : (int) strtotime($grace)) <= $now) {
+            return true;
+        }
+        $due = self::local_time($meta['arm_next_due_payment'] ?? '');
+
+        return ($meta['arm_payment_mode'] ?? '') === 'manual_subscription' && empty($meta['arm_is_user_in_grace']) && $due !== '' && strtotime($due . ' UTC') <= $now;
     }
 
     /** Whether a Stripe subscription stays in ARMember (a period FluentCart doesn't have), so ARMember's Stripe must stay on. */
