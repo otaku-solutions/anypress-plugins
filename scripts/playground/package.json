@@ -42,6 +42,7 @@
     "languages": "node languages.mjs",
     "mail-log": "node mail-log.mjs",
     "download-site": "node download-site.mjs",
+    "fluent-sidebar": "node fluent-sidebar.mjs",
     "community-portal": "node community-portal.mjs",
     "cache-checkout": "node cache-checkout.mjs",
     "offers": "node offers.mjs",

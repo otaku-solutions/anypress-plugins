@@ -19,6 +19,44 @@ class CustomerPlanPage
         add_action('admin_menu', [$this, 'add_page']);
         add_action('admin_enqueue_scripts', [$this, 'add_styles']);
         add_action('pre_current_active_plugins', [$this, 'plugins_screen_notice']);
+        add_filter('fluent_toolkit/unified_apps', [$this, 'add_fluent_toolkit_app']);
+    }
+
+    /**
+     * FluentHub's shared Fluent sidebar: AnyPress joins CRM, Commerce and the rest, opening on Your plan, with Download my
+     * site beside it. Without FluentHub's unified UI nothing calls this, and Your plan stays
+     * under Dashboard. A reseller's stores keep Your plan under Dashboard: the sidebar entry would carry AnyPress's
+     * ribbon.
+     *
+     * @param mixed $apps
+     * @return mixed
+     */
+    public function add_fluent_toolkit_app($apps)
+    {
+        if (!is_array($apps) || Brand::reseller() !== '') {
+            return $apps;
+        }
+
+        $items = ['plan' => ['title' => __('Your plan', 'anypress-client'), 'url' => admin_url('index.php?page=' . self::PAGE)]];
+        if (DownloadSite::available()) {
+            $items['download'] = ['title' => __('Download my site', 'anypress-client'), 'url' => admin_url('tools.php?page=' . DownloadSite::PAGE)];
+        }
+
+        // A file, not the menu's data URI: FluentHub prints the icon through esc_url(), which drops data: links.
+        $icon = plugins_url('assets/images/anypress-icon.svg', dirname(__DIR__, 2) . '/anypress-client.php');
+        $apps[self::PAGE] = [
+            'disabled' => !current_user_can('manage_options'),
+            'title' => Brand::name(),
+            'icon' => $icon,
+            'logo' => $icon,
+            // Your plan is a Dashboard page; FluentHub draws its sidebar there and takes it out of the Dashboard menu.
+            'parent_slug' => 'index.php',
+            'items' => $items,
+            'has_dark_mode' => false,
+            'dashboard_url' => admin_url('index.php?page=' . self::PAGE),
+        ];
+
+        return $apps;
     }
 
     public function add_page()
