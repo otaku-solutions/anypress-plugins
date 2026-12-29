@@ -175,7 +175,7 @@ class ARMemberImport extends NativeImport
             return;
         }
         $state['addressed'][$customer] = true;
-        $state['addresses'] = array_merge($state['addresses'], $this->addresses()->give($customer, $user_id));
+        $state['addresses'] = array_merge($state['addresses'], $this->addresses()->give($customer, $user_id, $state['located']));
     }
 
     protected function sources(): array
@@ -315,7 +315,7 @@ class ARMemberImport extends NativeImport
     protected function import(string $source, array $before): array
     {
         $state = $this->state();
-        $state += ['mode' => 'live', 'products' => [], 'variations' => [], 'customers' => [], 'orders' => [], 'records' => [], 'subscriptions' => [], 'addresses' => [], 'targets' => []];
+        $state += ['mode' => 'live', 'products' => [], 'variations' => [], 'customers' => [], 'orders' => [], 'records' => [], 'subscriptions' => [], 'addresses' => [], 'located' => [], 'targets' => []];
         $state['addressed'] = [];
         $save = function () use (&$state) {
             update_option($this->option(), $state, false);
@@ -457,7 +457,7 @@ class ARMemberImport extends NativeImport
             $fixed[] = sprintf(__('%1$d billing and shipping addresses came across from the members\' ARMember profile fields (%2$s).', 'anypress-client'), count($state['addresses']), implode(', ', $this->addresses()->labels()));
         }
 
-        return ['mode' => 'live', 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'records' => $state['records'], 'subscriptions' => $state['subscriptions'], 'addresses' => $state['addresses'], 'targets' => $state['targets'], 'skipped' => $skipped, 'fixed' => $fixed];
+        return ['mode' => 'live', 'products' => $state['products'], 'variations' => $state['variations'], 'customers' => $state['customers'], 'orders' => $state['orders'], 'records' => $state['records'], 'subscriptions' => $state['subscriptions'], 'addresses' => $state['addresses'], 'located' => $state['located'], 'targets' => $state['targets'], 'skipped' => $skipped, 'fixed' => $fixed];
     }
 
     protected function remove(array $state, bool $dry_run): array
@@ -472,6 +472,8 @@ class ARMemberImport extends NativeImport
         if ($addresses && !$dry_run) {
             $kept = array_map('intval', Subscription::whereIn('id', array_map('intval', array_values((array) get_option($this->kept_option(), []))) ?: [0])->pluck('customer_id')->all());
             \FluentCart\App\Models\CustomerAddresses::whereIn('id', $addresses)->whereNotIn('customer_id', $kept ?: [0])->delete();
+            // A customer who was already in FluentCart stays: empty the location fields the switch filled on it.
+            ARMemberAddresses::unlocate((array) ($state['located'] ?? []), $kept);
         }
 
         return $removed;

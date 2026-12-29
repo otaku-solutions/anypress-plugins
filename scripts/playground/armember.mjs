@@ -335,10 +335,12 @@ await check('an editor can\'t run it', async () => {
 
 let report;
 await check('the switch brings ARMember\'s members across', async () => {
+    // Bob was already a FluentCart customer (no address on file) before the switch.
+    await php(`$u = get_user_by('email', 'bob@anypress.example'); \\FluentCart\\App\\Models\\Customer::create(['user_id' => $u->ID, 'email' => $u->user_email, 'first_name' => 'Bob', 'last_name' => 'Member', 'status' => 'active']); echo '[]';`);
     const res = await ability('switch-armember', {});
     report = res.data;
     expect(res.status === 200 && report.dry_run === false, short(res));
-    expect(row(report, 'products').added === 2 && row(report, 'customers').added === 5 && row(report, 'orders').added === 6 && row(report, 'subscriptions').added === 3, short(report.compare));
+    expect(row(report, 'products').added === 2 && row(report, 'customers').added === 4 && row(report, 'orders').added === 6 && row(report, 'subscriptions').added === 3, short(report.compare));
     expect(report.fixed.some((f) => f.startsWith('2 Stripe subscriptions came across')) && report.fixed.some((f) => f.startsWith('1 subscriptions members paid each period')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Charged automatically by PayPal') && f.includes('carol@anypress.example (Gold)') && !f.includes('frank')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Billed on a period FluentCart doesn\'t have') && f.includes('frank@anypress.example (Gold)')) && report.fixed.some((f) => f.startsWith('Keep ARMember on while') && f.includes('only its Stripe')), short(report.fixed));
@@ -474,13 +476,16 @@ await check('a Stripe renewal webhook is recorded by FluentCart on the moved sub
 await check('undo keeps the renewed subscription and takes out everything else the switch made', async () => {
     const dry = await wp('wp anypress armember switch --user=admin --undo --dry-run --format=json');
     // Kept: alice's subscription, her two paid orders and renewal, alice, and the Gold product (Lifetime Pass goes).
-    expect(dry.removed.kept === 1 && dry.removed.subscriptions === 2 && dry.removed.products === 1 && dry.removed.customers === 4, short(dry));
+    expect(dry.removed.kept === 1 && dry.removed.subscriptions === 2 && dry.removed.products === 1 && dry.removed.customers === 3, short(dry));
     const res = await ability('switch-armember', { undo: true });
     expect(res.status === 200 && res.data.undo, short(res));
     const now = await state();
-    expect(now.subscriptions.length === 1 && now.subscriptions[0].stripe === 'sub_test_alice' && now.customers.length === 1 && now.products.length === 1 && now.products[0].title === 'Gold', short(now));
+    expect(now.subscriptions.length === 1 && now.subscriptions[0].stripe === 'sub_test_alice' && now.customers.length === 2 && now.products.length === 1 && now.products[0].title === 'Gold', short(now));
     // Alice stays with her kept subscription, so her addresses stay; the others' go.
     expect(now.addresses.length === 2 && now.addresses.every((a) => a.email === 'alice@anypress.example'), short(now.addresses));
+    // Bob was a customer before the switch, so he stays, with the location the switch filled emptied again.
+    const place = Object.fromEntries(now.customers.map((c) => [c.email, c.place]));
+    expect(place['alice@anypress.example'] === 'Portland|OR|97201|US' && place['bob@anypress.example'] === '|||', short(place));
 });
 
 await check('the command runs it again without making the kept subscription, its product or its orders twice', async () => {
