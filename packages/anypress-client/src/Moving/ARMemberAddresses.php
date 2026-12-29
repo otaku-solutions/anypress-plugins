@@ -226,7 +226,7 @@ class ARMemberAddresses
      *
      * @return int[]
      */
-    public function give(int $customer, int $user_id): array
+    public function give(int $customer, int $user_id, array &$located = []): array
     {
         $address = $this->of($user_id);
         if (!$address) {
@@ -250,7 +250,69 @@ class ARMemberAddresses
             ]);
             $made[] = (int) $row->id;
         }
+        if ($made) {
+            $fill = self::locate($customer, $address);
+            if ($fill) {
+                $located[$customer] = $fill;
+            }
+        }
 
         return $made;
+    }
+
+    /**
+     * FluentCart's Customers list shows the customer's own country, state, city and postcode (columns on the customer,
+     * not its addresses), so fill the empty ones from the address the member came across with. Returns the fields
+     * filled, so undo can empty them again.
+     *
+     * @return array<string, string>
+     */
+    private static function locate(int $customer, array $address): array
+    {
+        $row = \FluentCart\App\Models\Customer::find($customer);
+        if (!$row) {
+            return [];
+        }
+        $fill = [];
+        foreach (['country', 'state', 'city', 'postcode'] as $field) {
+            if ((string) $row->{$field} === '' && (string) ($address[$field] ?? '') !== '') {
+                $fill[$field] = (string) $address[$field];
+            }
+        }
+        if ($fill) {
+            \FluentCart\App\Models\Customer::where('id', $customer)->update($fill);
+        }
+
+        return $fill;
+    }
+
+    /**
+     * Empties the location fields the switch filled on customers that stay after undo, where they still hold what the
+     * switch put there (a later edit stays).
+     *
+     * @param array<int|string, array<string, string>> $located
+     * @param int[] $kept Customers whose subscription undo kept, who keep their address.
+     */
+    public static function unlocate(array $located, array $kept): void
+    {
+        foreach ($located as $customer => $fill) {
+            $customer = (int) $customer;
+            if (in_array($customer, $kept, true)) {
+                continue;
+            }
+            $row = \FluentCart\App\Models\Customer::find($customer);
+            if (!$row) {
+                continue;
+            }
+            $clear = [];
+            foreach ((array) $fill as $field => $value) {
+                if (in_array($field, ['country', 'state', 'city', 'postcode'], true) && (string) $row->{$field} === (string) $value) {
+                    $clear[$field] = '';
+                }
+            }
+            if ($clear) {
+                \FluentCart\App\Models\Customer::where('id', $customer)->update($clear);
+            }
+        }
     }
 }

@@ -231,7 +231,7 @@ $pay = function ($id, $plan_id, $gateway, $type, $amount, $txn, $when, $status =
     return (int) $wpdb->insert_id;
 };
 $u = [];
-foreach (['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'gina', 'hal', 'zed'] as $login) { $u[$login] = $user($login); }
+foreach (['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'gina', 'hal', 'zed', 'jill', 'ken'] as $login) { $u[$login] = $user($login); }
 $goldRow = (array) $wpdb->get_row("SELECT * FROM {$p}arm_subscription_plans WHERE arm_subscription_plan_id = $gold");
 // Stripe auto-debit (ARMember Pro): the Stripe subscription id in arm_subscr_id, Stripe's details in arm_stripe.
 $member($u['alice'], $gold, ['arm_current_plan_detail' => $goldRow, 'arm_start_plan' => ${at(2026, 6, 1)}, 'arm_expire_plan' => '', 'arm_payment_mode' => 'auto_debit_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'stripe', 'arm_subscr_id' => 'sub_test_alice', 'arm_next_due_payment' => ${ALICE_NEXT}, 'arm_completed_recurring' => 3, 'arm_stripe' => ['transaction_id' => 'sub_test_alice', 'customer_id' => 'cus_test_alice']]);
@@ -256,6 +256,11 @@ $member($u['frank'], $gold, ['arm_start_plan' => ${at(2026, 10, 1)}, 'arm_paymen
 $member($u['gina'], $gold, ['arm_start_plan' => ${at(2026, 12, 1)}, 'arm_is_trial_plan' => 1, 'arm_trial_start' => ${at(2026, 12, 1)}, 'arm_trial_end' => ${GINA_TRIAL_END}, 'arm_payment_mode' => 'auto_debit_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'stripe', 'arm_subscr_id' => 'sub_test_gina', 'arm_next_due_payment' => ${GINA_TRIAL_END}, 'arm_stripe' => ['customer' => ['id' => 'cus_test_gina']]]);
 // Ran out.
 $member($u['hal'], $gold, ['arm_start_plan' => ${at(2025, 1, 1)}, 'arm_expire_plan' => ${at(2025, 6, 1)}, 'arm_payment_mode' => 'manual_subscription', 'arm_user_gateway' => 'paypal']);
+// Lapsed, though ARMember still lists the plan: suspended after a failed Stripe payment (ARMember moves the next due
+// date on and adds the plan to arm_user_suspended_plan_ids), and a plan the member pays each period, now overdue.
+$member($u['jill'], $gold, ['arm_start_plan' => ${at(2026, 2, 1)}, 'arm_payment_mode' => 'auto_debit_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'stripe', 'arm_subscr_id' => 'sub_test_jill', 'arm_next_due_payment' => ${ALICE_NEXT}]);
+update_user_meta($u['jill'], 'arm_user_suspended_plan_ids', [$gold]);
+$member($u['ken'], $gold, ['arm_start_plan' => ${at(2025, 9, 1)}, 'arm_payment_mode' => 'manual_subscription', 'arm_payment_cycle' => 0, 'arm_user_gateway' => 'paypal', 'arm_next_due_payment' => ${at(2026, 10, 1)}]);
 // Not paid.
 $pay($u['zed'], $gold, 'paypal', 'subscription', 20, 'PAYPAL-ZED', '2026-11-01 12:00:00', 'pending');
 update_option('arm_global_settings', ['general_settings' => ['paymentcurrency' => 'USD']]);
@@ -287,7 +292,7 @@ const state = () =>
         'products' => $products,
         'orders' => $orders,
         'subscriptions' => $subs,
-        'customers' => array_map(fn ($c) => ['email' => $c->email, 'name' => trim($c->first_name . ' ' . $c->last_name), 'user' => (int) $c->user_id], \\FluentCart\\App\\Models\\Customer::query()->orderBy('id')->get()->all()),
+        'customers' => array_map(fn ($c) => ['email' => $c->email, 'name' => trim($c->first_name . ' ' . $c->last_name), 'user' => (int) $c->user_id, 'place' => implode('|', [$c->city, $c->state, $c->postcode, $c->country])], \\FluentCart\\App\\Models\\Customer::query()->orderBy('id')->get()->all()),
         'addresses' => array_map(fn ($a) => ['email' => (string) (\\FluentCart\\App\\Models\\Customer::find($a->customer_id)->email ?? ''), 'type' => $a->type, 'primary' => (int) $a->is_primary, 'name' => $a->name, 'address_1' => $a->address_1, 'city' => $a->city, 'state' => $a->state, 'postcode' => $a->postcode, 'country' => $a->country], \\FluentCart\\App\\Models\\CustomerAddresses::query()->orderBy('id')->get()->all()),
         'mail' => (array) get_option('armember_test_mail', []),
         'stripe' => (array) get_option('stripe-calls', []),
@@ -330,10 +335,12 @@ await check('an editor can\'t run it', async () => {
 
 let report;
 await check('the switch brings ARMember\'s members across', async () => {
+    // Bob was already a FluentCart customer (no address on file) before the switch.
+    await php(`$u = get_user_by('email', 'bob@anypress.example'); \\FluentCart\\App\\Models\\Customer::create(['user_id' => $u->ID, 'email' => $u->user_email, 'first_name' => 'Bob', 'last_name' => 'Member', 'status' => 'active']); echo '[]';`);
     const res = await ability('switch-armember', {});
     report = res.data;
     expect(res.status === 200 && report.dry_run === false, short(res));
-    expect(row(report, 'products').added === 2 && row(report, 'customers').added === 5 && row(report, 'orders').added === 6 && row(report, 'subscriptions').added === 3, short(report.compare));
+    expect(row(report, 'products').added === 2 && row(report, 'customers').added === 4 && row(report, 'orders').added === 6 && row(report, 'subscriptions').added === 3, short(report.compare));
     expect(report.fixed.some((f) => f.startsWith('2 Stripe subscriptions came across')) && report.fixed.some((f) => f.startsWith('1 subscriptions members paid each period')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Charged automatically by PayPal') && f.includes('carol@anypress.example (Gold)') && !f.includes('frank')), short(report.fixed));
     expect(report.fixed.some((f) => f.startsWith('Billed on a period FluentCart doesn\'t have') && f.includes('frank@anypress.example (Gold)')) && report.fixed.some((f) => f.startsWith('Keep ARMember on while') && f.includes('only its Stripe')), short(report.fixed));
@@ -355,6 +362,15 @@ await check('members\' addresses come across from their ARMember profile fields 
     expect(bob.every((a) => a.address_1 === 'PO Box 9' && a.city === 'Salem' && a.state === 'OR' && a.postcode === '97301-1234' && a.country === 'US'), short(bob));
     // Erin has no address in her profile, so she gets none.
     expect(of('erin@anypress.example').length === 0, short(now.addresses));
+    // FluentCart's Customers list shows the customer's own city, state, postcode and country, so those are filled too.
+    const place = Object.fromEntries(now.customers.map((c) => [c.email, c.place]));
+    expect(place['alice@anypress.example'] === 'Portland|OR|97201|US' && place['bob@anypress.example'] === 'Salem|OR|97301-1234|US' && place['erin@anypress.example'] === '|||', short(place));
+});
+
+await check('plans that lapsed in ARMember, though it still lists them, aren\'t made subscriptions', async () => {
+    const now = await state();
+    expect(!now.subscriptions.some((s) => ['jill@anypress.example', 'ken@anypress.example'].includes(s.email)) && !now.customers.some((c) => ['jill@anypress.example', 'ken@anypress.example'].includes(c.email)), short({ subs: now.subscriptions.map((s) => s.email), customers: now.customers.map((c) => c.email) }));
+    expect(report.fixed.some((f) => f.startsWith('Lapsed in ARMember') && f.includes('jill@anypress.example (Gold)') && f.includes('ken@anypress.example (Gold)')), short(report.fixed));
 });
 
 let after;
@@ -460,13 +476,16 @@ await check('a Stripe renewal webhook is recorded by FluentCart on the moved sub
 await check('undo keeps the renewed subscription and takes out everything else the switch made', async () => {
     const dry = await wp('wp anypress armember switch --user=admin --undo --dry-run --format=json');
     // Kept: alice's subscription, her two paid orders and renewal, alice, and the Gold product (Lifetime Pass goes).
-    expect(dry.removed.kept === 1 && dry.removed.subscriptions === 2 && dry.removed.products === 1 && dry.removed.customers === 4, short(dry));
+    expect(dry.removed.kept === 1 && dry.removed.subscriptions === 2 && dry.removed.products === 1 && dry.removed.customers === 3, short(dry));
     const res = await ability('switch-armember', { undo: true });
     expect(res.status === 200 && res.data.undo, short(res));
     const now = await state();
-    expect(now.subscriptions.length === 1 && now.subscriptions[0].stripe === 'sub_test_alice' && now.customers.length === 1 && now.products.length === 1 && now.products[0].title === 'Gold', short(now));
+    expect(now.subscriptions.length === 1 && now.subscriptions[0].stripe === 'sub_test_alice' && now.customers.length === 2 && now.products.length === 1 && now.products[0].title === 'Gold', short(now));
     // Alice stays with her kept subscription, so her addresses stay; the others' go.
     expect(now.addresses.length === 2 && now.addresses.every((a) => a.email === 'alice@anypress.example'), short(now.addresses));
+    // Bob was a customer before the switch, so he stays, with the location the switch filled emptied again.
+    const place = Object.fromEntries(now.customers.map((c) => [c.email, c.place]));
+    expect(place['alice@anypress.example'] === 'Portland|OR|97201|US' && place['bob@anypress.example'] === '|||', short(place));
 });
 
 await check('the command runs it again without making the kept subscription, its product or its orders twice', async () => {

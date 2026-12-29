@@ -4,7 +4,7 @@ Tags: migration, fluentcrm, fluent forms, fluentcommunity, fluentbooking
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 1.18.0
+Stable tag: 1.19.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -64,6 +64,10 @@ No other switch sends anything off your site. The Skool switch reads only the CS
 2. One switch at a time: Check says what would come across and changes nothing, then Switch, then Undo if needed.
 
 == Changelog ==
+
+= 1.19.0 =
+* ARMember: FluentCart's Customers list now shows the city, state, postcode and country of members whose address came across (it showed "No billing address provided" though the customer's own page had the address).
+* ARMember: plans that lapsed in ARMember but are still listed on the member (suspended after a failed payment, overdue, or past their grace period) no longer become active FluentCart subscriptions. Their past payments still come across as orders, and the switch names them.
 
 = 1.18.0 =
 * ARMember: put a plan's members into a FluentCart product you made yourself instead of a new draft product, for example several ARMember plans into one product's variations. Make the product and its variations in FluentCart first; Check lists your ARMember plans and the FluentCart variations with their ids, and you enter plan id:variation id pairs. Members keep their own price, start date and next due date. A plan can go into a variation billed on the same period (or a one-time variation for a one-time plan), and Undo leaves your product in place.
