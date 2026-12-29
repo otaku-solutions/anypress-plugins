@@ -79,3 +79,17 @@ jobs:
       tag: ${{ inputs.tag }}
       dry-run: false
     secrets: inherit
+
+  pins:
+    # The store template pins AnyPress Client: a stable Client release moves that pin in anypress-api now, instead of
+    # at its next hourly Update pins.
+    name: Start pin updates
+    needs: release
+    if: startsWith(inputs.tag, 'anypress-client-v') && !contains(inputs.tag, '-beta')
+    permissions: {}
+    uses: otaku-solutions/anypress-api/.github/workflows/start-pin-updates.yml@main
+    with:
+      repositories: anypress-api
+      client-id: ${{ vars.PINS_APP_CLIENT_ID }}
+    secrets:
+      PINS_APP_PRIVATE_KEY: ${{ secrets.PINS_APP_PRIVATE_KEY }}
