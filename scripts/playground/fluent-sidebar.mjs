@@ -77,7 +77,8 @@ for (const [label, width, height] of [['desktop', 1440, 900], ['phone', 390, 844
     const hrefs = await sectionLinks.evaluateAll((as) => as.map((a) => a.getAttribute('href') || ''));
     check(hrefs.some((h) => h.includes('page=anypress-download-site')), `${label}: AnyPress links to Download my site`);
     await page.screenshot({ path: `${OUT}/${label}-your-plan.png`, fullPage: label === 'desktop' });
-    await page.goto(`${base}/wp-admin/tools.php?page=anypress-download-site`, { waitUntil: 'networkidle' });
+    const downloadHref = hrefs.find((h) => h.includes('page=anypress-download-site'));
+    await page.goto(new URL(downloadHref || '/wp-admin/tools.php?page=anypress-download-site', `${base}/wp-admin/`).href, { waitUntil: 'networkidle' });
     const heading = await page.locator('h1').allInnerTexts();
     check(heading.some((t) => /download my site/i.test(t)), `${label}: Download my site still opens from the sidebar's link (${heading.join(', ')})`);
     await page.screenshot({ path: `${OUT}/${label}-download.png` });
