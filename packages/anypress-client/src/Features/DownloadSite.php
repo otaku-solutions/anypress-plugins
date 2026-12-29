@@ -22,12 +22,18 @@ class DownloadSite
     public function __construct(?callable $post = null)
     {
         $this->post = $post ?? 'wp_remote_post';
-        if (!PluginBootstrap::is_store() || SignedRequest::key() === '') {
+        if (!self::available()) {
             return;
         }
         add_action('admin_menu', [$this, 'add_page']);
         add_action('admin_post_' . self::ACTION, [$this, 'start']);
         add_action('admin_enqueue_scripts', [$this, 'scripts']);
+    }
+
+    /** Whether this website has the page: a store with its site key, which signs the requests for a copy. */
+    public static function available(): bool
+    {
+        return PluginBootstrap::is_store() && SignedRequest::key() !== '';
     }
 
     public function add_page(): void
