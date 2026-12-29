@@ -15,6 +15,25 @@ class LaunchCheckTest extends TestCase
         $this->assertSame([], LaunchCheck::form_ids_in('<!-- wp:paragraph --><p>fluentform</p>'));
     }
 
+    public function test_keeps_the_query_of_plain_permalinks(): void
+    {
+        Functions\when('wp_parse_url')->alias(fn ($url, $part) => parse_url($url, $part));
+        $this->assertSame('/?page_id=11', LaunchCheck::relative_path('https://example.org/?page_id=11', ''));
+        $this->assertSame('/about/', LaunchCheck::relative_path('https://example.org/shop/about/', '/shop'));
+        $this->assertSame('/', LaunchCheck::relative_path('https://example.org/', ''));
+        $this->assertNull(LaunchCheck::relative_path('https://example.org/other/', '/shop'));
+    }
+
+    public function test_tests_a_crm_link_only_when_it_takes_the_test_address(): void
+    {
+        $data = ['email' => 'test@launch-check.invalid', 'names' => ['first_name' => 'Test']];
+        $this->assertTrue(LaunchCheck::crm_email_is_test('{inputs.email}', $data, 'test@launch-check.invalid'));
+        $this->assertFalse(LaunchCheck::crm_email_is_test('owner@example.org', $data, 'test@launch-check.invalid'));
+        $this->assertFalse(LaunchCheck::crm_email_is_test('{user.user_email}', $data, 'test@launch-check.invalid'));
+        $this->assertFalse(LaunchCheck::crm_email_is_test('{inputs.names.first_name}', $data, 'test@launch-check.invalid'));
+        $this->assertFalse(LaunchCheck::crm_email_is_test('{inputs.missing}', $data, 'test@launch-check.invalid'));
+    }
+
     public function test_fills_required_fields_email_and_name_parts(): void
     {
         Functions\when('wp_generate_password')->justReturn('abcdefgh');

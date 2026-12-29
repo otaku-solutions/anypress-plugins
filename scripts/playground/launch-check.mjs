@@ -3,7 +3,7 @@
 // with double opt-in, a newsletter form without a link, a form that needs a file, a form only on a draft page), then
 // the API's two signed calls. Each placed form takes a test entry; the linked one reaches FluentCRM; the test entries
 // and contacts are gone afterwards; no email goes out while the forms are tested (not the admin notification, not the
-// double opt-in) and nothing reaches the form's webhook; the owner gets one email from the website with the whole list.
+// double opt-in) and the form's Slack link (Fluent Forms' free integration, as an outside service) isn't called; the owner gets one email from the website with the whole list.
 //
 //   npm run launch-check     # results in the console
 //
@@ -12,7 +12,6 @@
 // are the store template's pinned versions.
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,13 +35,14 @@ const SITE_KEY = randomBytes(24).toString('hex');
 const pins = Object.fromEntries([...readFileSync(resolve(TEMPLATE, 'build.sh'), 'utf8').matchAll(/^(fluentform|fluent-crm) (\S+) [0-9a-f]{64}$/gm)].map((m) => [m[1], m[2]]));
 if (!pins.fluentform || !pins['fluent-crm']) throw new Error('Fluent Forms and FluentCRM pins not found in the store template build.sh');
 
-// A webhook receiver: the form's webhook link must not be called by a test entry.
-const hooks = [];
-const receiver = createServer((req, res) => {
-    hooks.push(req.url);
-    res.end('{}');
-}).listen(0);
-const hookUrl = `http://127.0.0.1:${receiver.address().port}/hook`;
+// The form's Slack link stands in for every outside service: each time Fluent Forms calls it is counted, and the request
+// to Slack is answered here, so nothing leaves Playground.
+const slackCounter = `<?php
+add_filter('fluentform/notifying_async_slack', '__return_false');
+add_action('fluentform/integration_notify_slack', function () { update_option('launch_test_slack_calls', (int) get_option('launch_test_slack_calls', 0) + 1); }, 1);
+add_filter('pre_http_request', fn ($pre, $args, $url) => strpos($url, 'https://hooks.slack.com/') === 0 ? ['headers' => [], 'body' => 'ok', 'response' => ['code' => 200, 'message' => 'OK'], 'cookies' => []] : $pre, 10, 3);
+`;
+const slackCalls = () => php(`echo json_encode((int) get_option('launch_test_slack_calls', 0));`);
 
 const cli = await runCLI({
     command: 'server',
@@ -60,6 +60,7 @@ const cli = await runCLI({
             { step: 'installPlugin', pluginData: { resource: 'url', url: `https://downloads.wordpress.org/plugin/fluent-crm.${pins['fluent-crm']}.zip` }, options: { activate: true } },
             { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
             { step: 'writeFile', path: '/wordpress/wp-content/plugins/anypress-client-data/roles.json', data: readFileSync(resolve(TEMPLATE, 'roles.json'), 'utf8') },
+            { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/launch-test-slack.php', data: slackCounter },
             { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-anypress-store-env.php', data: `<?php putenv('ANYPRESS_IS_TENANT=true'); putenv('ANYPRESS_SITE_KEY=${SITE_KEY}'); define('ANYPRESS_TENANT_ROLES', '${SITE_TYPE}');\n` },
             { step: 'activatePlugin', pluginPath: 'anypress-client/anypress-client.php' },
             { step: 'setSiteOptions', options: { blogname: 'Launch Test Studio', permalink_structure: '/%postname%/', admin_email: 'owner@launch.example' } },
@@ -119,15 +120,16 @@ const forms = await php(`
     $newsletter = $make('newsletter_form');
     $upload = $make('basic_contact_form');
     $draft = $make('newsletter_form');
-    // The contact form: linked to FluentCRM with double opt-in, its admin notification on, and a webhook.
+    // The contact form: linked to FluentCRM with double opt-in, its admin notification on, and a Slack link.
     \\FluentForm\\App\\Models\\FormMeta::create(['form_id' => $contact, 'meta_key' => 'fluentcrm_feeds', 'value' => wp_json_encode([
         'name' => 'FluentCRM', 'full_name' => '{inputs.names}', 'email' => '{inputs.email}', 'list_id' => '', 'tag_ids' => [], 'tag_ids_selection_type' => 'simple',
         'skip_if_exists' => false, 'double_opt_in' => true, 'force_subscribe' => false, 'other_fields' => [], 'conditionals' => ['conditions' => [], 'status' => false, 'type' => 'all'], 'enabled' => true,
     ])]);
     $n = \\FluentForm\\App\\Models\\FormMeta::where('form_id', $contact)->where('meta_key', 'notifications')->first();
     $settings = json_decode($n->value, true); $settings['enabled'] = true; $settings['sendTo']['email'] = 'owner@launch.example'; $n->value = wp_json_encode($settings); $n->save();
-    \\FluentForm\\App\\Models\\FormMeta::create(['form_id' => $contact, 'meta_key' => 'fluentform_webhook_feed', 'value' => wp_json_encode([
-        'name' => 'Hook', 'request_url' => '${hookUrl}', 'request_method' => 'POST', 'request_format' => 'JSON', 'request_body' => 'all_fields', 'enabled' => true,
+    update_option('fluentform_global_modules_status', array_merge((array) get_option('fluentform_global_modules_status', []), ['slack' => 'yes']));
+    \\FluentForm\\App\\Models\\FormMeta::create(['form_id' => $contact, 'meta_key' => 'slack', 'value' => wp_json_encode([
+        'name' => 'Slack', 'webhook' => 'https://hooks.slack.com/services/T0/B0/launch', 'textTitle' => 'New entry', 'fields' => [], 'enabled' => true,
         'conditionals' => ['conditions' => [], 'status' => false, 'type' => 'all'],
     ])]);
     // The upload form: a required file field added to the contact template.
@@ -181,12 +183,12 @@ await check('one email, to the owner, with every item; none for the test entries
     expect(['Passed: Secure address.', 'Needs a look: Form:', 'Passed: Email from your website.'].every((s) => mail[0].text.includes(s)), mail[0].text);
 });
 
-await check('the test entries and contacts are gone and nothing reached the webhook', async () => {
+await check('the test entries and contacts are gone and the Slack link wasn\'t called', async () => {
     const after = await counts();
     expect(after.entries === before.entries && after.contacts === before.contacts, `before ${short(before)} after ${short(after)}`);
     expect(after.scheduled === before.scheduled, `scheduled actions left: ${short(after)}`);
-    await new Promise((r) => setTimeout(r, 500));
-    expect(hooks.length === 0, `webhook called: ${short(hooks)}`);
+    const calls = await slackCalls();
+    expect(calls === 0, `Slack link called ${calls} times by the test entries`);
 });
 
 await check('a real visitor afterwards still gets the form\'s emails (the test switched nothing off for good)', async () => {
@@ -201,6 +203,9 @@ await check('a real visitor afterwards still gets the form\'s emails (the test s
     expect(Object.keys(res.types).includes('notifications'), `notification types still cut: ${short(res.types)}`);
     const mail = await listEmails(php);
     expect(mail.some((m) => m.to.includes('owner@launch.example')), `no admin notification for a real entry: ${short(mail.map((m) => [m.to, m.subject]))}`);
+    // The Slack link works for real entries, so its silence during the test above was the launch check's doing.
+    const calls = await slackCalls();
+    expect(calls === 1, `Slack link called ${calls} times for a real entry`);
 });
 
 await check('run again from the card: no email', async () => {
@@ -219,7 +224,6 @@ await check('unsigned calls are turned away', async () => {
 const log = await php(`echo json_encode(file_exists(WP_CONTENT_DIR . '/debug.log') ? implode("\\n", array_slice(array_filter(explode("\\n", file_get_contents(WP_CONTENT_DIR . '/debug.log')), fn ($l) => stripos($l, 'fatal') !== false), -5)) : '');`);
 if (log) console.log(`debug.log:\n${log}`);
 
-receiver.close();
 await cli[Symbol.asyncDispose]?.();
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed} of ${results.length} checks passed`);

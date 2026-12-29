@@ -41,13 +41,31 @@ class LaunchCheck
             'lang' => '',
         ]);
         foreach ($ids as $id) {
-            $path = (string) wp_parse_url((string) get_permalink($id), PHP_URL_PATH);
-            if ($path !== '' && ($home === '' || strpos($path, $home) === 0)) {
-                $paths[] = '/' . ltrim(substr($path, strlen($home)), '/');
+            $path = self::relative_path((string) get_permalink($id), $home);
+            if ($path !== null) {
+                $paths[] = $path;
             }
         }
 
         return array_values(array_unique($paths));
+    }
+
+    /**
+     * A page's address below the home path (`$home`, no trailing slash), with its query kept so plain permalinks such
+     * as `/?page_id=11` stay apart, or null when it isn't on this website.
+     */
+    public static function relative_path(string $url, string $home): ?string
+    {
+        $path = (string) wp_parse_url($url, PHP_URL_PATH);
+        $query = (string) wp_parse_url($url, PHP_URL_QUERY);
+        if ($path === '' && $query === '') {
+            return null;
+        }
+        if ($home !== '' && strpos($path, $home) !== 0) {
+            return null;
+        }
+
+        return '/' . ltrim(substr($path, strlen($home)), '/') . ($query !== '' ? '?' . $query : '');
     }
 
     /**
@@ -248,20 +266,42 @@ class LaunchCheck
         $ref = $value;
     }
 
-    /** Whether the form adds contacts to FluentCRM: a FluentCRM link (feed) that is switched on. */
-    private static function sends_to_crm(int $form_id): bool
+    /** The Email Address setting of each FluentCRM link (feed) on the form that is switched on. */
+    private static function crm_emails(int $form_id): array
     {
         if (!function_exists('FluentCrmApi')) {
-            return false;
+            return [];
         }
+        $emails = [];
         foreach (FormMeta::where('form_id', $form_id)->where('meta_key', 'fluentcrm_feeds')->get() as $feed) {
             $settings = json_decode((string) $feed->value, true);
             if (is_array($settings) && !empty($settings['enabled']) && $settings['enabled'] !== 'false') {
-                return true;
+                $emails[] = (string) ($settings['email'] ?? '');
             }
         }
 
-        return false;
+        return $emails;
+    }
+
+    /**
+     * Whether a FluentCRM link's Email Address setting takes the test address: a form field (`{inputs.email}`) that
+     * the test entry filled in with it. Anything else (a fixed address, the signed-in user's) could reach a real
+     * contact, so that form isn't tested.
+     */
+    public static function crm_email_is_test(string $setting, array $data, string $email): bool
+    {
+        if (!preg_match('/^\{inputs\.([^}]+)\}$/', trim($setting), $m)) {
+            return false;
+        }
+        $value = $data;
+        foreach (explode('.', $m[1]) as $key) {
+            if (!is_array($value) || !array_key_exists($key, $value)) {
+                return false;
+            }
+            $value = $value[$key];
+        }
+
+        return $value === $email;
     }
 
     /** Submits one test entry through Fluent Forms itself, checks where it went, and takes it out again. */
@@ -277,7 +317,13 @@ class LaunchCheck
         if (is_string($data)) {
             return self::item($id, $title, 'warn', sprintf('Not tested: it needs %s. Fill it in once yourself on your website.', $data));
         }
-        $crm = self::sends_to_crm((int) $form->id);
+        $crm_emails = self::crm_emails((int) $form->id);
+        foreach ($crm_emails as $setting) {
+            if (!self::crm_email_is_test($setting, $data, $email)) {
+                return self::item($id, $title, 'warn', 'Not tested: its FluentCRM link takes the email address from somewhere other than the form\'s email field, so a test could change a real contact. Fill it in once yourself and check the contact in FluentCRM.');
+            }
+        }
+        $crm = $crm_emails !== [];
 
         $off = self::quiet();
         $insert_id = 0;

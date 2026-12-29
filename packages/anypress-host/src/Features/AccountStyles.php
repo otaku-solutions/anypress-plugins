@@ -87,6 +87,7 @@ class AccountStyles
 .anypress-launch-list .is-fail .anypress-launch-label{color:#c8264d;background:rgba(200,38,77,.1)}
 .anypress-launch-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid rgba(0,0,0,.08);background:#fbfaf8}
 .anypress-launch-foot p{margin:0;font-size:.85em;color:#5f5a55}
+.anypress-launch-foot p.is-error{color:#b42318}
 .anypress-launch-foot form{margin:0}
 .anypress-launch-wait{margin:0;padding:12px 16px;font-size:.92em;color:#5f5a55}
 .anypress-acct-panel>summary::before{content:"+";display:inline-grid;place-items:center;width:22px;height:22px;border:1.5px solid currentColor;border-radius:999px;font-weight:700;line-height:1}

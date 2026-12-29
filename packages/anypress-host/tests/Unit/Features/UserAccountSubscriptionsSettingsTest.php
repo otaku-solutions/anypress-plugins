@@ -536,6 +536,23 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
         $this->assertStringContainsString('Checking again. The result shows here within ten minutes.', $html);
     }
 
+    public function test_check_again_says_so_when_the_api_turns_it_down(): void
+    {
+        $_POST = ['launch_recheck' => '1', 'anypress_domain_nonce' => 'good'];
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup(['pointsHere' => true]));
+        $this->api->expects('recheck_launch')->andThrow(new \Exception('Failed: 503 - down'));
+        $this->api->allows('get_launch_check')->andReturn($this->launchCheck([
+            ['id' => 'https', 'title' => 'Secure address (https)', 'status' => 'pass', 'detail' => ''],
+        ]));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('<details class="anypress-acct-panel" open>', $html);
+        $this->assertStringContainsString('<p class="is-error" role="alert">The check could not start again. Try again in a minute.</p>', $html);
+        $this->assertStringNotContainsString('Checking again.', $html);
+    }
+
     public function test_check_again_needs_the_nonce_and_the_owner(): void
     {
         $this->api->shouldNotReceive('recheck_launch');

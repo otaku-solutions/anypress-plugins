@@ -24,6 +24,8 @@ class UserAccountSubscriptionsSettings
     private string $mail_error = '';
     /** Whether the customer just asked for the launch check to run again on this card. */
     private bool $launch_rechecked = false;
+    /** Whether the customer pressed "Check again" and the API turned it down or couldn't be reached. */
+    private bool $launch_recheck_failed = false;
     private WebsiteInvite $invite;
 
     public function __construct(ProvisioningApi $provisioningApi, ?ConfigService $config = null)
@@ -55,7 +57,7 @@ class UserAccountSubscriptionsSettings
         $nonce_field = wp_nonce_field(self::DOMAIN_NONCE_ACTION . $subscription_id, self::DOMAIN_NONCE_FIELD, true, false);
 
         AccountStyles::print_once();
-        echo '<details class="anypress-acct-panel"' . ($this->domain_error !== '' || $this->checked_domain !== '' || $this->launch_rechecked ? ' open' : '') . '>';
+        echo '<details class="anypress-acct-panel"' . ($this->domain_error !== '' || $this->checked_domain !== '' || $this->launch_rechecked || $this->launch_recheck_failed ? ' open' : '') . '>';
         echo '<summary>' . esc_html__('Use your own domain', 'anypress-host') . ($current !== '' ? ' <small>' . esc_html(sprintf(
             /* translators: %s: the website's current address */
             __('Now: %s', 'anypress-host'),
@@ -410,7 +412,9 @@ class UserAccountSubscriptionsSettings
                 . '</li>';
         }
         echo '</ul>';
-        echo '<div class="anypress-launch-foot"><p>' . esc_html__('Fixed something? Run the check again; no email is sent.', 'anypress-host') . '</p>'
+        echo '<div class="anypress-launch-foot">' . ($this->launch_recheck_failed
+                ? '<p class="is-error" role="alert">' . esc_html__('The check could not start again. Try again in a minute.', 'anypress-host') . '</p>'
+                : '<p>' . esc_html__('Fixed something? Run the check again; no email is sent.', 'anypress-host') . '</p>')
             . '<form method="post" action="">'
             . $nonce_field // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() markup.
             . '<button class="button anypress-acct-btn fct-btn fct-btn-secondary" type="submit" name="launch_recheck" value="1">' . esc_html__('Check again', 'anypress-host') . '</button>'
@@ -421,6 +425,7 @@ class UserAccountSubscriptionsSettings
     public function handle_launch_recheck($subscription_id): void
     {
         $this->launch_rechecked = false;
+        $this->launch_recheck_failed = false;
         if (!isset($_POST['launch_recheck'])) {
             return;
         }
@@ -434,6 +439,7 @@ class UserAccountSubscriptionsSettings
             return;
         }
         $this->launch_rechecked = $this->website_settings->recheck_launch($subscription_id);
+        $this->launch_recheck_failed = !$this->launch_rechecked;
     }
 
     /**
