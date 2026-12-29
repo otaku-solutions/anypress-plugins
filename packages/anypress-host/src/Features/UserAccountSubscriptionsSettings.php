@@ -22,6 +22,10 @@ class UserAccountSubscriptionsSettings
     /** The domain the customer last checked or tried to use on this page, to show what it needs. */
     private string $checked_domain = '';
     private string $mail_error = '';
+    /** Whether the customer just asked for the launch check to run again on this card. */
+    private bool $launch_rechecked = false;
+    /** Whether the customer pressed "Check again" and the API turned it down or couldn't be reached. */
+    private bool $launch_recheck_failed = false;
     private WebsiteInvite $invite;
 
     public function __construct(ProvisioningApi $provisioningApi, ?ConfigService $config = null)
@@ -44,6 +48,7 @@ class UserAccountSubscriptionsSettings
         }
 
         $this->handle_update_subscription_domain($subscription_id);
+        $this->handle_launch_recheck($subscription_id);
         $commerce = Commerce::require_adapter();
         $domain_name = $commerce->get_subscription_meta($subscription_id, Tenant::DOMAIN_NAME_META);
         $base_domain_name = $commerce->get_subscription_meta($subscription_id, Tenant::BASE_DOMAIN_NAME_META);
@@ -52,7 +57,7 @@ class UserAccountSubscriptionsSettings
         $nonce_field = wp_nonce_field(self::DOMAIN_NONCE_ACTION . $subscription_id, self::DOMAIN_NONCE_FIELD, true, false);
 
         AccountStyles::print_once();
-        echo '<details class="anypress-acct-panel"' . ($this->domain_error !== '' || $this->checked_domain !== '' ? ' open' : '') . '>';
+        echo '<details class="anypress-acct-panel"' . ($this->domain_error !== '' || $this->checked_domain !== '' || $this->launch_rechecked || $this->launch_recheck_failed ? ' open' : '') . '>';
         echo '<summary>' . esc_html__('Use your own domain', 'anypress-host') . ($current !== '' ? ' <small>' . esc_html(sprintf(
             /* translators: %s: the website's current address */
             __('Now: %s', 'anypress-host'),
@@ -75,6 +80,9 @@ class UserAccountSubscriptionsSettings
 
         if ($setup !== null) {
             $this->render_domain_setup($setup, $setup['domain'] === $custom_domain);
+            if ($setup['points_here'] && $setup['domain'] === $custom_domain) {
+                $this->render_launch_check($subscription_id, $nonce_field);
+            }
         } else {
             $has_records = $this->config->get_dns_a_records() || $this->config->get_dns_cname_target() !== '';
             if ($has_records) {
@@ -340,6 +348,98 @@ class UserAccountSubscriptionsSettings
                 $this->checked_domain = $domain;
             }
         }
+    }
+
+    /**
+     * The launch check of the website's own domain, run once it points here: each item passed, to look at, or to
+     * fix, with what to do, and a button to run it again. Shows nothing when the API can't say.
+     */
+    public function render_launch_check($subscription_id, string $nonce_field): void
+    {
+        $check = $this->website_settings->launch_check($subscription_id);
+        if ($check === null) {
+            return;
+        }
+
+        echo '<section class="anypress-launch"><div class="anypress-launch-head"><div><h4>' . esc_html__('Launch check', 'anypress-host') . '</h4>';
+        if ($this->launch_rechecked || !$check['done']) {
+            echo '</div><span class="anypress-acct-status is-busy"><i></i>' . esc_html__('Checking', 'anypress-host') . '</span></div>'
+                . '<p class="anypress-launch-wait">' . esc_html($this->launch_rechecked
+                    ? __('Checking again. The result shows here within ten minutes.', 'anypress-host')
+                    : __('We test your forms, emails and pages once your domain points here. The result shows here within ten minutes, and we email it to you.', 'anypress-host')) . '</p></section>';
+            return;
+        }
+
+        $to_fix = count(array_filter($check['items'], fn ($item) => $item['status'] === 'fail'));
+        $to_look = count(array_filter($check['items'], fn ($item) => $item['status'] === 'warn'));
+        $checked = $check['checked_at'] !== null ? strtotime($check['checked_at']) : false;
+        if ($checked) {
+            echo '<p>' . esc_html(sprintf(
+                /* translators: %s: date and time the check ran */
+                __('Checked %s', 'anypress-host'),
+                wp_date(get_option('date_format') . ' ' . get_option('time_format'), $checked)
+            )) . '</p>';
+        }
+        echo '</div>';
+        if ($to_fix > 0) {
+            /* translators: %d: how many checks failed */
+            echo '<span class="anypress-acct-status is-attention"><i></i>' . esc_html(sprintf(_n('%d to fix', '%d to fix', $to_fix, 'anypress-host'), $to_fix)) . '</span>';
+        } elseif ($to_look > 0) {
+            /* translators: %d: how many checks need a look */
+            echo '<span class="anypress-acct-status is-busy"><i></i>' . esc_html(sprintf(_n('%d to look at', '%d to look at', $to_look, 'anypress-host'), $to_look)) . '</span>';
+        } else {
+            echo '<span class="anypress-acct-status is-ready"><i></i>' . esc_html__('All passed', 'anypress-host') . '</span>';
+        }
+        echo '</div>';
+
+        // What to fix first, then what to look at, then what passed.
+        $order = ['fail' => 0, 'warn' => 1, 'pass' => 2];
+        $items = $check['items'];
+        usort($items, fn ($a, $b) => $order[$a['status']] <=> $order[$b['status']]);
+        $marks = [
+            'pass' => ['&#10003;', __('Passed', 'anypress-host')],
+            'warn' => ['!', __('Look', 'anypress-host')],
+            'fail' => ['&#10005;', __('Fix', 'anypress-host')],
+        ];
+        echo '<ul class="anypress-launch-list">';
+        foreach ($items as $item) {
+            [$icon, $label] = $marks[$item['status']];
+            echo '<li class="is-' . esc_attr($item['status']) . '">'
+                . '<span class="anypress-launch-icon" aria-hidden="true">' . $icon . '</span>' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed entity above.
+                . '<span class="anypress-launch-title">' . esc_html($item['title']) . '</span>'
+                . '<span class="anypress-launch-label">' . esc_html($label) . '</span>'
+                . ($item['detail'] !== '' ? '<p class="anypress-launch-detail">' . esc_html($item['detail']) . '</p>' : '')
+                . '</li>';
+        }
+        echo '</ul>';
+        echo '<div class="anypress-launch-foot">' . ($this->launch_recheck_failed
+                ? '<p class="is-error" role="alert">' . esc_html__('The check could not start again. Try again in a minute.', 'anypress-host') . '</p>'
+                : '<p>' . esc_html__('Fixed something? Run the check again; no email is sent.', 'anypress-host') . '</p>')
+            . '<form method="post" action="">'
+            . $nonce_field // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_nonce_field() markup.
+            . '<button class="button anypress-acct-btn fct-btn fct-btn-secondary" type="submit" name="launch_recheck" value="1">' . esc_html__('Check again', 'anypress-host') . '</button>'
+            . '</form></div></section>';
+    }
+
+    /** "Check again" on the launch check; only the website's owner, from this card's form, may. */
+    public function handle_launch_recheck($subscription_id): void
+    {
+        $this->launch_rechecked = false;
+        $this->launch_recheck_failed = false;
+        if (!isset($_POST['launch_recheck'])) {
+            return;
+        }
+        $nonce = isset($_POST[self::DOMAIN_NONCE_FIELD]) ? sanitize_text_field(wp_unslash($_POST[self::DOMAIN_NONCE_FIELD])) : '';
+        if (!wp_verify_nonce($nonce, self::DOMAIN_NONCE_ACTION . $subscription_id)) {
+            return;
+        }
+        $commerce = Commerce::adapter();
+        $owner_id = $commerce === null ? 0 : $commerce->get_customer_id($subscription_id);
+        if ($owner_id === 0 || $owner_id !== get_current_user_id()) {
+            return;
+        }
+        $this->launch_rechecked = $this->website_settings->recheck_launch($subscription_id);
+        $this->launch_recheck_failed = !$this->launch_rechecked;
     }
 
     /**

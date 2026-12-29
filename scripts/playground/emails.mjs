@@ -60,7 +60,8 @@ add_filter('pre_wp_mail', function ($short, $atts) {
  * parsed from JSON (each test has its own helper).
  */
 export async function listEmails(php) {
-    const out = await php(`$lines = is_readable('${INBOX}') ? file('${INBOX}', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [];
+    // After clearEmails, Playground can still say the inbox is readable while file() finds nothing: an empty inbox either way.
+    const out = await php(`$lines = (is_readable('${INBOX}') ? file('${INBOX}', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : []) ?: [];
         echo wp_json_encode(array_map(fn ($line) => json_decode($line, true), $lines));`);
     return typeof out === 'string' ? JSON.parse(out) : out;
 }

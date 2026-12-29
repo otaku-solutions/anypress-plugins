@@ -68,6 +68,28 @@ class AccountStyles
 .anypress-acct-panel+.anypress-acct-panel{margin-top:0}
 .anypress-acct-panel>summary{cursor:pointer;list-style:none;padding:14px 0;font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .anypress-acct-panel>summary::-webkit-details-marker{display:none}
+.anypress-launch{margin:4px 0 18px;border:1px solid rgba(0,0,0,.12);border-radius:12px;overflow:hidden;background:#fff}
+.anypress-launch-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;background:#f7f5f2;border-bottom:1px solid rgba(0,0,0,.08)}
+.anypress-launch-head h4{margin:0;font-size:16px;font-weight:700;font-family:inherit;line-height:1.3}
+.anypress-launch-head p{margin:2px 0 0;font-size:.85em;color:#5f5a55}
+.anypress-launch-list{list-style:none;margin:0;padding:0}
+.anypress-launch-list li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:4px 12px;align-items:start;margin:0;padding:12px 16px;border-top:1px solid rgba(0,0,0,.08)}
+.anypress-launch-list li:first-child{border-top:0}
+.anypress-launch-icon{width:22px;height:22px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;line-height:1;color:#fff;margin-top:1px}
+.anypress-launch-list .is-pass .anypress-launch-icon{background:#17703d}
+.anypress-launch-list .is-warn .anypress-launch-icon{background:#e59a00}
+.anypress-launch-list .is-fail .anypress-launch-icon{background:#c8264d}
+.anypress-launch-title{font-weight:600;line-height:1.4}
+.anypress-launch-detail{grid-column:2/-1;margin:0;font-size:.9em;line-height:1.5;color:#5f5a55;overflow-wrap:anywhere}
+.anypress-launch-label{font-size:.8em;font-weight:700;letter-spacing:.02em;text-transform:uppercase;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.anypress-launch-list .is-pass .anypress-launch-label{color:#17703d;background:rgba(23,112,61,.1)}
+.anypress-launch-list .is-warn .anypress-launch-label{color:#8a5a00;background:rgba(229,154,0,.14)}
+.anypress-launch-list .is-fail .anypress-launch-label{color:#c8264d;background:rgba(200,38,77,.1)}
+.anypress-launch-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid rgba(0,0,0,.08);background:#fbfaf8}
+.anypress-launch-foot p{margin:0;font-size:.85em;color:#5f5a55}
+.anypress-launch-foot p.is-error{color:#b42318}
+.anypress-launch-foot form{margin:0}
+.anypress-launch-wait{margin:0;padding:12px 16px;font-size:.92em;color:#5f5a55}
 .anypress-acct-panel>summary::before{content:"+";display:inline-grid;place-items:center;width:22px;height:22px;border:1.5px solid currentColor;border-radius:999px;font-weight:700;line-height:1}
 .anypress-acct-panel[open]>summary::before{content:"\2013"}
 .anypress-acct-panel>summary small{font-weight:400;opacity:.7;overflow-wrap:anywhere}

@@ -1324,3 +1324,46 @@ jobs:
         env:
           ANYPRESS_API_DIR: ${{ github.workspace }}/anypress-api
         run: npm run back-office
+
+  launch-check:
+    # AnyPress Client's launch check (scripts/playground/launch-check.mjs) on a website store: each placed form gets a
+    # test entry with its emails and outside services held, FluentCRM is checked, the test data is removed, one email goes out.
+    name: anypress-client launch check on WordPress Playground (website)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Checkout the store template
+        uses: actions/checkout@v7
+        with:
+          repository: otaku-solutions/anypress-api
+          path: anypress-api
+          sparse-checkout: |
+            templates/anypress-store/roles.json
+            templates/anypress-store/build.sh
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground
+        working-directory: scripts/playground
+        run: npm ci
+      - name: Launch check test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/anypress-api
+        run: npm run launch-check
