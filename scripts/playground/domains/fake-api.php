@@ -40,6 +40,23 @@ add_filter('pre_http_request', function ($pre, $args, $url) {
         }
         // nomail@anypress.example gets a login, but the website could not send the email.
         $body = ['id' => 7, 'login' => 'ana', 'name' => $sent['name'] ?? '', 'email' => $sent['email'] ?? '', 'role' => $sent['role'] ?? '', 'emailed' => ($sent['email'] ?? '') !== 'nomail@anypress.example'];
+    } elseif ($path === '/v1/tenants/launch-check') {
+        // The launch check of ready.example: run, one form to fix; "Check again" starts it over.
+        $again = ($args['method'] ?? 'GET') === 'POST' || get_option('fake_launch_again');
+        if (($args['method'] ?? 'GET') === 'POST') {
+            update_option('fake_launch_again', 1, false);
+        }
+        $body = ['launchCheck' => [
+            'domainName' => 'ready.example',
+            'status' => $again ? 'waiting' : 'done',
+            'checkedAt' => $again ? null : '2026-12-29T20:00:00.000Z',
+            'items' => $again ? [] : [
+                ['id' => 'https', 'title' => 'Secure address (https)', 'status' => 'pass', 'detail' => 'https://ready.example/ opens with a valid certificate.'],
+                ['id' => 'form-3', 'title' => 'Form: Contact', 'status' => 'fail', 'detail' => 'The test entry was saved but no FluentCRM contact was made. Check the form\'s FluentCRM feed.'],
+                ['id' => 'email', 'title' => 'Email from your website', 'status' => 'pass', 'detail' => 'This email is the test.'],
+            ],
+            'emailedTo' => $again ? null : 'owner@anypress.example',
+        ]];
     } elseif ($path === '/v1/tenants/domains/bought/renew') {
         $body = ['domainName' => 'mybakery.com', 'status' => 'active'];
     }

@@ -363,6 +363,7 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
     {
         $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
         $this->api->allows('domain_setup')->andReturn($this->domainSetup(['currentAddresses' => ['203.0.113.10'], 'pointsHere' => true]));
+        $this->api->allows('get_launch_check')->andReturn((object) ['launchCheck' => null]);
 
         $html = $this->renderDomainCard();
 
@@ -463,6 +464,84 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
         $this->assertStringContainsString('For a domain like example.com', $html);
     }
 
+    public function test_connected_card_shows_the_launch_check_with_what_to_fix(): void
+    {
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup(['pointsHere' => true]));
+        $this->api->allows('get_launch_check')->with('ext-123')->andReturn($this->launchCheck([
+            ['id' => 'https', 'title' => 'Secure address (https)', 'status' => 'pass', 'detail' => 'https://example.org/ opens with a valid certificate.'],
+            ['id' => 'form-3', 'title' => 'Form: <Contact>', 'status' => 'fail', 'detail' => 'The test entry did not reach FluentCRM.'],
+            ['id' => 'old-address', 'title' => 'Old address', 'status' => 'warn', 'detail' => 'Check the old address.'],
+            ['id' => 'odd', 'title' => 'Unknown status', 'status' => 'maybe', 'detail' => ''],
+        ]));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('<strong>Launch check</strong> 1 thing to fix.', $html);
+        $this->assertStringContainsString('<span class="anypress-acct-status is-ready"><i></i>Passed</span> <b>Secure address (https)</b>', $html);
+        $this->assertStringContainsString('<span class="anypress-acct-status is-attention"><i></i>Fix</span> <b>Form: &lt;Contact&gt;</b> The test entry did not reach FluentCRM.', $html);
+        $this->assertStringContainsString('<span class="anypress-acct-status is-busy"><i></i>Have a look</span> <b>Old address</b>', $html);
+        $this->assertStringNotContainsString('Unknown status', $html);
+        $this->assertStringContainsString('name="launch_recheck"', $html);
+    }
+
+    public function test_launch_check_says_it_is_waiting_until_it_has_run(): void
+    {
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup(['pointsHere' => true]));
+        $this->api->allows('get_launch_check')->andReturn((object) ['launchCheck' => (object) ['domainName' => 'example.org', 'status' => 'waiting', 'items' => []]]);
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('We test your forms, emails and pages once your domain points here.', $html);
+        $this->assertStringNotContainsString('name="launch_recheck"', $html);
+    }
+
+    public function test_no_launch_check_before_the_domain_points_here_or_when_the_api_is_down(): void
+    {
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup([]));
+        $this->api->shouldNotReceive('get_launch_check');
+        $this->assertStringNotContainsString('Launch check', $this->renderDomainCard());
+    }
+
+    public function test_launch_check_is_hidden_when_the_api_cannot_say(): void
+    {
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup(['pointsHere' => true]));
+        $this->api->allows('get_launch_check')->andThrow(new \Exception('Failed: 503 - down'));
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('Connected', $html);
+        $this->assertStringNotContainsString('Launch check', $html);
+    }
+
+    public function test_owner_runs_the_launch_check_again(): void
+    {
+        $_POST = ['launch_recheck' => '1', 'anypress_domain_nonce' => 'good'];
+        $this->cart->meta[self::SUBSCRIPTION_ID][Tenant::DOMAIN_NAME_META] = 'example.org';
+        $this->api->allows('domain_setup')->andReturn($this->domainSetup(['pointsHere' => true]));
+        $this->api->expects('recheck_launch')->with('ext-123')->andReturn((object) ['launchCheck' => (object) ['domainName' => 'example.org', 'status' => 'waiting', 'items' => []]]);
+        $this->api->allows('get_launch_check')->andReturn((object) ['launchCheck' => (object) ['domainName' => 'example.org', 'status' => 'waiting', 'items' => []]]);
+
+        $html = $this->renderDomainCard();
+
+        $this->assertStringContainsString('<details class="anypress-acct-panel" open>', $html);
+        $this->assertStringContainsString('Checking again. The result shows here within ten minutes.', $html);
+    }
+
+    public function test_check_again_needs_the_nonce_and_the_owner(): void
+    {
+        $this->api->shouldNotReceive('recheck_launch');
+        $_POST = ['launch_recheck' => '1', 'anypress_domain_nonce' => 'bad'];
+        $this->settings->handle_launch_recheck(self::SUBSCRIPTION_ID);
+        $_POST = ['launch_recheck' => '1', 'anypress_domain_nonce' => 'good'];
+        $this->cart->customer_id = 99;
+        $this->settings->handle_launch_recheck(self::SUBSCRIPTION_ID);
+        $this->addToAssertionCount(1);
+    }
+
     private function renderDomainCard(): string
     {
         $this->stubDnsOptions(['anypress_dns_a_records' => '203.0.113.10']);
@@ -487,6 +566,15 @@ class UserAccountSubscriptionsSettingsTest extends TestCase
             'connect' => null,
             'dnsHost' => ['name' => 'Example DNS', 'nameservers' => ['ns1.dns.example']],
         ], $over)));
+    }
+
+    /** An API launch-check answer for example.org that has run, with these items. */
+    private function launchCheck(array $items): object
+    {
+        return json_decode(json_encode(['launchCheck' => [
+            'domainName' => 'example.org', 'status' => 'done', 'checkedAt' => '2026-12-29T20:00:00.000Z',
+            'items' => $items, 'emailedTo' => 'owner@example.org',
+        ]]));
     }
 
     private function stubMailRender(): void

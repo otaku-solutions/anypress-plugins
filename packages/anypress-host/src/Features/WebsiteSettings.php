@@ -233,6 +233,58 @@ class WebsiteSettings
         ];
     }
 
+    /**
+     * The launch check of the website's own domain: whether it has run, and each item with its result. Null when
+     * the website has no own domain or the API can't be reached (the card then shows nothing).
+     *
+     * @return array{domain: string, done: bool, checked_at: string|null, emailed_to: string|null, items: array<array{title: string, status: string, detail: string}>}|null
+     */
+    public function launch_check($subscription_id): ?array
+    {
+        try {
+            $answer = $this->provisioning_api->get_launch_check($this->external_id($subscription_id));
+        } catch (Exception $e) {
+            return null;
+        }
+
+        return self::launch_check_from($answer);
+    }
+
+    /** Asks the API to run the launch check again; true when it will. */
+    public function recheck_launch($subscription_id): bool
+    {
+        try {
+            $answer = $this->provisioning_api->recheck_launch($this->external_id($subscription_id));
+        } catch (Exception $e) {
+            return false;
+        }
+
+        return self::launch_check_from($answer) !== null;
+    }
+
+    /** @return array{domain: string, done: bool, checked_at: string|null, emailed_to: string|null, items: array<array{title: string, status: string, detail: string}>}|null */
+    private static function launch_check_from($answer): ?array
+    {
+        $check = is_object($answer) ? ($answer->launchCheck ?? null) : null;
+        if (!is_object($check) || !is_string($check->domainName ?? null)) {
+            return null;
+        }
+        $items = [];
+        foreach (is_array($check->items ?? null) ? $check->items : [] as $item) {
+            if (is_object($item) && is_string($item->title ?? null) && in_array($item->status ?? null, ['pass', 'warn', 'fail'], true)) {
+                $items[] = ['title' => $item->title, 'status' => $item->status, 'detail' => is_string($item->detail ?? null) ? $item->detail : ''];
+            }
+        }
+
+        return [
+            'domain' => $check->domainName,
+            'done' => ($check->status ?? '') === 'done',
+            'checked_at' => is_string($check->checkedAt ?? null) ? $check->checkedAt : null,
+            'emailed_to' => is_string($check->emailedTo ?? null) ? $check->emailedTo : null,
+            'items' => $items,
+        ];
+    }
+
     /** The API's own explanation for a refused request (400), else a generic message. */
     public static function api_error_message(Exception $e): string
     {

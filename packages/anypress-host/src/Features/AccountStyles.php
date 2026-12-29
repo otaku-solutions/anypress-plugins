@@ -68,6 +68,8 @@ class AccountStyles
 .anypress-acct-panel+.anypress-acct-panel{margin-top:0}
 .anypress-acct-panel>summary{cursor:pointer;list-style:none;padding:14px 0;font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .anypress-acct-panel>summary::-webkit-details-marker{display:none}
+.anypress-launch-check ul{list-style:none;margin:8px 0 12px;padding:0;display:grid;gap:8px}
+.anypress-launch-check li{margin:0}
 .anypress-acct-panel>summary::before{content:"+";display:inline-grid;place-items:center;width:22px;height:22px;border:1.5px solid currentColor;border-radius:999px;font-weight:700;line-height:1}
 .anypress-acct-panel[open]>summary::before{content:"\2013"}
 .anypress-acct-panel>summary small{font-weight:400;opacity:.7;overflow-wrap:anywhere}
@@ -176,6 +178,8 @@ class AccountStyles
 .anypress-acct-panel+.anypress-acct-panel{margin-top:0}
 .anypress-acct-panel>summary{cursor:pointer;list-style:none;padding:14px 0;font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
 .anypress-acct-panel>summary::-webkit-details-marker{display:none}
+.anypress-launch-check ul{list-style:none;margin:8px 0 12px;padding:0;display:grid;gap:8px}
+.anypress-launch-check li{margin:0}
 .anypress-acct-panel>summary::before{content:"+";display:inline-grid;place-items:center;width:22px;height:22px;border:1.5px solid currentColor;border-radius:999px;font-weight:700;line-height:1}
 .anypress-acct-panel[open]>summary::before{content:"\2013"}
 .anypress-acct-panel>summary small{font-weight:400;opacity:.7;overflow-wrap:anywhere}

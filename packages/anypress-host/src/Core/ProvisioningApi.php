@@ -401,6 +401,27 @@ class ProvisioningApi
     }
 
     /**
+     * The launch check of the store's own domain ({launchCheck: {domainName, status, checkedAt, items, emailedTo}}
+     * or {launchCheck: null} while the store has no own domain): run once the domain points at the store.
+     *
+     * @throws \Exception
+     */
+    public function get_launch_check($external_id)
+    {
+        return $this->httpService->get('/v1/tenants/launch-check?externalId=' . rawurlencode($external_id));
+    }
+
+    /**
+     * Runs the launch check of the store's own domain again within ten minutes, without emailing the owner.
+     *
+     * @throws \Exception
+     */
+    public function recheck_launch($external_id)
+    {
+        return $this->httpService->post('/v1/tenants/launch-check?externalId=' . rawurlencode($external_id), new \stdClass());
+    }
+
+    /**
      * Gives a person a WordPress login on the customer's store with the role picked and has the store email them a
      * link to set their password.
      *
