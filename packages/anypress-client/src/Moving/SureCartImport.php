@@ -61,7 +61,8 @@ class SureCartImport extends NativeImport
         add_action(self::INVOICE_HOOK, [$this, 'save_invoices']);
         add_filter('fluent_cart/customer/order_details_section_parts', [$this, 'invoice_link'], 10, 2);
         // On the front end, not wp-admin, which some websites keep their customers out of.
-        add_action('template_redirect', [$this, 'send_invoice']);
+        // Before a Headless store sends its page visits away (HeadlessSite, priority 9).
+        add_action('template_redirect', [$this, 'send_invoice'], 5);
     }
 
     public function key(): string

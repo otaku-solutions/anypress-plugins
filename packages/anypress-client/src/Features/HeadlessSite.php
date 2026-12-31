@@ -19,7 +19,9 @@ class HeadlessSite
 
     public function __construct()
     {
-        add_action('template_redirect', [$this, 'send_visitors_away'], 0);
+        // After the links AnyPress Client answers itself (pattern previews at 0, saved invoices at 5), and before WordPress
+        // tidies addresses at 10, so a visit goes straight to the website without passing the store's own page address.
+        add_action('template_redirect', [$this, 'send_visitors_away'], 9);
         add_filter('robots_txt', [$this, 'robots_txt'], 99);
         add_filter('wp_robots', 'wp_robots_no_robots');
         add_action('admin_init', [$this, 'register_setting']);
@@ -45,18 +47,27 @@ class HeadlessSite
     /** The business's own website, or '' when the owner hasn't set it. */
     public static function site_url(): string
     {
-        return esc_url_raw((string) get_option(self::SITE_URL, ''), ['http', 'https']);
+        return self::clean_url((string) get_option(self::SITE_URL, ''));
+    }
+
+    /** An http(s) address that isn't this store itself (sending visitors there would send them round in circles); '' otherwise. */
+    private static function clean_url(string $value): string
+    {
+        $url = esc_url_raw(trim($value), ['http', 'https']);
+        $host = strtolower((string) wp_parse_url($url, PHP_URL_HOST));
+        return $host === '' || $host === strtolower((string) wp_parse_url(home_url(), PHP_URL_HOST)) ? '' : $url;
     }
 
     /**
      * A page visit goes to the business's own website. Only GET and HEAD: anything sent to the store (a webhook,
-     * a form) is left to whatever answers it; robots.txt and the site icon stay here. Without an address there is nowhere to send people, so the visit
+     * a form) is left to whatever answers it; robots.txt, the site icon and an editor's preview stay here. Without an address there is nowhere to send people, so the visit
      * gets a plain "not found" page.
      */
     public function send_visitors_away(): void
     {
         $method = strtoupper(sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD'] ?? 'GET')));
-        if (!in_array($method, ['GET', 'HEAD'], true) || is_robots() || is_favicon() || is_preview() || is_customize_preview()) {
+        $editor_preview = (is_preview() || is_customize_preview()) && current_user_can('edit_posts');
+        if (!in_array($method, ['GET', 'HEAD'], true) || is_robots() || is_favicon() || $editor_preview) {
             return;
         }
         $target = self::site_url();
@@ -83,7 +94,7 @@ class HeadlessSite
     {
         register_setting('general', self::SITE_URL, [
             'type' => 'string',
-            'sanitize_callback' => static fn ($value) => esc_url_raw(trim((string) $value), ['http', 'https']),
+            'sanitize_callback' => static fn ($value) => self::clean_url((string) $value),
             'default' => '',
             'show_in_rest' => false,
         ]);

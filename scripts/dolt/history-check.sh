@@ -56,6 +56,11 @@ product=$(wp post create --post_type=fluent-products --post_title=Mug --post_sta
 wp post update "$product" --post_title='Big Mug' --user=admin >/dev/null
 check "an undo of a change to a shop product is refused" "$(step undo 'Edited the fluent-products “Big Mug”')" 'shop product'
 check "and the product stays as it is" "$(sql "SELECT post_title FROM wp_posts WHERE ID = $product")" 'Big Mug'
+# A save point that changed only a product's meta, for a product deleted since: still the product's change.
+sql "INSERT INTO wp_postmeta (post_id, meta_key, meta_value) VALUES ($product, '_check_price', '5'); CALL DOLT_COMMIT('-Am', 'Product meta check')" >/dev/null
+meta_point=$(sql "SELECT commit_hash FROM dolt_log WHERE message = 'Product meta check'")
+sql "DELETE FROM wp_postmeta WHERE post_id = $product AND meta_key <> '_check_price'; DELETE FROM wp_posts WHERE ID = $product; CALL DOLT_COMMIT('-Am', 'Product deleted')" >/dev/null
+check "an undo of a deleted product's meta change is refused" "$(wp eval "echo 'UNDO ' . ((new AnyPressClient\Features\History())->undo('$meta_point') ?? 'ok');")" 'shop product'
 
 check "the hourly save leaves nothing unsaved" "$(step hourly)" 'UNSAVED 0'
 check "the nightly clean-up keeps the history" "$(step nightly)" 'KEPT ok'

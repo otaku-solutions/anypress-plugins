@@ -1309,12 +1309,16 @@ jobs:
         env:
           BRANCH: ${{ github.head_ref }}
         run: |
-          if git ls-remote --exit-code --heads https://github.com/otaku-solutions/anypress-api.git "$BRANCH" >/dev/null; then
-            for file in roles.json build.sh; do
-              curl -fsSL -o "anypress-api/templates/anypress-store/$file" "https://raw.githubusercontent.com/otaku-solutions/anypress-api/$(git ls-remote https://github.com/otaku-solutions/anypress-api.git "refs/heads/$BRANCH" | cut -f1)/templates/anypress-store/$file"
-            done
-            echo "Store template files from anypress-api $BRANCH"
-          fi
+          # Exit code 2 is "no such branch": keep main's files. Any other failure stops the job.
+          status=0
+          ref=$(git ls-remote --exit-code https://github.com/otaku-solutions/anypress-api.git "refs/heads/$BRANCH") || status=$?
+          if [ "$status" = 2 ]; then exit 0; fi
+          sha=$(printf '%s' "$ref" | cut -f1)
+          if [ "$status" != 0 ] || [ -z "$sha" ]; then echo "Could not look up anypress-api $BRANCH" >&2; exit 1; fi
+          for file in roles.json build.sh; do
+            curl -fsSL -o "anypress-api/templates/anypress-store/$file" "https://raw.githubusercontent.com/otaku-solutions/anypress-api/$sha/templates/anypress-store/$file"
+          done
+          echo "Store template files from anypress-api $BRANCH ($sha)"
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:

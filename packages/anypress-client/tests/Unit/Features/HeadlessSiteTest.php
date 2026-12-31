@@ -16,10 +16,17 @@ class HeadlessSiteTest extends TestCase
     private array $site_roles = [];
     private string $site_url = '';
     private bool $robots = false;
+    private bool $preview = false;
+    private bool $editor = false;
+    /** @var string|false */
+    private $was_tenant;
+    private ?string $was_method;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->was_tenant = getenv('ANYPRESS_IS_TENANT');
+        $this->was_method = $_SERVER['REQUEST_METHOD'] ?? null;
         putenv('ANYPRESS_IS_TENANT=true');
         Functions\when('get_option')->alias(fn ($name, $default = false) => match ($name) {
             PluginBootstrap::TENANT_ROLES => $this->site_roles,
@@ -27,9 +34,12 @@ class HeadlessSiteTest extends TestCase
             default => $default,
         });
         Functions\when('esc_url_raw')->returnArg();
+        Functions\when('wp_parse_url')->alias(fn ($url, $part) => parse_url($url, $part));
+        Functions\when('home_url')->justReturn('https://t-1.stores.anypress.example');
+        Functions\when('current_user_can')->alias(fn () => $this->editor);
         Functions\when('sanitize_text_field')->returnArg();
         Functions\when('wp_unslash')->returnArg();
-        Functions\when('is_preview')->justReturn(false);
+        Functions\when('is_preview')->alias(fn () => $this->preview);
         Functions\when('is_robots')->alias(fn () => $this->robots);
         Functions\when('is_favicon')->justReturn(false);
         Functions\when('is_customize_preview')->justReturn(false);
@@ -38,8 +48,12 @@ class HeadlessSiteTest extends TestCase
 
     protected function tearDown(): void
     {
-        putenv('ANYPRESS_IS_TENANT');
-        unset($_SERVER['REQUEST_METHOD']);
+        putenv($this->was_tenant === false ? 'ANYPRESS_IS_TENANT' : 'ANYPRESS_IS_TENANT=' . $this->was_tenant);
+        if ($this->was_method === null) {
+            unset($_SERVER['REQUEST_METHOD']);
+        } else {
+            $_SERVER['REQUEST_METHOD'] = $this->was_method;
+        }
         parent::tearDown();
     }
 
@@ -93,6 +107,29 @@ class HeadlessSiteTest extends TestCase
         $_SERVER['REQUEST_METHOD'] = 'GET';
         Functions\expect('wp_redirect')->never();
         Functions\expect('wp_die')->never();
+        $this->site()->send_visitors_away();
+    }
+
+    public function test_only_an_editor_previews_here(): void
+    {
+        $this->site_url = 'https://anypress.example';
+        $this->preview = true;
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        $this->editor = true;
+        Functions\expect('wp_redirect')->once()->with('https://anypress.example', 302, 'AnyPress')->andThrow(new \RuntimeException('redirected'));
+        $this->site()->send_visitors_away(); // the editor's preview opens
+        $this->editor = false;
+        $this->expectExceptionMessage('redirected');
+        $this->site()->send_visitors_away(); // a visitor asking for one goes to the website
+    }
+
+    public function test_the_store_itself_is_no_address_to_send_visitors_to(): void
+    {
+        $this->site_url = 'https://T-1.stores.anypress.example/';
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+        Functions\expect('wp_redirect')->never();
+        Functions\expect('wp_die')->once()->with('This site has no public pages.', 'Not found', ['response' => 404]);
+        $this->assertSame('', HeadlessSite::site_url());
         $this->site()->send_visitors_away();
     }
 

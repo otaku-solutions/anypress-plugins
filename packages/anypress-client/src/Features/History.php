@@ -259,7 +259,8 @@ class History
     /**
      * Whether a save point changed a FluentCart product (its post or post meta). Its prices, variations and stock live
      * in FluentCart's own tables, outside the save points, so undoing only the post would split the product. When
-     * Dolt can't say, the answer is yes: refusing an undo is safe, a half-undone product isn't.
+     * Dolt can't say, the answer is yes: refusing an undo is safe, a half-undone product isn't. Meta is matched to its
+     * post as the post was at the save point, so a product deleted since still counts.
      */
     private function edited_a_product(string $hash): bool
     {
@@ -272,7 +273,8 @@ class History
             $type
         ));
         $meta = $db->get_var($db->prepare(
-            "SELECT COUNT(*) FROM dolt_diff_{$db->prefix}postmeta d JOIN {$db->prefix}posts p ON p.ID = COALESCE(d.to_post_id, d.from_post_id) WHERE d.to_commit = %s AND p.post_type = %s",
+            "SELECT COUNT(*) FROM dolt_diff_{$db->prefix}postmeta d JOIN {$db->prefix}posts AS OF %s p ON p.ID = COALESCE(d.to_post_id, d.from_post_id) WHERE d.to_commit = %s AND p.post_type = %s",
+            $hash,
             $hash,
             $type
         ));

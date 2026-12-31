@@ -142,7 +142,7 @@ try {
     const page = await visit('/?p=1');
     check(page.status === 302, 'so does a post', String(page.status));
     const robots = await visit('/robots.txt').then((r) => r.text());
-    check(robots.includes('Disallow: /'), 'robots.txt keeps crawlers out', robots.slice(0, 200));
+    check(/^User-agent: \*\r?\nDisallow: \/\r?\n/m.test(robots), 'robots.txt keeps crawlers out', robots.slice(0, 200));
     const login = await visit('/wp-login.php');
     check(login.status === 200, 'the sign-in page still opens', String(login.status));
     const field = await php(`
