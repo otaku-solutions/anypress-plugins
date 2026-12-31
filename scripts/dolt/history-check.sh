@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # AnyPress Client's History and Undo on a real Dolt database (scripts/dolt/compose.yml): edits make named save points
-# that leave orders out, Undo puts one back without touching orders, a conflicting undo is refused, the hourly save,
+# that leave orders out, Undo puts one back without touching orders, a conflicting undo is refused, an undo of a shop
+# product's change is refused, the hourly save,
 # the nightly clean-up, MariaDB-style defaults and the Tools > History page. Needs Docker and the client's vendor/
 # (composer install in packages/anypress-client). Prints one line per check; exits 1 when one fails.
 set -euo pipefail
@@ -49,6 +50,12 @@ three=$(sql "SELECT commit_hash FROM dolt_log WHERE message LIKE 'Edited the pag
 check "an undo a later edit depends on is refused" "$(wp eval "echo 'UNDO ' . ((new AnyPressClient\Features\History())->undo('$three') ?? 'ok');")" 'a later change touched the same things'
 check "and changes nothing" "$(step state)" '"about":"Four"'
 check "hourly saves are not undone" "$(step undo 'Store moved')" 'not undone'
+
+# A shop product's prices and stock live in FluentCart's own tables, outside the save points: an undo never splits one.
+product=$(wp post create --post_type=fluent-products --post_title=Mug --post_status=publish --user=admin --porcelain)
+wp post update "$product" --post_title='Big Mug' --user=admin >/dev/null
+check "an undo of a change to a shop product is refused" "$(step undo 'Edited the fluent-products “Big Mug”')" 'shop product'
+check "and the product stays as it is" "$(sql "SELECT post_title FROM wp_posts WHERE ID = $product")" 'Big Mug'
 
 check "the hourly save leaves nothing unsaved" "$(step hourly)" 'UNSAVED 0'
 check "the nightly clean-up keeps the history" "$(step nightly)" 'KEPT ok'

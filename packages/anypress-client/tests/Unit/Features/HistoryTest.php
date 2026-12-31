@@ -85,4 +85,52 @@ class HistoryTest extends TestCase
         $this->assertSame("CALL DOLT_COMMIT('-m', 'Edited the page “About”', '--author', 'Jo Smith <jo@anypress.example>', '--skip-empty')", $db->queries[1]);
         $this->assertSame([], $history->changes());
     }
+
+    /** A database whose save point "Edited the product “Mug”" changed this many product rows. */
+    private function productDb(?int $rows): object
+    {
+        return new class ($rows) {
+            public string $prefix = 'wp_';
+            public string $last_error = '';
+            /** @var string[] */
+            public array $queries = [];
+            public function __construct(private ?int $rows) {}
+            public function suppress_errors(bool $on): bool { return false; }
+            public function prepare(string $sql, ...$args): string { return vsprintf(str_replace('%s', "'%s'", $sql), $args); }
+            public function query(string $sql) { $this->queries[] = $sql; return 1; }
+            public function get_var(string $sql)
+            {
+                if (str_contains($sql, 'FROM dolt_log')) {
+                    return 'Edited the product “Mug”';
+                }
+                return $this->rows === null ? null : (string) $this->rows;
+            }
+        };
+    }
+
+    public function testAnUndoOfAChangeToAShopProductIsRefusedAndChangesNothing(): void
+    {
+        $db = $this->productDb(1);
+        $problem = (new History($db))->undo(str_repeat('a', 32));
+        $this->assertStringContainsString('shop product', (string) $problem);
+        $this->assertSame([], $db->queries);
+    }
+
+    public function testAnUndoIsRefusedWhenDoltCantSayWhetherAProductChanged(): void
+    {
+        $db = $this->productDb(null);
+        $this->assertStringContainsString('shop product', (string) (new History($db))->undo(str_repeat('a', 32)));
+        $this->assertSame([], $db->queries);
+    }
+
+    public function testAnUndoOfAChangeWithoutProductsGoesAhead(): void
+    {
+        Functions\when('wp_get_current_user')->justReturn(null);
+        Functions\when('get_bloginfo')->justReturn('Shop');
+        Functions\when('get_option')->justReturn('owner@anypress.example');
+        Functions\when('wp_cache_flush')->justReturn(true);
+        $db = $this->productDb(0);
+        $this->assertNull((new History($db))->undo(str_repeat('a', 32)));
+        $this->assertStringStartsWith("CALL DOLT_REVERT('--author', 'Shop <owner@anypress.example>', '" . str_repeat('a', 32) . "')", $db->queries[1]);
+    }
 }
