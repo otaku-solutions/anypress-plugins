@@ -185,6 +185,23 @@ class RolesManagerTest extends TestCase
         touch(WP_PLUGIN_DIR . '/' . McpServer::PLUGIN);
     }
 
+    public function test_a_store_made_as_back_office_gets_the_headless_plugins(): void
+    {
+        $this->writeRoles(['headless' => ['title' => 'Headless', 'plugins' => ['shop/shop.php', 'seo/seo.php']]]);
+        $this->site_roles = ['back-office'];
+
+        Actions\expectAdded('admin_notices')->never();
+        Functions\expect('activate_plugins')->once()->with(['seo/seo.php']);
+        Functions\expect('deactivate_plugins')->once()->with(\Mockery::on(fn ($files) => array_values($files) === ['forms/forms.php']));
+
+        $this->run_manager();
+    }
+
+    public function test_old_site_type_names_read_as_current_ones(): void
+    {
+        $this->assertSame(['website', 'headless'], RolesManager::current_names(['website', 'back-office']));
+    }
+
     private function run_manager(): void
     {
         (new RolesManager())->activate_enabled_plugins();

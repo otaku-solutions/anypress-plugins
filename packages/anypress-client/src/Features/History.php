@@ -10,7 +10,8 @@ namespace AnyPressClient\Features;
  *   terms, comments, options), so undoing one never touches orders, bookings, contacts or form entries written
  *   in between: those are saved every hour on their own.
  * - Tools > History lists the save points; Undo puts back what one change did, as a new save point, so an undo can be
- *   undone too. When a later change touched the same things, the undo is refused and nothing changes.
+ *   undone too. When a later change touched the same things, or the change edited a FluentCart product (its prices
+ *   and stock live in FluentCart's own tables, outside the save points), the undo is refused and nothing changes.
  * - Every night Dolt's clean-up keeps the history small.
  * - Dolt doesn't support MariaDB's non-strict inserts yet (dolthub/dolt#2172): every NOT NULL column without a default
  *   gets the value MariaDB would fill in, after each template move, plugin update and plugin activation.
@@ -27,6 +28,8 @@ class History
     public const BEFORE_UNDO = 'Saved before an undo';
     /** Tables a save point holds, without the table prefix. */
     public const CONTENT_TABLES = ['posts', 'postmeta', 'terms', 'term_taxonomy', 'term_relationships', 'termmeta', 'options', 'comments', 'commentmeta'];
+    /** FluentCart's product post type: an undo never touches products (see edited_a_product()). */
+    public const PRODUCT_POST_TYPE = 'fluent-products';
     /** How many save points Tools > History lists. */
     public const LISTED = 100;
 
@@ -227,6 +230,9 @@ class History
         if (!self::undoable($message)) {
             return __('Hourly saves hold orders, bookings and contacts, so they are not undone.', 'anypress-client');
         }
+        if ($this->edited_a_product($hash)) {
+            return __('That change edited a shop product. A product’s prices and stock are kept in the shop’s own tables, which an undo doesn’t touch, so undoing it would leave the product half changed. Change the product in the shop instead.', 'anypress-client');
+        }
         // Dolt refuses a revert while a table it touches has unsaved changes (an editor's lock on another page, say):
         // save them first, as a point that isn't offered for undo.
         $this->call('DOLT_COMMIT', ['-Am', self::BEFORE_UNDO, '--skip-empty']);
@@ -248,6 +254,31 @@ class History
     {
         $rows = $this->db()->get_results($this->db()->prepare('SELECT commit_hash, author, date, message FROM dolt_log ORDER BY commit_order DESC LIMIT %d', $limit), ARRAY_A);
         return array_map(fn ($r) => ['hash' => (string) $r['commit_hash'], 'who' => (string) $r['author'], 'when' => (string) $r['date'], 'what' => (string) $r['message']], is_array($rows) ? $rows : []);
+    }
+
+    /**
+     * Whether a save point changed a FluentCart product (its post or post meta). Its prices, variations and stock live
+     * in FluentCart's own tables, outside the save points, so undoing only the post would split the product. When
+     * Dolt can't say, the answer is yes: refusing an undo is safe, a half-undone product isn't. Meta is matched to its
+     * post as the post was at the save point, so a product deleted since still counts.
+     */
+    private function edited_a_product(string $hash): bool
+    {
+        $db = $this->db();
+        $type = self::PRODUCT_POST_TYPE;
+        $posts = $db->get_var($db->prepare(
+            "SELECT COUNT(*) FROM dolt_diff_{$db->prefix}posts WHERE to_commit = %s AND (to_post_type = %s OR from_post_type = %s)",
+            $hash,
+            $type,
+            $type
+        ));
+        $meta = $db->get_var($db->prepare(
+            "SELECT COUNT(*) FROM dolt_diff_{$db->prefix}postmeta d JOIN {$db->prefix}posts AS OF %s p ON p.ID = COALESCE(d.to_post_id, d.from_post_id) WHERE d.to_commit = %s AND p.post_type = %s",
+            $hash,
+            $hash,
+            $type
+        ));
+        return $posts === null || $meta === null || (int) $posts > 0 || (int) $meta > 0;
     }
 
     private function message_of(string $hash): ?string

@@ -6,7 +6,7 @@ namespace AnyPressClient\Crm;
  * "Tag Applied" for free FluentCRM: an automation can start when a contact is given one of its tags. Free FluentCRM
  * only starts automations from a form entry or a new WordPress user; its own tag trigger is a Pro feature. A store
  * whose contacts come in from outside (a website or app built elsewhere, sending them through FluentCRM's incoming
- * webhook or REST API, such as a Back Office store) tags them "Customer", "Cancelled" and so on, and these tags start
+ * webhook or REST API, such as a Headless store) tags them "Customer", "Cancelled" and so on, and these tags start
  * its welcome and win-back emails.
  *
  * FluentCRM starts an automation by its trigger's WordPress action, so this passes each new tag on as

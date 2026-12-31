@@ -9,6 +9,9 @@ class RolesManager
     /** The option listing the site type's plugins this store keeps off (kept_off). */
     public const KEPT_OFF = 'anypress_plugins_kept_off';
 
+    /** Site types by an older name: Back Office is called Headless now, and stores made before keep `back-office`. */
+    public const OLD_NAMES = ['back-office' => 'headless'];
+
     public function __construct()
     {
         add_action('init', [$this, 'activate_enabled_plugins']);
@@ -31,7 +34,7 @@ class RolesManager
             return;
         }
 
-        $user_roles = array_values(array_filter(array_map('strval', (array) get_option(PluginBootstrap::TENANT_ROLES, []))));
+        $user_roles = self::current_names(array_values(array_filter(array_map('strval', (array) get_option(PluginBootstrap::TENANT_ROLES, [])))));
         $roles_plugins = json_decode((string) file_get_contents(AdminRolesSettings::ROLES_FILE_PATH), true);
 
         if (!is_array($roles_plugins)) {
@@ -137,7 +140,18 @@ class RolesManager
 
     public function get_roles_from_constant()
     {
-        return array_map('trim', explode(',', (string) PluginBootstrap::constant(PluginBootstrap::TENANT_ROLES_CONSTANT)));
+        return self::current_names(array_map('trim', explode(',', (string) PluginBootstrap::constant(PluginBootstrap::TENANT_ROLES_CONSTANT))));
+    }
+
+    /**
+     * Site types under their current names (`back-office` is `headless`).
+     *
+     * @param string[] $roles
+     * @return string[]
+     */
+    public static function current_names(array $roles): array
+    {
+        return array_map(static fn (string $role): string => self::OLD_NAMES[$role] ?? $role, $roles);
     }
 
     public function anypress_no_roles_json_found_admin_notice() {

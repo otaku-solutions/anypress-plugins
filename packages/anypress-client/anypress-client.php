@@ -12,7 +12,7 @@ Plugin Name: AnyPress Client
 Plugin URI: https://anypress.io
 Description: Runs on each AnyPress website: one-click login from the storefront, turns plugins on or off to match the store's plan (roles), and lets the AnyPress connector edit the site's design and content.
 Author: Otaku Solutions
-Version: 2.66.0
+Version: 2.67.0
 Author URI: https://otakusolutions.io
 Update URI: anypress-client
 Requires at least: 6.9
@@ -25,7 +25,7 @@ Text Domain: anypress-client
 define( 'ANYPRESS_CLIENT_SLUG', 'anypress-client' );
 define( 'ANYPRESS_CLIENT_BASENAME', plugin_basename( __FILE__ ) );
 define( 'ANYPRESS_CLIENT_UPDATE_URI', 'anypress-client' );
-define( 'ANYPRESS_CLIENT_VERSION', '2.66.0' );
+define( 'ANYPRESS_CLIENT_VERSION', '2.67.0' );
 define( 'ANYPRESS_CLIENT_TEXTDOMAIN', 'anypress-client' );
 
 use AnyPressClient\Api\AdminLogin;
@@ -83,7 +83,7 @@ new ConditionalConfirmations();
 new HighLevelLink();
 
 // FluentCRM's "Tag Applied" automation trigger without Pro, so tags given by the incoming webhook or REST API (a
-// Back Office store's contacts from the business's own app) start emails. On every request: the webhook is a front-end one.
+// Headless store's contacts from the business's own app) start emails. On every request: the webhook is a front-end one.
 new \AnyPressClient\Crm\TagTriggers();
 
 // FluentCommunity: the community as the home page (Settings > Reading) and FluentAuth's sign-in redirects on the
@@ -121,6 +121,8 @@ if (!wp_doing_ajax()) {
 
     // Managers to list for Events
     new RolesManager();
+    // A Headless store has no public pages: visits go to the business's own website, crawlers are kept out.
+    \AnyPressClient\Features\HeadlessSite::init();
 
     // Plugin Boostrap
     PluginBootstrap::init();
