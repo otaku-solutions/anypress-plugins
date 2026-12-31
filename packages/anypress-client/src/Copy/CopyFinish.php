@@ -38,7 +38,7 @@ class CopyFinish
             }
         }
         $log = array_merge($log, self::retire_sample(array_map('intval', array_values($ids))));
-        $replaced = self::links($links, $origin, array_merge(array_values($ids), array_values((array) ($state['menus'] ?? []))));
+        $replaced = self::links($links, $origin, array_merge(array_values($ids), ...array_map('array_values', array_values((array) ($state['menuLooks'] ?? [])))));
         $addresses = [];
         foreach ($ids as $key => $id) {
             if (isset($read['pages'][$key])) {

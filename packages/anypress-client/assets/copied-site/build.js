@@ -37,7 +37,8 @@
 			delete attrs.anypressSources;
 			if ( b.name === 'core/navigation' ) {
 				const which = attrs.anypressAttrs && attrs.anypressAttrs.menu;
-				attrs.ref = plan.menus[ which ];
+				// A page that draws its menu its own way has a menu of its own.
+				attrs.ref = ( plan.pageMenus && plan.pageMenus[ key ] && plan.pageMenus[ key ][ which ] ) || plan.menus[ which ];
 				if ( which === 'phone' ) {
 					// eslint-disable-next-line no-unused-vars
 					const { items, images, ...look } = ( page.menus && page.menus.phone ) || {};

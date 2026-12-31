@@ -85,6 +85,8 @@ function loadRead() {
         map[url] = name;
         keptFiles[name] = new URL(url).pathname;
     }
+    // The home page draws its menu its own way (light words over its photo), as many sites do.
+    home.menus.desktop.items[0].aClass = 'on-photo';
     return { ...standIn, files: { base: `http://127.0.0.1:${FILES_PORT}/kept/`, map } };
 }
 const read = loadRead();
@@ -220,6 +222,9 @@ try {
     check(styles.some((id) => id.startsWith('anypress-copied-0')), 'it loads the copied stylesheets');
     check(styles.every((id) => /^(anypress-copied-|admin-bar|dashicons|am-lottieplayer|gb-lottie)/.test(id)), `and only them (${styles.join(', ')})`);
     check(await view.locator('nav.anypress-copy-nav--desktop').count() === 1, 'the main menu is drawn as the copied site draws it');
+    if (!READ) {
+        check(await view.locator('nav.anypress-copy-nav--desktop a.on-photo').count() === 1, 'the home page draws its menu its own way, as the site does');
+    }
     check(await view.locator('[data-wp-interactive]').count() > 0, 'its controls run on the Interactivity API');
     if (SHOTS) {
         mkdirSync(SHOTS, { recursive: true });
@@ -280,6 +285,7 @@ try {
         const about = await view.locator('.hero-copy a', { hasText: 'See how we work' }).getAttribute('href');
         check(about === `${SITE}/about/`, `links to a copied page go to the copy (${about})`);
         await view.goto(about, { waitUntil: 'load' });
+        check(await view.locator('nav.anypress-copy-nav--desktop a').count() > 0 && await view.locator('nav.anypress-copy-nav--desktop a.on-photo').count() === 0, 'and the other pages draw it their way');
         check((await view.title()).startsWith('About us'), `the page keeps its own title (${await view.title()})`);
         // Rank Math prints these; the copy sets them on the page as Rank Math keeps them.
         const seo = await php(`$id = url_to_postid('${about}'); echo wp_json_encode(['title' => get_post_meta($id, 'rank_math_title', true), 'description' => get_post_meta($id, 'rank_math_description', true), 'image' => get_post_meta($id, 'rank_math_facebook_image', true)]);`);

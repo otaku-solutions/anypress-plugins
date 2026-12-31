@@ -77,7 +77,7 @@ class CopyImport
         $state['media'] = $this->media($all, (array) ($state['media'] ?? []));
         [$state['forms'], $state['pageForms']] = $this->forms($pages, (array) ($state['forms'] ?? []));
         $this->analytics($home);
-        $state['menus'] = $this->menus((array) ($home['menus'] ?? []), $state['media'], (array) ($state['menus'] ?? []));
+        [$state['menus'], $state['menuLooks'], $state['pageMenus']] = $this->menus($pages, $state['media'], (array) ($state['menus'] ?? []), (array) ($state['menuLooks'] ?? []));
         update_option(self::STATE, $state, false);
         $ok = (bool) $css && count(array_intersect_key($state['media'], $all)) === count($all);
         return ['ok' => $ok, 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => $state['forms'], 'menus' => $state['menus'], 'log' => $this->log];
@@ -316,20 +316,52 @@ class CopyImport
         }
     }
 
-    /** The copied menus as WordPress menus (wp_navigation), each item with the copied site's classes. */
-    private function menus(array $menus, array $media, array $ids): array
+    /**
+     * The copied menus as WordPress menus (wp_navigation), each item with the copied site's classes. A site can draw
+     * its menu differently on some pages (light words over the home page's photo, dark words elsewhere): the look most
+     * pages use is the main menu, and each other look is a menu of its own, used only by its pages.
+     *
+     * @return array{0: array<string, int>, 1: array<string, array<string, int>>, 2: array<string, array<string, int>>}
+     *   The main menus, every look's menu by its fingerprint, and the pages that use another look.
+     */
+    private function menus(array $pages, array $media, array $ids, array $looks): array
     {
         $titles = ['desktop' => __('Main menu', 'anypress-client'), 'phone' => __('Phone menu', 'anypress-client')];
+        $pageMenus = [];
+        $kept = [];
         foreach ($titles as $which => $title) {
-            if (empty($menus[$which]['items'])) {
+            $groups = [];
+            foreach ($pages as $key => $page) {
+                $items = (array) ($page['menus'][$which]['items'] ?? []);
+                if ($items) {
+                    $groups[md5((string) wp_json_encode($items))][] = (string) $key;
+                }
+            }
+            if (!$groups) {
                 continue;
             }
-            $post = ['post_type' => 'wp_navigation', 'post_status' => 'publish', 'post_title' => $title, 'post_content' => serialize_blocks(CopyMenuItems::blocks((array) $menus[$which]['items'], $media))];
-            if (!empty($ids[$which]) && get_post((int) $ids[$which])) {
-                $post['ID'] = (int) $ids[$which];
+            // Most pages first; on a tie, a look the home page doesn't use (the home page is the one drawn over a photo).
+            uasort($groups, static fn ($a, $b) => (count($b) - count($a)) ?: ((int) in_array('home', $a, true) - (int) in_array('home', $b, true)));
+            $n = 0;
+            foreach ($groups as $sig => $keys) {
+                $items = (array) $pages[$keys[0]]['menus'][$which]['items'];
+                $post = ['post_type' => 'wp_navigation', 'post_status' => 'publish', 'post_title' => $n ? sprintf('%1$s (%2$d)', $title, $n + 1) : $title, 'post_content' => serialize_blocks(CopyMenuItems::blocks($items, $media))];
+                $old = $n ? (int) ($looks[$which][$sig] ?? 0) : (int) ($ids[$which] ?? 0);
+                if ($old && get_post($old)) {
+                    $post['ID'] = $old;
+                }
+                $id = (int) wp_insert_post(wp_slash($post));
+                $kept[$which][$sig] = $id;
+                if ($n) {
+                    foreach ($keys as $key) {
+                        $pageMenus[$key][$which] = $id;
+                    }
+                } else {
+                    $ids[$which] = $id;
+                }
+                $n++;
             }
-            $ids[$which] = (int) wp_insert_post(wp_slash($post));
         }
-        return $ids;
+        return [$ids, $kept, $pageMenus];
     }
 }

@@ -72,7 +72,7 @@ class CopyBuild
             $pages[(string) $key] = ['title' => self::title((string) ($page['title'] ?? '')), 'blocks' => self::remap((array) ($page['blocks'] ?? []), $media), 'menus' => self::remap((array) ($page['menus'] ?? []), $media)];
         }
         uksort($pages, static fn ($a, $b) => 'home' === $a ? -1 : ('home' === $b ? 1 : strcmp((string) $a, (string) $b)));
-        return new \WP_REST_Response(['pages' => $pages, 'forms' => (array) ($state['pageForms'] ?? []), 'menus' => (array) ($state['menus'] ?? []), 'media' => array_values($media)]);
+        return new \WP_REST_Response(['pages' => $pages, 'forms' => (array) ($state['pageForms'] ?? []), 'menus' => (array) ($state['menus'] ?? []), 'pageMenus' => (array) ($state['pageMenus'] ?? []), 'media' => array_values($media)]);
     }
 
     /** A page's own title: the part of the copied site's title before " | Site name". */
