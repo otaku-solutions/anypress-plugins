@@ -10,6 +10,9 @@ namespace AnyPressClient\Copy;
  * Step 2 (CopyBuild) makes the pages in the editor; step 3 (CopyFinish) gives them their addresses and links.
  *
  * A read is `['url' => ..., 'pages' => [key => page]]`: key `home` is the home page, `programs__ai` is /programs/ai.
+ * A read may also bring its own copies of the website's files (`'files' => ['base' => ..., 'map' => [address => name]]`,
+ * kept by the AnyPress API for demos that run in a visitor's browser, which can't download them from the website): a
+ * file in the map is taken from `base` . name instead of the website.
  */
 class CopyImport
 {
@@ -25,6 +28,9 @@ class CopyImport
     private string $base = '';
     private string $host = '';
     private float $last = 0.0;
+    /** The read's own copies of the website's files: address => name under $kept_base. */
+    private array $kept = [];
+    private string $kept_base = '';
 
     /**
      * Runs the import. Returns a summary with `ok` false (and why in `log`) when a stylesheet or a picture could not be
@@ -45,6 +51,7 @@ class CopyImport
         }
         $home = $pages['home'] ?? reset($pages);
         $this->host = (string) wp_parse_url((string) ($read['url'] ?? $home['url'] ?? ''), PHP_URL_HOST);
+        $this->keep((array) ($read['files'] ?? []));
         $up = wp_upload_dir();
         $this->dir = $up['basedir'] . '/' . self::FOLDER;
         $this->base = $up['baseurl'] . '/' . self::FOLDER;
@@ -83,9 +90,32 @@ class CopyImport
         return is_readable($file) ? (array) json_decode((string) file_get_contents($file), true) : []; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a file in this site's uploads.
     }
 
+    /** Takes the read's own copies of the website's files: names only as the API makes them. */
+    private function keep(array $files): void
+    {
+        $base = (string) ($files['base'] ?? '');
+        // Fetched like the website's own files (wp_safe_remote_get), so never from a private address on a real store.
+        if (!preg_match('#^https?://#', $base)) {
+            return;
+        }
+        $this->kept_base = trailingslashit($base);
+        foreach ((array) ($files['map'] ?? []) as $url => $name) {
+            if (is_string($name) && preg_match('/^copy-[0-9a-f]{16}\.[a-z0-9]{2,5}$/', $name)) {
+                $this->kept[(string) $url] = $name;
+            }
+        }
+    }
+
     /** A file from the copied website (or anywhere it points), paced for the copied website's own server. */
     private function get(string $url): ?string
     {
+        if (isset($this->kept[$url])) {
+            $r = wp_safe_remote_get($this->kept_base . $this->kept[$url], ['timeout' => 60]);
+            if (!is_wp_error($r) && 200 === wp_remote_retrieve_response_code($r)) {
+                return wp_remote_retrieve_body($r);
+            }
+            $this->log[] = 'Kept copy missing, taken from the website: ' . $url;
+        }
         if ('' !== $this->host && wp_parse_url($url, PHP_URL_HOST) === $this->host) {
             /** Seconds between two downloads from the copied website (a test serving the files itself sets 0). */
             $wait = $this->last + (float) apply_filters('anypress_copied_site_pace', self::PACE, $url) - microtime(true);

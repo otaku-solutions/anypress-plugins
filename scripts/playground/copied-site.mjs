@@ -21,6 +21,7 @@
 
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,8 +55,13 @@ for (const [path, fix] of [[resolve(CLIENT, 'vendor/autoload.php'), 'run compose
 
 // The stand-in website's files (stylesheet, font, pictures), served the way a website serves them.
 const TYPES = { '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
+// It also serves the read's own copies of some of them under /kept/, as the AnyPress API keeps them for demos.
+const asked = [];
+const keptFiles = {};
 const files = createServer((req, res) => {
-    const file = join(STAND_IN, 'site', decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    asked.push(req.url);
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    const file = join(STAND_IN, 'site', keptFiles[path.replace(/^\/kept\//, '')] ?? path);
     if (!file.startsWith(join(STAND_IN, 'site')) || !existsSync(file)) {
         res.writeHead(404).end();
         return;
@@ -70,7 +76,16 @@ function loadRead() {
         const pages = Object.fromEntries(readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => [f.replace(/\.json$/, ''), JSON.parse(readFileSync(join(dir, f), 'utf8'))]));
         return { url: (pages.home || Object.values(pages)[0]).url, pages };
     }
-    return JSON.parse(readFileSync(join(STAND_IN, 'read.json'), 'utf8').replaceAll('http://stand-in.test', `http://127.0.0.1:${FILES_PORT}`));
+    const standIn = JSON.parse(readFileSync(join(STAND_IN, 'read.json'), 'utf8').replaceAll('http://stand-in.test', `http://127.0.0.1:${FILES_PORT}`));
+    // The stylesheet and the first picture come with the read, kept elsewhere: the import takes those, not the website's.
+    const home = standIn.pages.home;
+    const map = {};
+    for (const url of [home.css[0], home.media.find((m) => m.kind === 'image')?.url].filter(Boolean)) {
+        const name = `copy-${createHash('sha256').update(url).digest('hex').slice(0, 16)}${extname(new URL(url).pathname)}`;
+        map[url] = name;
+        keptFiles[name] = new URL(url).pathname;
+    }
+    return { ...standIn, files: { base: `http://127.0.0.1:${FILES_PORT}/kept/`, map } };
 }
 const read = loadRead();
 
@@ -163,6 +178,10 @@ const browser = await chromium.launch();
 try {
     // Step 1: the import.
     const imported = await php(`echo wp_json_encode((new \\AnyPressClient\\Copy\\CopyImport())->run(json_decode(file_get_contents('/wordpress/copy-read.json'), true)));`);
+    if (!READ) {
+        const kept = Object.entries(read.files.map);
+        check(kept.every(([url, name]) => asked.includes(`/kept/${name}`) && !asked.includes(new URL(url).pathname)), `the import took the ${kept.length} files the read kept from where they were kept, not from the website`);
+    }
     check(imported.ok, `the import brought in ${imported.css} stylesheets and ${imported.media} of ${imported.of} pictures, videos and drawings${imported.log.length ? ` (${imported.log.slice(0, 5).join('; ')})` : ''}`);
     check(imported.forms.length > 0, `forms made in Fluent Forms: ${imported.forms.join(', ')}`);
     check(imported.menus.desktop > 0 && imported.menus.phone > 0, 'the main menu and the phone menu are WordPress menus');
