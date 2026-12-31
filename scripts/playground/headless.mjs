@@ -141,6 +141,8 @@ try {
     check(home.status === 302 && home.headers.get('location') === 'https://takewon.anypress.example', "a page visit goes to the business's own website", `${home.status} ${home.headers.get('location')}`);
     const page = await visit('/?p=1');
     check(page.status === 302, 'so does a post', String(page.status));
+    const preview = await visit('/?preview=true&p=1');
+    check(preview.status === 302, 'so does a visitor asking for a preview', String(preview.status));
     const robots = await visit('/robots.txt').then((r) => r.text());
     check(/^User-agent: \*\r?\nDisallow: \/\r?\n/m.test(robots), 'robots.txt keeps crawlers out', robots.slice(0, 200));
     const login = await visit('/wp-login.php');
