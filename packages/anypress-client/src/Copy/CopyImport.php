@@ -343,14 +343,21 @@ class CopyImport
             // Most pages first; on a tie, a look the home page doesn't use (the home page is the one drawn over a photo).
             uasort($groups, static fn ($a, $b) => (count($b) - count($a)) ?: ((int) in_array('home', $a, true) - (int) in_array('home', $b, true)));
             $n = 0;
+            $before = array_map('intval', (array) ($looks[$which] ?? []));
+            $taken = [];
             foreach ($groups as $sig => $keys) {
                 $items = (array) $pages[$keys[0]]['menus'][$which]['items'];
                 $post = ['post_type' => 'wp_navigation', 'post_status' => 'publish', 'post_title' => $n ? sprintf('%1$s (%2$d)', $title, $n + 1) : $title, 'post_content' => serialize_blocks(CopyMenuItems::blocks($items, $media))];
-                $old = $n ? (int) ($looks[$which][$sig] ?? 0) : (int) ($ids[$which] ?? 0);
-                if ($old && get_post($old)) {
+                // Each look keeps its own menu post; the main menu's post only if no other look holds it.
+                $old = (int) ($before[$sig] ?? 0);
+                if (!$old && !$n && !in_array((int) ($ids[$which] ?? 0), $before, true)) {
+                    $old = (int) ($ids[$which] ?? 0);
+                }
+                if ($old && !in_array($old, $taken, true) && get_post($old)) {
                     $post['ID'] = $old;
                 }
                 $id = (int) wp_insert_post(wp_slash($post));
+                $taken[] = $id;
                 $kept[$which][$sig] = $id;
                 if ($n) {
                     foreach ($keys as $key) {

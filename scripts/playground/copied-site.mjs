@@ -56,10 +56,8 @@ for (const [path, fix] of [[resolve(CLIENT, 'vendor/autoload.php'), 'run compose
 // The stand-in website's files (stylesheet, font, pictures), served the way a website serves them.
 const TYPES = { '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json' };
 // It also serves the read's own copies of some of them under /kept/, as the AnyPress API keeps them for demos.
-const asked = [];
 const keptFiles = {};
 const files = createServer((req, res) => {
-    asked.push(req.url);
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     const file = join(STAND_IN, 'site', keptFiles[path.replace(/^\/kept\//, '')] ?? path);
     if (!file.startsWith(join(STAND_IN, 'site')) || !existsSync(file)) {
@@ -96,6 +94,11 @@ const read = loadRead();
 const testPlugin = `<?php
 add_filter('http_request_host_is_external', static fn ($ok, $host) => $ok || '127.0.0.1' === $host, 10, 2);
 add_filter('http_allowed_safe_ports', static fn ($ports) => array_merge($ports, [${FILES_PORT}]));
+// Every address WordPress asks for, written down before the cache below can answer it.
+add_filter('pre_http_request', static function ($pre, $args, $url) {
+    file_put_contents('/wordpress/http-asked.txt', $url . "\n", FILE_APPEND);
+    return $pre;
+}, 1, 3);
 if (is_dir('/cache')) {
     add_filter('pre_http_request', static function ($pre, $args, $url) {
         $file = '/cache/' . md5($url);
@@ -182,11 +185,19 @@ try {
     const imported = await php(`echo wp_json_encode((new \\AnyPressClient\\Copy\\CopyImport())->run(json_decode(file_get_contents('/wordpress/copy-read.json'), true)));`);
     if (!READ) {
         const kept = Object.entries(read.files.map);
-        check(kept.every(([url, name]) => asked.includes(`/kept/${name}`) && !asked.includes(new URL(url).pathname)), `the import took the ${kept.length} files the read kept from where they were kept, not from the website`);
+        const wanted = (await php(`echo wp_json_encode(file(is_file('/wordpress/http-asked.txt') ? '/wordpress/http-asked.txt' : '/dev/null', FILE_IGNORE_NEW_LINES));`)).map((u) => new URL(u).pathname);
+        check(kept.every(([url, name]) => wanted.includes(`/kept/${name}`) && !wanted.includes(new URL(url).pathname)), `the import took the ${kept.length} files the read kept from where they were kept, not from the website`);
     }
     check(imported.ok, `the import brought in ${imported.css} stylesheets and ${imported.media} of ${imported.of} pictures, videos and drawings${imported.log.length ? ` (${imported.log.slice(0, 5).join('; ')})` : ''}`);
     check(imported.forms.length > 0, `forms made in Fluent Forms: ${imported.forms.join(', ')}`);
     check(imported.menus.desktop > 0 && imported.menus.phone > 0, 'the main menu and the phone menu are WordPress menus');
+    // A second import where another menu look becomes the main one: each look keeps its own menu post.
+    const looks = await php(`$m = new ReflectionMethod(\\AnyPressClient\\Copy\\CopyImport::class, 'menus'); $i = new \\AnyPressClient\\Copy\\CopyImport();
+        $look = fn ($t) => ['menus' => ['desktop' => ['items' => [['type' => 'link', 'label' => $t, 'url' => 'http://stand-in.test/']]]]];
+        [$ids, $kept] = $m->invoke($i, ['a1' => $look('A'), 'a2' => $look('A'), 'b1' => $look('B')], [], [], []);
+        [, $again] = $m->invoke($i, ['a1' => $look('A'), 'a2' => $look('A'), 'b1' => $look('B'), 'b2' => $look('B'), 'b3' => $look('B')], [], $ids, $kept);
+        echo wp_json_encode(['before' => $kept['desktop'], 'after' => $again['desktop']]);`);
+    check(Object.keys(looks.before).every((sig) => looks.after[sig] === looks.before[sig]) && new Set(Object.values(looks.after)).size === 2, 'menu looks keep their own menus when a second import ranks them the other way');
 
     const sample = await php(`echo wp_json_encode(['id' => (int) get_page_by_path('sample-page')?->ID]);`);
     // A demo's own sample pages, marked as the store template's Playground sample marks them: one as the demo wrote
@@ -268,9 +279,9 @@ try {
     if (!READ) {
         await view.goto(`${SITE}/`, { waitUntil: 'load' });
         const price = () => view.locator('.price:visible').first().textContent();
-        check((await price()).includes('$40'), 'the plans show the first state as the page loads');
+        check((await price()).trim() === '$40 a month', 'the plans show the first state as the page loads');
         await view.locator('.plan:visible button.tab', { hasText: 'Yearly' }).click();
-        check((await price()).includes('$400'), 'a tab picks its state');
+        check((await price()).trim() === '$400 a year', 'a tab picks its state');
         const second = view.locator('.a').nth(1);
         check(!(await second.isVisible()), 'an answer starts shut, as on the site');
         await view.locator('button.q', { hasText: 'How long' }).click();
@@ -281,6 +292,7 @@ try {
         await view.locator('a.open-window').click();
         check(await view.locator('dialog[data-anypress-window="kiln"][open]').count() === 1, 'the link opens its window');
         check(await view.locator('form.frm-fluent-form input[name="email"]').count() > 0, 'the sign-up form is a Fluent Forms form');
+        check(await view.locator('form.frm-fluent-form input[name="phone"][type="tel"]').count() > 0, 'a phone field comes in as a phone input, without Fluent Forms Pro');
         check(await view.locator('.cf-turnstile, [data-sitekey]').count() > 0, 'with Cloudflare\'s check box, as on the site');
         const about = await view.locator('.hero-copy a', { hasText: 'See how we work' }).getAttribute('href');
         check(about === `${SITE}/about/`, `links to a copied page go to the copy (${about})`);

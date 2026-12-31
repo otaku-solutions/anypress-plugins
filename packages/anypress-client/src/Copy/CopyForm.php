@@ -10,7 +10,7 @@ namespace AnyPressClient\Copy;
 class CopyForm
 {
     /** Copied field types => Fluent Forms elements. */
-    private const ELEMENTS = ['email' => 'input_email', 'textarea' => 'textarea', 'tel' => 'phone', 'number' => 'input_number', 'url' => 'input_url'];
+    private const ELEMENTS = ['email' => 'input_email', 'textarea' => 'textarea', 'number' => 'input_number', 'url' => 'input_url'];
 
     /** Makes the form; returns its id. `$turnstile` is the box's theme ('' for no box). */
     public function make(array $f, int $n, string $turnstile): int
@@ -55,6 +55,10 @@ class CopyForm
         $el = $defaults[isset($defaults['general'][$element]) ? 'general' : 'advanced'][$element];
         $el['attributes']['name'] = (string) (($field['name'] ?? '') ?: 'field_' . $k);
         $el['attributes']['placeholder'] = (string) ($field['placeholder'] ?? '');
+        if ('tel' === ($field['type'] ?? '')) {
+            // Fluent Forms' own phone field needs Pro; a text input of type tel keeps the field and the phone keyboard.
+            $el['attributes']['type'] = 'tel';
+        }
         // Fluent Forms' own class stays: its script finds the fields by it (first-typing spam check, validation).
         $el['attributes']['class'] = trim('ff-el-form-control ' . ($field['className'] ?? ''));
         $el['settings']['label'] = (string) ($field['label'] ?? '');

@@ -696,6 +696,14 @@
           "placeholder": "Your email",
           "required": true,
           "className": "field"
+         },
+         {
+          "type": "tel",
+          "name": "phone",
+          "label": "Your phone",
+          "placeholder": "Your phone",
+          "required": false,
+          "className": "field"
          }
         ],
         "submit": {
@@ -1042,6 +1050,14 @@
           "label": "Your email",
           "placeholder": "Your email",
           "required": true,
+          "className": "field"
+         },
+         {
+          "type": "tel",
+          "name": "phone",
+          "label": "Your phone",
+          "placeholder": "Your phone",
+          "required": false,
           "className": "field"
          }
         ],

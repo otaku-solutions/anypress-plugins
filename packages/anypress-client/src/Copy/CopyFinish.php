@@ -31,11 +31,11 @@ class CopyFinish
             if ($path) {
                 $log = array_merge($log, self::take_address($post, (string) end($path), '/' . implode('/', $path)));
             }
+            if ('home' === $key) {
+                self::home((int) $id, (array) ($page['head'] ?? []), $media); // First: the front page's address is the site's.
+            }
             $links[rtrim((string) wp_parse_url((string) $page['url'], PHP_URL_PATH), '/')] = (string) get_permalink((int) $id);
             self::search_details((int) $id, $page, $media);
-            if ('home' === $key) {
-                self::home((int) $id, (array) ($page['head'] ?? []), $media);
-            }
         }
         $log = array_merge($log, self::retire_sample(array_map('intval', array_values($ids))));
         $replaced = self::links($links, $origin, array_merge(array_values($ids), ...array_map('array_values', array_values((array) ($state['menuLooks'] ?? [])))));
@@ -55,8 +55,11 @@ class CopyFinish
             return [];
         }
         $log = [];
-        $in = get_posts(['post_type' => ['page', 'attachment'], 'name' => $want, 'post_parent' => (int) $page->post_parent, 'post_status' => 'any', 'numberposts' => -1, 'exclude' => [$page->ID]]);
+        $in = get_posts(['post_type' => ['page', 'attachment'], 'name' => $want, 'post_parent' => (int) $page->post_parent, 'post_status' => 'any', 'numberposts' => -1]);
         foreach ($in as $other) {
+            if ($other->ID === $page->ID) {
+                continue;
+            }
             if ('attachment' === $other->post_type) {
                 wp_update_post(['ID' => $other->ID, 'post_name' => $want . '-picture']);
             } else {
@@ -75,10 +78,11 @@ class CopyFinish
     private static function retire_sample(array $ours): array
     {
         $log = [];
-        $sample = get_posts(['post_type' => 'page', 'post_status' => 'publish', 'numberposts' => -1, 'meta_key' => '_anypress_sample', 'exclude' => $ours ?: [0]]);
-        foreach ($sample as $page) {
-            if (get_post_meta($page->ID, '_anypress_sample', true) !== md5($page->post_content)) {
-                continue; // Changed by someone: theirs now.
+        // Published pages are few, and get_posts loads their meta in one query.
+        foreach (get_posts(['post_type' => 'page', 'post_status' => 'publish', 'numberposts' => -1]) as $page) {
+            $mark = (string) get_post_meta($page->ID, '_anypress_sample', true);
+            if ('' === $mark || in_array($page->ID, $ours, true) || $mark !== md5($page->post_content)) {
+                continue; // Not a sample page, the copy's own, or changed by someone: theirs now.
             }
             wp_trash_post($page->ID);
             if ((int) get_option('page_for_posts') === $page->ID) {
