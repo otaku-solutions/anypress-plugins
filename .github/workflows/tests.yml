@@ -1282,20 +1282,31 @@ jobs:
           FLUENT_SUPPORT: ${{ matrix.fluent-support }}
         run: npm run support
 
-  back-office:
-    # A Back Office store (scripts/playground/back-office.mjs): FluentCRM's incoming webhook moves tags by name, and
-    # AnyPress Client's free "Tag Applied" trigger starts the automation once.
-    name: anypress-client Back Office on WordPress Playground (back-office)
+  headless:
+    # A Headless store (scripts/playground/headless.mjs): no public pages (visits go to the business's own website),
+    # Headless FluentCart's products, FluentCRM's incoming webhook moving tags by name, AnyPress Client's free
+    # "Tag Applied" trigger starting the automation once, and a ticket through Fluent Support with an application password.
+    name: anypress-client Headless on WordPress Playground (headless)
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+      - name: Pick the store template's branch
+        # A pull request that changes the site type in both repositories uses anypress-api's branch of the same name.
+        id: template
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          ref=main
+          if [ -n "$BRANCH" ] && git ls-remote --exit-code --heads https://github.com/otaku-solutions/anypress-api.git "$BRANCH" >/dev/null; then ref="$BRANCH"; fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout the store template
         uses: actions/checkout@v7
         with:
           repository: otaku-solutions/anypress-api
+          ref: ${{ steps.template.outputs.ref }}
           path: anypress-api
           sparse-checkout: |
             templates/anypress-store/roles.json
@@ -1308,8 +1319,9 @@ jobs:
           coverage: none
           tools: composer:v2
       - name: Composer install
-        working-directory: packages/anypress-client
-        run: composer install --no-dev --no-interaction --no-progress
+        run: |
+          composer install --working-dir=packages/anypress-client --no-dev --no-interaction --no-progress
+          composer install --working-dir=packages/headless-fluentcart --no-dev --no-interaction --no-progress
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
@@ -1319,11 +1331,11 @@ jobs:
       - name: Install Playground
         working-directory: scripts/playground
         run: npm ci
-      - name: Back Office test
+      - name: Headless test
         working-directory: scripts/playground
         env:
           ANYPRESS_API_DIR: ${{ github.workspace }}/anypress-api
-        run: npm run back-office
+        run: npm run headless
 
   launch-check:
     # AnyPress Client's launch check (scripts/playground/launch-check.mjs) on a website store: each placed form gets a

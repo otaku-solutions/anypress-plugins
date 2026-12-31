@@ -1,22 +1,26 @@
-// Test of a Back Office store on WordPress Playground: the CRM, emails and support desk behind a website or app built
-// somewhere else. The AnyPress theme, the Back Office site type's business plugins from wordpress.org at the store
-// template's versions (FluentCRM, Fluent Forms, Fluent Support, FluentSMTP sending simulated emails), FluentBooking as
-// a plugin the type leaves off, and AnyPress Client from this checkout with ANYPRESS_TENANT_ROLES=back-office.
-// The outside app is played by this script, over HTTP, the way the business's own app would call the store:
+// Test of a Headless store on WordPress Playground: the shop, CRM, emails and support desk behind a website or app
+// built somewhere else. The AnyPress theme, the Headless site type's business plugins from wordpress.org at the store
+// template's versions (FluentCRM, Fluent Forms, Fluent Support, FluentCart, FluentSMTP sending simulated emails),
+// Headless FluentCart and AnyPress Client from this checkout with ANYPRESS_TENANT_ROLES=headless, and FluentBooking as
+// a plugin the type leaves off. The outside app is played by this script, over HTTP, the way the business's own app
+// would call the store:
 //
+// - The store has no public pages: a page visit gets "not found" until the owner sets their website's address in
+//   Settings > General, then goes there; robots.txt keeps crawlers out; sign-in, FluentCRM's unsubscribe link and
+//   Headless FluentCart's product list keep answering. A store made as Back Office (the old name) gets the same plugins.
 // - FluentCRM's incoming webhook adds a contact with tags by name ("Trial"), then moves them on ("Customer" added,
 //   "Trial" taken off), the way an app passes on a Stripe payment.
 // - AnyPress Client's "Tag Applied" trigger (free FluentCRM has none) starts an automation set to "Customer" once,
 //   and not for other tags or a second "Customer".
 // - Stripe events (checkout, cancel, invoice paid and failed, past due, plan change, trial ending, expired checkout,
 //   refund, dispute), signed and checked by Stripe's own SDK, go through the
-//   AnyPress SDK's Back Office helper (anypress-api sdk/typescript) to the same webhook and move the tags.
+//   AnyPress SDK's Headless helper (anypress-api sdk/typescript) to the same webhook and move the tags.
 // - Fluent Support's REST API, signed in with a WordPress application password, opens a ticket for the contact.
 //
 //   cd scripts/playground && npm ci
-//   npm run back-office       # exit 1 on a failure
+//   npm run headless          # exit 1 on a failure
 //
-// Needs packages/anypress-client/vendor (composer install), an anypress-api checkout next to this repository (its
+// Needs packages/anypress-client/vendor and packages/headless-fluentcart/vendor (composer install in each), an anypress-api checkout next to this repository (its
 // store template's roles.json and build.sh; or ANYPRESS_API_DIR), and network access to downloads.wordpress.org.
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -30,14 +34,15 @@ import { captureEmails, listEmails } from './emails.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
 const CLIENT = resolve(ROOT, 'packages/anypress-client');
+const HEADLESS = resolve(ROOT, 'packages/headless-fluentcart');
 const API = process.env.ANYPRESS_API_DIR || resolve(ROOT, '../anypress-api');
 const TEMPLATE = resolve(API, 'templates/anypress-store');
 const THEME = resolve(HERE, 'preview-zips/anypress.zip');
 const PHP = process.env.PLAYGROUND_PHP || '8.3';
 const PORT = Number(process.env.PLAYGROUND_PORT || 9431);
-const TYPE = 'back-office';
+const TYPE = 'headless';
 
-for (const [path, fix] of [[resolve(CLIENT, 'vendor/autoload.php'), 'run composer install in packages/anypress-client'], [resolve(TEMPLATE, 'roles.json'), 'set ANYPRESS_API_DIR to an anypress-api checkout']]) {
+for (const [path, fix] of [[resolve(CLIENT, 'vendor/autoload.php'), 'run composer install in packages/anypress-client'], [resolve(HEADLESS, 'vendor/autoload.php'), 'run composer install in packages/headless-fluentcart'], [resolve(TEMPLATE, 'roles.json'), 'set ANYPRESS_API_DIR to an anypress-api checkout']]) {
     if (!existsSync(path)) {
         console.error(`${path} is missing: ${fix} first.`);
         process.exit(1);
@@ -46,7 +51,7 @@ for (const [path, fix] of [[resolve(CLIENT, 'vendor/autoload.php'), 'run compose
 
 // The store template's pins (build.sh lines are "<slug> <version> <sha256>").
 const pins = Object.fromEntries([...readFileSync(resolve(TEMPLATE, 'build.sh'), 'utf8').matchAll(/^([a-z0-9-]+) (\S+) [0-9a-f]{64}$/gm)].map((m) => [m[1], m[2]]));
-const SLUGS = ['fluent-crm', 'fluentform', 'fluent-support', 'fluent-smtp', 'fluent-booking'];
+const SLUGS = ['fluent-crm', 'fluentform', 'fluent-support', 'fluent-smtp', 'fluent-cart', 'fluent-booking'];
 for (const slug of SLUGS) {
     if (!pins[slug]) {
         console.error(`build.sh has no pin for ${slug}.`);
@@ -69,6 +74,7 @@ const blueprint = {
         { step: 'mkdir', path: '/wordpress/wp-content/plugins/anypress-client-data' },
         { step: 'writeFile', path: '/wordpress/wp-content/plugins/anypress-client-data/roles.json', data: readFileSync(resolve(TEMPLATE, 'roles.json'), 'utf8') },
         { step: 'writeFile', path: '/wordpress/wp-content/mu-plugins/0-anypress-store-env.php', data: `<?php putenv('ANYPRESS_IS_TENANT=true'); define('ANYPRESS_TENANT_ROLES', '${TYPE}');\n` },
+        { step: 'activatePlugin', pluginPath: 'headless-fluentcart/headless-fluentcart.php' },
         { step: 'activatePlugin', pluginPath: 'anypress-client/anypress-client.php' },
     ],
 };
@@ -80,7 +86,10 @@ const cli = await runCLI({
     php: PHP,
     port: PORT,
     blueprint,
-    mount: [{ hostPath: CLIENT, vfsPath: '/wordpress/wp-content/plugins/anypress-client' }],
+    mount: [
+        { hostPath: CLIENT, vfsPath: '/wordpress/wp-content/plugins/anypress-client' },
+        { hostPath: HEADLESS, vfsPath: '/wordpress/wp-content/plugins/headless-fluentcart' },
+    ],
     verbosity: 'quiet',
 });
 const base = cli.serverUrl.replace(/\/$/, '');
@@ -101,9 +110,11 @@ const check = (ok, what, detail = '') => {
 };
 
 try {
-    // The site type's plugins: the business ones on, FluentBooking (not in Back Office) off.
+    // The site type's plugins: the business ones on, FluentBooking (not in Headless) off.
     const active = await php(`
         echo wp_json_encode([
+            'cart' => is_plugin_active('fluent-cart/fluent-cart.php'),
+            'headless' => is_plugin_active('headless-fluentcart/headless-fluentcart.php'),
             'crm' => is_plugin_active('fluent-crm/fluent-crm.php'),
             'forms' => is_plugin_active('fluentform/fluentform.php'),
             'support' => is_plugin_active('fluent-support/fluent-support.php'),
@@ -112,7 +123,55 @@ try {
         ]);
     `);
     check(active.crm && active.forms && active.support && active.smtp, 'FluentCRM, Fluent Forms, Fluent Support and FluentSMTP are on', JSON.stringify(active));
-    check(!active.booking, 'FluentBooking, which Back Office leaves out, is off');
+    check(active.cart && active.headless, 'FluentCart and Headless FluentCart are on', JSON.stringify(active));
+    check(!active.booking, 'FluentBooking, which Headless leaves out, is off');
+    const oldName = await php(`
+        $roles = json_decode(file_get_contents(WP_PLUGIN_DIR . '/anypress-client-data/roles.json'), true);
+        $plan = fn ($types) => \\AnyPressClient\\Features\\RolesManager::plan_for(\\AnyPressClient\\Features\\RolesManager::current_names($types), $roles);
+        echo wp_json_encode(['old' => $plan(['back-office']), 'new' => $plan(['headless'])]);
+    `);
+    check(oldName.old.matched && JSON.stringify(oldName.old) === JSON.stringify(oldName.new), 'a store made as Back Office gets the Headless plugins', JSON.stringify(oldName.old));
+
+    // No public pages: "not found" until the owner sets their website's address, then visits go there.
+    const visit = (path) => fetch(`${base}${path}`, { redirect: 'manual' });
+    let home = await visit('/');
+    check(home.status === 404 && (await home.text()).includes('This site has no public pages.'), 'without an address, a page visit is not found', String(home.status));
+    await php(`update_option('anypress_headless_site_url', 'https://takewon.anypress.example'); echo '{}';`);
+    home = await visit('/');
+    check(home.status === 302 && home.headers.get('location') === 'https://takewon.anypress.example', "a page visit goes to the business's own website", `${home.status} ${home.headers.get('location')}`);
+    const page = await visit('/?p=1');
+    check(page.status === 302, 'so does a post', String(page.status));
+    const robots = await visit('/robots.txt').then((r) => r.text());
+    check(robots.includes('Disallow: /'), 'robots.txt keeps crawlers out', robots.slice(0, 200));
+    const login = await visit('/wp-login.php');
+    check(login.status === 200, 'the sign-in page still opens', String(login.status));
+    const field = await php(`
+        wp_set_current_user(1);
+        require_once ABSPATH . 'wp-admin/includes/template.php';
+        // Only AnyPress Client's own admin_init step: other plugins' would redirect to their set-up screens.
+        foreach ($GLOBALS['wp_filter']['admin_init']->callbacks as $callbacks) {
+            foreach ($callbacks as $callback) {
+                if (is_array($callback['function']) && $callback['function'][0] instanceof \\AnyPressClient\\Features\\HeadlessSite) {
+                    call_user_func($callback['function']);
+                }
+            }
+        }
+        global $wp_settings_fields;
+        echo wp_json_encode(['field' => isset($wp_settings_fields['general']['default']['anypress_headless_site_url'])]);
+    `);
+    check(field.field === true, "Settings > General has \"Your website's address\"", JSON.stringify(field));
+
+    // The shop for the business's own website: Headless FluentCart lists a product made in FluentCart.
+    await php(`
+        wp_set_current_user(1);
+        $product = \\FluentCart\\App\\Models\\Product::query()->create(['post_title' => 'Pro Plan', 'post_excerpt' => 'Clips every month.', 'post_content' => '<p>Clips every month.</p>', 'post_status' => 'publish', 'post_type' => 'fluent-products', 'post_name' => 'pro-plan']);
+        $made = $product->variants()->createMany([['variation_title' => 'Monthly', 'item_price' => 2900, 'compare_price' => 0, 'stock_status' => 'in-stock', 'payment_type' => 'onetime', 'fulfillment_type' => 'digital', 'manage_stock' => 0, 'total_stock' => 0, 'available' => 0, 'serial_index' => 1, 'item_status' => 'active', 'other_info' => ['payment_type' => 'onetime']]]);
+        $product->detail()->create(['post_id' => $product->ID, 'fulfillment_type' => 'digital', 'variation_type' => 'simple', 'manage_stock' => 0, 'stock_availability' => 'in-stock', 'min_price' => 2900, 'max_price' => 2900, 'default_variation_id' => $made->first()->id]);
+        echo '{}';
+    `);
+    const products = await fetch(`${base}/wp-json/headless-fluentcart/v1/products`, { headers: { accept: 'application/json' } });
+    const productText = await products.text();
+    check(products.status === 200 && productText.includes('Pro Plan'), "Headless FluentCart lists the shop's products", `${products.status} ${productText.slice(0, 300)}`);
 
     // The owner's set-up: an incoming webhook, and an automation that starts on "Customer", tags the contact
     // "Welcome Sent" and sends a welcome email, saved the way FluentCRM's editor saves one (saveEmailAction).
@@ -177,6 +236,12 @@ try {
     check(signup.success === true, 'the webhook takes a new contact', JSON.stringify(signup));
     let ava = await contact();
     check(ava?.name === 'Ava Reyes' && ava.tags.includes('Trial'), 'the contact is in FluentCRM, tagged Trial', JSON.stringify(ava));
+    const unsubscribe = (await php(`
+        $c = \\FluentCrm\\App\\Models\\Subscriber::where('email', 'ava@anypress.example')->first();
+        echo wp_json_encode(['url' => add_query_arg(['fluentcrm' => 1, 'route' => 'unsubscribe', 'secure_hash' => fluentCrmGetContactManagedHash($c->id)], home_url('/'))]);
+    `)).url.replace(/^https?:\/\/[^/]+/, base);
+    const unsubscribePage = await fetch(unsubscribe, { redirect: 'manual' });
+    check(unsubscribePage.status === 200, "FluentCRM's unsubscribe link still opens its page", `${unsubscribePage.status} ${unsubscribePage.headers.get('location')}`);
     check(ava?.runs === 0, 'the Customer automation has not started for a Trial tag', JSON.stringify(ava));
 
     // Payment in the app (Stripe's checkout.session.completed): Customer added, Trial taken off.
@@ -224,15 +289,15 @@ try {
     check(ticket?.email === 'ava@anypress.example' && ticket.title === 'My clips stopped exporting', "the ticket is in Fluent Support under the contact's email", JSON.stringify(ticket));
 
     // Payments in the app, end to end: Stripe events signed and checked by Stripe's own SDK, turned into contact
-    // updates by the AnyPress SDK's Back Office helper, sent to the same webhook. Runs when the anypress-api checkout
+    // updates by the AnyPress SDK's Headless helper, sent to the same webhook. Runs when the anypress-api checkout
     // has the helper and its node_modules (npm ci there).
-    const helperPath = resolve(API, 'sdk/typescript/src/back-office.ts');
+    const helperPath = resolve(API, 'sdk/typescript/src/headless.ts');
     const stripePath = resolve(API, 'node_modules/stripe/package.json');
     if (existsSync(helperPath) && existsSync(stripePath)) {
         const { contactUpdateFromStripe, sendContactUpdate } = await import(pathToFileURL(helperPath).href);
         const { default: Stripe } = await import(pathToFileURL(createRequire(stripePath).resolve('stripe')).href);
-        const stripe = new Stripe('sk_test_back_office');
-        const secret = 'whsec_back_office_playground';
+        const stripe = new Stripe('sk_test_headless');
+        const secret = 'whsec_headless_playground';
         const handle = async (type, object, options, previous) => {
             const data = previous ? { object, previous_attributes: previous } : { object };
             const payload = JSON.stringify({ id: `evt_${type.replace(/\W/g, '_')}`, object: 'event', type, data });

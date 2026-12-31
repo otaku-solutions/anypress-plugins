@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [smoke, export, forms, support, back-office]
+        test: [smoke, export, forms, support, headless]
     steps:
       - uses: actions/checkout@v7
       - name: Checkout the store template
@@ -75,7 +75,7 @@ jobs:
           tools: composer:v2
       - name: Composer install
         run: |
-          for package in anypress-client anypress-host anypress-export; do
+          for package in anypress-client anypress-host anypress-export headless-fluentcart; do
             (cd "packages/$package" && composer install --no-dev --no-interaction --no-progress --quiet)
           done
       - uses: actions/setup-node@v7
