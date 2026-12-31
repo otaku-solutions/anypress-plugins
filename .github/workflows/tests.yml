@@ -1293,25 +1293,28 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-      - name: Pick the store template's branch
-        # A pull request that changes the site type in both repositories uses anypress-api's branch of the same name.
-        id: template
-        env:
-          BRANCH: ${{ github.head_ref }}
-        run: |
-          ref=main
-          if [ -n "$BRANCH" ] && git ls-remote --exit-code --heads https://github.com/otaku-solutions/anypress-api.git "$BRANCH" >/dev/null; then ref="$BRANCH"; fi
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout the store template
         uses: actions/checkout@v7
         with:
           repository: otaku-solutions/anypress-api
-          ref: ${{ steps.template.outputs.ref }}
           path: anypress-api
           sparse-checkout: |
             templates/anypress-store/roles.json
             templates/anypress-store/build.sh
           sparse-checkout-cone-mode: false
+      - name: Use the store template's files from a matching branch
+        # A pull request that changes the site type in both repositories reads roles.json and build.sh (data only, never
+        # run) from anypress-api's branch of the same name, when there is one.
+        if: github.event_name == 'pull_request'
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if git ls-remote --exit-code --heads https://github.com/otaku-solutions/anypress-api.git "$BRANCH" >/dev/null; then
+            for file in roles.json build.sh; do
+              curl -fsSL -o "anypress-api/templates/anypress-store/$file" "https://raw.githubusercontent.com/otaku-solutions/anypress-api/$(git ls-remote https://github.com/otaku-solutions/anypress-api.git "refs/heads/$BRANCH" | cut -f1)/templates/anypress-store/$file"
+            done
+            echo "Store template files from anypress-api $BRANCH"
+          fi
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
