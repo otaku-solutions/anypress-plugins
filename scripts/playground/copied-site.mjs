@@ -187,6 +187,10 @@ try {
     check(imported.menus.desktop > 0 && imported.menus.phone > 0, 'the main menu and the phone menu are WordPress menus');
 
     const sample = await php(`echo wp_json_encode(['id' => (int) get_page_by_path('sample-page')?->ID]);`);
+    // A demo's own sample pages, marked as the store template's Playground sample marks them: one as the demo wrote
+    // it, one the visitor changed.
+    const demo = await php(`$mk = function ($title, $content, $mark) { $id = wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => $title, 'post_content' => $content]); update_post_meta($id, '_anypress_sample', $mark); return $id; };
+        echo wp_json_encode(['untouched' => $mk('Sample Recipes', '<!-- wp:paragraph --><p>Pasta</p><!-- /wp:paragraph -->', md5('<!-- wp:paragraph --><p>Pasta</p><!-- /wp:paragraph -->')), 'changed' => $mk('Sample Story', '<!-- wp:paragraph --><p>Our own words</p><!-- /wp:paragraph -->', md5('older words'))]);`);
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
     page.on('pageerror', (error) => console.log(`     (build screen error: ${error.message})`));
@@ -282,6 +286,10 @@ try {
         check(seo.title === 'About us | Harbor Lane Studio' && seo.description === 'Who makes the pieces.', 'its search title and description are set in Rank Math');
         check(seo.image.includes('/wp-content/uploads/'), `and its sharing picture, from the Media Library (${seo.image})`);
     }
+
+    const after = await php(`echo wp_json_encode(['untouched' => get_post_status(${demo.untouched}), 'changed' => get_post_status(${demo.changed})]);`);
+    check(after.untouched === 'trash', `a demo's sample page nothing replaced goes to the bin (${after.untouched})`);
+    check(after.changed === 'publish', `a sample page the visitor changed stays (${after.changed})`);
 
     // A page that isn't a copy is left as it was.
     if (sample.id) {

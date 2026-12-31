@@ -6,7 +6,8 @@ namespace AnyPressClient\Copy;
  * "A copy of my website", step 3 of 3, after the pages are built: each copied page takes the copied site's address
  * (a sample page in the way goes to the bin, so it can be restored), links between copied pages go to the copies,
  * each page gets its own search title, description and sharing picture (Rank Math), and the copied home page becomes
- * the home page, with the site's name and icon.
+ * the home page, with the site's name and icon. On a demo, the sample business's pages that nothing replaced go to the
+ * bin too, so the copy shows only the copied site's pages.
  */
 class CopyFinish
 {
@@ -36,6 +37,7 @@ class CopyFinish
                 self::home((int) $id, (array) ($page['head'] ?? []), $media);
             }
         }
+        $log = array_merge($log, self::retire_sample(array_map('intval', array_values($ids))));
         $replaced = self::links($links, $origin, array_merge(array_values($ids), array_values((array) ($state['menus'] ?? []))));
         $addresses = [];
         foreach ($ids as $key => $id) {
@@ -63,6 +65,27 @@ class CopyFinish
             }
         }
         wp_update_post(['ID' => $page->ID, 'post_name' => $want]);
+        return $log;
+    }
+
+    /**
+     * A demo's sample pages (marked _anypress_sample with an md5 of the words the demo wrote) that still hold those
+     * words go to the bin. Stores never have the mark, so nothing happens there.
+     */
+    private static function retire_sample(array $ours): array
+    {
+        $log = [];
+        $sample = get_posts(['post_type' => 'page', 'post_status' => 'publish', 'numberposts' => -1, 'meta_key' => '_anypress_sample', 'exclude' => $ours ?: [0]]);
+        foreach ($sample as $page) {
+            if (get_post_meta($page->ID, '_anypress_sample', true) !== md5($page->post_content)) {
+                continue; // Changed by someone: theirs now.
+            }
+            wp_trash_post($page->ID);
+            if ((int) get_option('page_for_posts') === $page->ID) {
+                update_option('page_for_posts', 0);
+            }
+            $log[] = 'Sample page moved to the bin: ' . $page->post_title;
+        }
         return $log;
     }
 
