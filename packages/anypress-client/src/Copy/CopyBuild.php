@@ -46,7 +46,7 @@ class CopyBuild
     /** The page editor, opened with the flag, builds the copied pages (build.js) once its blocks are registered. */
     public function build_screen(): void
     {
-        if (empty($_GET[self::FLAG]) || !self::allowed()) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks the script; every save goes through the REST routes with their nonce.
+        if (empty($_GET[self::FLAG]) || !self::allowed() || self::not_ready()) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks the script; every save goes through the REST routes with their nonce.
             return;
         }
         wp_enqueue_script('anypress-copy-build', CopiedSite::asset('build.js'), ['wp-blocks', 'wp-api-fetch', 'wp-data', 'wp-block-editor'], ANYPRESS_CLIENT_VERSION, true);
@@ -155,14 +155,23 @@ class CopyBuild
         }
         $result = (new CopyFinish())->run();
         $state = (array) get_option(CopyImport::STATE, []);
+        // Built: opening the build screen again (a link someone sends) builds nothing until the next import.
+        $state['build'] = false;
+        update_option(CopyImport::STATE, $state, false);
         $result['checks'] = (array) ($state['checks'] ?? []);
         return new \WP_REST_Response($result);
     }
 
-    /** The answer while the last import did not bring everything in: nothing is built from an incomplete copy. */
+    /**
+     * The answer while there is nothing to build: the last import did not bring everything in (nothing is built from an
+     * incomplete copy), or its pages were already built (each import is built once, by the import that asked for it).
+     */
     private static function not_ready(): ?\WP_REST_Response
     {
         $state = (array) get_option(CopyImport::STATE, []);
-        return empty($state['ready']) ? new \WP_REST_Response(['message' => __('The last import of the website did not bring in every stylesheet and picture, so no page is built from it. Import it again.', 'anypress-client')], 409) : null;
+        if (empty($state['ready'])) {
+            return new \WP_REST_Response(['message' => __('The last import of the website did not bring in every stylesheet and picture, so no page is built from it. Import it again.', 'anypress-client')], 409);
+        }
+        return empty($state['build']) ? new \WP_REST_Response(['message' => __('These copied pages are already built. Import the website again to build them again.', 'anypress-client')], 409) : null;
     }
 }

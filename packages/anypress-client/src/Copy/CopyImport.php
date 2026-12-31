@@ -33,6 +33,13 @@ class CopyImport
     private string $kept_base = '';
     private int $stylesheets_wanted = 0;
 
+    /** File types a stylesheet may point at that are kept beside it in uploads. */
+    private const ASSET_TYPES = ['woff2', 'woff', 'ttf', 'otf', 'eot', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico', 'cur', 'css'];
+    private const SVG_NS = 'http://www.w3.org/2000/svg';
+    private const XLINK_NS = 'http://www.w3.org/1999/xlink';
+    /** Drawing elements: shapes, text, paint servers, clipping, masks and filters. */
+    private const SVG_ELEMENTS = ['svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'metadata', 'style', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'textPath', 'linearGradient', 'radialGradient', 'stop', 'pattern', 'clipPath', 'mask', 'marker', 'filter', 'feBlend', 'feColorMatrix', 'feComponentTransfer', 'feComposite', 'feConvolveMatrix', 'feDiffuseLighting', 'feDisplacementMap', 'feDistantLight', 'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feGaussianBlur', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset', 'fePointLight', 'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence'];
+
     /**
      * Runs the import. Returns a summary with `ok` false (and why in `log`) when a stylesheet or a picture could not be
      * brought in: a copy without them is not a copy, so no page is built from it.
@@ -85,6 +92,8 @@ class CopyImport
         // Every stylesheet and every picture, or no page is built from it (CopyBuild asks for `ready`).
         $ok = $css && count($css) === $this->stylesheets_wanted && count(array_intersect_key($state['media'], $all)) === count($all);
         $state['ready'] = $ok;
+        // The page build runs once for this import: the build screen starts nothing without it (CopyBuild).
+        $state['build'] = $ok;
         update_option(self::STATE, $state, false);
         return ['ok' => $ok, 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => $forms, 'menus' => $state['menus'], 'log' => $this->log];
     }
@@ -159,10 +168,20 @@ class CopyImport
         }
         $abs = \WP_Http::make_absolute_url($ref, $from);
         $name = substr(md5($abs), 0, 10) . '-' . sanitize_file_name(basename((string) wp_parse_url($abs, PHP_URL_PATH)));
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (!in_array($ext, self::ASSET_TYPES, true)) {
+            // Only fonts, pictures and stylesheets are written into uploads: never a file the server might run or open as a page.
+            $this->log[] = 'File left out (not a font, picture or stylesheet): ' . $abs;
+            return $whole;
+        }
         if (!file_exists($this->dir . '/assets/' . $name)) {
             $file = $this->get($abs);
             if (null === $file) {
                 $this->log[] = 'File missing: ' . $abs;
+                return $whole;
+            }
+            if (!self::asset_is($ext, $file)) {
+                $this->log[] = 'File left out (not the font, picture or stylesheet its name says): ' . $abs;
                 return $whole;
             }
             file_put_contents($this->dir . '/assets/' . $name, $file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
@@ -170,10 +189,70 @@ class CopyImport
         return 'url(' . $this->base . '/assets/' . $name . ')';
     }
 
-    /** Whether an SVG is a plain drawing: no scripts, events, outside links or embedded documents. */
+    /** Whether a file a stylesheet points at is what its type says: a font's signature, a picture, a plain drawing or plain CSS. */
+    public static function asset_is(string $ext, string $body): bool
+    {
+        $fonts = ['woff2' => ['wOF2'], 'woff' => ['wOFF'], 'ttf' => ["\x00\x01\x00\x00", 'true'], 'otf' => ['OTTO', "\x00\x01\x00\x00"]];
+        if (isset($fonts[$ext])) {
+            return in_array(substr($body, 0, 4), $fonts[$ext], true);
+        }
+        if ('svg' === $ext) {
+            return self::plain_svg($body);
+        }
+        if ('css' === $ext) {
+            return !str_contains(strtolower($body), '<?php');
+        }
+        if ('eot' === $ext) {
+            // An Embedded OpenType font: its header says "LP" at byte 34.
+            return 'LP' === substr($body, 34, 2);
+        }
+        $type = (string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body);
+        return str_starts_with($type, 'image/') && 'image/svg+xml' !== $type;
+    }
+
+    /**
+     * Whether an SVG is a plain drawing: parsed as XML, every element a drawing element in the SVG namespace, every
+     * attribute a plain one (no events, links only inside the drawing, styles without outside files).
+     */
     public static function plain_svg(string $svg): bool
     {
-        return str_contains($svg, '<svg') && !preg_match('#<\s*(?:[a-z][\w.-]*:)?(script|foreignObject|iframe|embed|object)\b|\bon[a-z]+\s*=|javascript:|@import|<!ENTITY|<!DOCTYPE|xlink:href\s*=\s*["\']\s*(?!\#)|\bhref\s*=\s*["\']\s*(?!\#)#i', $svg);
+        if (!str_contains($svg, '<svg') || preg_match('/<!(DOCTYPE|ENTITY)/i', $svg)) {
+            return false;
+        }
+        $doc = new \DOMDocument();
+        $was = libxml_use_internal_errors(true);
+        $loaded = $doc->loadXML($svg, LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($was);
+        if (!$loaded || !$doc->documentElement || 'svg' !== $doc->documentElement->localName) {
+            return false;
+        }
+        foreach ($doc->getElementsByTagName('*') as $el) {
+            if (self::SVG_NS !== $el->namespaceURI || !in_array($el->localName, self::SVG_ELEMENTS, true)) {
+                return false;
+            }
+            if ('style' === $el->localName && !self::plain_css($el->textContent)) {
+                return false;
+            }
+            foreach ($el->attributes as $at) {
+                if (!in_array((string) $at->namespaceURI, ['', self::XLINK_NS, 'http://www.w3.org/XML/1998/namespace'], true) || str_starts_with(strtolower($at->localName), 'on')) {
+                    return false;
+                }
+                if ('href' === $at->localName && !str_starts_with(trim($at->value), '#')) {
+                    return false;
+                }
+                if (!self::plain_css($at->value)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** CSS in a drawing that loads nothing from outside it: no @import and url() only to the drawing's own parts. */
+    private static function plain_css(string $css): bool
+    {
+        return !preg_match('/@import|javascript:|url\(\s*[\'"]?\s*(?!#)/i', $css);
     }
 
     /** The original file behind a resized copy from Next.js's picture route (/_next/image?url=...). */

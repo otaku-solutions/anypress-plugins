@@ -14,6 +14,10 @@ class CopiedBlocks
     private const CONTROLS = ['state', 'pick', 'expand', 'panel', 'icon', 'reveal', 'frames', 'pin', 'dialog', 'opens'];
     /** Plain attributes a piece may carry over from the copied site. */
     private const ATTRIBUTES = '/^(aria-[a-z-]+|role|data-[a-z0-9-]+|style|hidden|lang|dir|tabindex|title|target|rel|type|method|loading|decoding|datetime|for|preload)$/';
+    /** Data attributes only this plugin writes (Interactivity API directives and its own): never taken from a block. */
+    private const OWN_DATA = '/^data-(wp|anypress)-/i';
+    /** The tags a copied block may take: page structure, text, lists, tables, forms and frames. */
+    private const TAGS = ['a', 'abbr', 'address', 'article', 'aside', 'b', 'blockquote', 'button', 'caption', 'cite', 'code', 'dd', 'details', 'dialog', 'div', 'dl', 'dt', 'em', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'i', 'iframe', 'label', 'legend', 'li', 'main', 'mark', 'nav', 'ol', 'optgroup', 'option', 'p', 'pre', 'q', 's', 'section', 'select', 'small', 'span', 'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'time', 'tr', 'u', 'ul'];
 
     public function __construct()
     {
@@ -71,7 +75,7 @@ class CopiedBlocks
         if ('' === $tag) {
             return 'core/paragraph' === $block ? $m[1] . $m[4] . $m[5] : $content;
         }
-        if (!preg_match('/^[a-z][a-z0-9-]*$/', $tag) || in_array($tag, ['script', 'style', 'object', 'embed'], true) || ('iframe' === $tag && !self::frame_source($attrs))) {
+        if (!in_array($tag, self::TAGS, true) || ('iframe' === $tag && !self::frame_source($attrs))) {
             return $content;
         }
         $outer = 'core/group' === $block ? (string) preg_replace('/(class="[^"]*?)\bwp-block-group\s?/', '$1', $m[3]) : $m[3];
@@ -143,6 +147,12 @@ class CopiedBlocks
         return $tags->get_updated_html();
     }
 
+    /** Whether an attribute of the copied site is carried onto a block: plain ones, never this plugin's own directives. */
+    public static function carried(string $name): bool
+    {
+        return (bool) preg_match(self::ATTRIBUTES, $name) && !preg_match(self::OWN_DATA, $name);
+    }
+
     /** The copied site's plain attributes on the piece's outer tag. */
     private static function carry(\WP_HTML_Tag_Processor $tags, array $attrs): void
     {
@@ -156,7 +166,7 @@ class CopiedBlocks
             } elseif ('src' === $name && 'IFRAME' === $tags->get_tag()) {
                 $tags->set_attribute('src', esc_url(self::frame_source(['anypressAttrs' => ['src' => $value]])));
                 $tags->set_attribute('loading', 'lazy');
-            } elseif (preg_match(self::ATTRIBUTES, $name)) {
+            } elseif (self::carried($name)) {
                 $tags->set_attribute($name, is_bool($value) ? $value : (string) $value);
             }
         }

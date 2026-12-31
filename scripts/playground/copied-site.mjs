@@ -212,12 +212,13 @@ try {
     const address = await php(`$mk = fn ($t, $slug, $c) => get_post(wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => $t, 'post_name' => $slug, 'post_content' => $c]));
         $sample = $mk('Sample Team', 'check-team', 'Sample words'); update_post_meta($sample->ID, '_anypress_sample', md5('Sample words'));
         $own = get_post(wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Our Story', 'post_name' => 'check-story', 'post_content' => 'Our words', 'post_date' => '2026-06-01 10:00:00']));
-        wp_update_post(['ID' => $own->ID, 'post_content' => 'Our own words']); // Changed later in the editor.
+        wp_update_post(['ID' => $own->ID, 'post_content' => 'Our own words']); update_post_meta($own->ID, '_edit_lock', time() . ':1'); // Changed later in the editor.
         $starter = $mk('Pricing', 'check-pricing', 'Starter words'); // Made by the store, never changed.
+        $written = $mk('Prices', 'check-prices', 'Written in one go'); update_post_meta($written->ID, '_edit_lock', time() . ':1'); // Someone's own, written once in the editor.
         $m = new ReflectionMethod(\\AnyPressClient\\Copy\\CopyFinish::class, 'take_address');
-        $m->invoke(null, $mk('Team', 'team-copy', ''), 'check-team', '/check-team'); $copy = $mk('Story', 'story-copy', ''); $m->invoke(null, $copy, 'check-story', '/check-story'); $m->invoke(null, $mk('Pricing', 'pricing-copy', ''), 'check-pricing', '/check-pricing');
-        echo wp_json_encode(['sample' => get_post_status($sample->ID), 'own' => get_post($own->ID)->post_status . ' ' . get_post($own->ID)->post_name, 'copy' => get_post($copy->ID)->post_name, 'starter' => get_post_status($starter->ID)]);`);
-    check('trash' === address.sample && 'trash' === address.starter && 'publish check-story' === address.own && 'check-story' !== address.copy, `a copied page's address: untouched sample and starter pages binned, an edited page kept (${address.own}), copy at ${address.copy}`);
+        $m->invoke(null, $mk('Team', 'team-copy', ''), 'check-team', '/check-team'); $copy = $mk('Story', 'story-copy', ''); $m->invoke(null, $copy, 'check-story', '/check-story'); $m->invoke(null, $mk('Pricing', 'pricing-copy', ''), 'check-pricing', '/check-pricing'); $m->invoke(null, $mk('Prices', 'prices-copy', ''), 'check-prices', '/check-prices');
+        echo wp_json_encode(['sample' => get_post_status($sample->ID), 'own' => get_post($own->ID)->post_status . ' ' . get_post($own->ID)->post_name, 'copy' => get_post($copy->ID)->post_name, 'starter' => get_post_status($starter->ID), 'written' => get_post_status($written->ID)]);`);
+    check('trash' === address.sample && 'trash' === address.starter && 'publish check-story' === address.own && 'publish' === address.written && 'check-story' !== address.copy, `a copied page's address: untouched sample and starter pages binned, pages someone wrote kept (${address.own}, ${address.written}), copy at ${address.copy}`);
 
     const sample = await php(`echo wp_json_encode(['id' => (int) get_page_by_path('sample-page')?->ID]);`);
     // A demo's own sample pages, marked as the store template's Playground sample marks them: one as the demo wrote
@@ -243,6 +244,19 @@ try {
         check(p.invalid === 0 && p.html === 0 && p.missing.length === 0, `${key}: ${p.total} blocks, ${p.invalid} invalid, ${p.html} Custom HTML${p.missing.length ? `, left out: ${p.missing.join(', ')}` : ''}`);
     }
     check(built.finished?.pages === Object.keys(read.pages).length, `the finish gave ${built.finished?.pages} pages their addresses and changed ${built.finished?.linksReplaced} links to the copies`);
+    // Built once per import: the same build link opened again (sent by someone else) starts nothing.
+    await page.goto(`${SITE}/wp-admin/post-new.php?post_type=page&anypress-copy=build`, { waitUntil: 'load', timeout: 120000 });
+    await page.waitForTimeout(3000);
+    const again = await page.evaluate(() => ({ script: !!window.anypressCopyBuild, result: !!window.anypressCopyResult }));
+    const replan = await php(`$r = rest_do_request(new WP_REST_Request('GET', '/' . \\AnyPressClient\\Features\\PluginBootstrap::API_V1_NAMESPACE . '/copy/plan')); echo wp_json_encode(['status' => $r->get_status()]);`);
+    check(!again.script && !again.result && 409 === replan.status, `the build link does nothing once the copy is built (plan answers ${replan.status})`);
+    // A stylesheet's url() to a file that isn't a font, picture or stylesheet, or isn't what its name says, is never written.
+    const kept = await php(`$i = new \\AnyPressClient\\Copy\\CopyImport(); $d = new ReflectionProperty($i, 'dir'); $dir = wp_upload_dir()['basedir'] . '/anypress-check'; wp_mkdir_p($dir . '/assets'); $d->setValue($i, $dir);
+        add_filter('pre_http_request', static fn ($pre, $args, $url) => str_starts_with($url, 'http://stand-in.test/') ? ['headers' => [], 'body' => '<?php echo 1;', 'response' => ['code' => 200, 'message' => 'OK'], 'cookies' => [], 'filename' => null] : $pre, 5, 3);
+        $m = new ReflectionMethod($i, 'asset'); $out = [];
+        foreach (['payload.php', 'page.html', 'fake.png'] as $f) { $out[$f] = $m->invoke($i, 'url(' . $f . ')', $f, 'http://stand-in.test/style.css'); }
+        echo wp_json_encode(['out' => $out, 'log' => (new ReflectionProperty($i, 'log'))->getValue($i), 'files' => array_values(array_diff(scandir($dir . '/assets'), ['.', '..']))]);`);
+    check(0 === kept.files.length && kept.out['payload.php'] === 'url(payload.php)' && kept.log.some((l) => l.includes('its name says') && l.includes('fake.png')), `files a stylesheet points at that aren't fonts or pictures, or aren't what their names say, stay out of uploads (${kept.log.join(' | ')})`);
 
     // A copied page as a visitor sees it.
     const visitor = await browser.newContext({ viewport: { width: 1440, height: 1000 } });

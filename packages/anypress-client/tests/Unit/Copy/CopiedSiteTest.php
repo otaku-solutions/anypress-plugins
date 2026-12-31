@@ -75,6 +75,28 @@ class CopiedSiteTest extends TestCase
     }
 
     #[Test]
+    public function only_page_tags_are_written(): void
+    {
+        foreach (['svg', 'math', 'template', 'object', 'embed', 'base', 'meta', 'link', 'noscript', 'frameset', 'img'] as $tag) {
+            $this->assertSame('<p>Hi</p>', CopiedBlocks::retag('<p>Hi</p>', 'core/paragraph', $tag), $tag);
+        }
+        $this->assertSame('<dialog class="x">Hi</dialog>', CopiedBlocks::retag('<div class="wp-block-group x">Hi</div>', 'core/group', 'dialog'));
+    }
+
+    #[Test]
+    public function the_plugins_own_directives_are_never_carried_from_a_copy(): void
+    {
+        foreach (['data-wp-bind--srcdoc', 'data-wp-context', 'data-wp-interactive', 'DATA-WP-ON--CLICK', 'data-anypress-open'] as $name) {
+            $this->assertFalse(CopiedBlocks::carried($name), $name);
+        }
+        foreach (['data-story', 'aria-label', 'role', 'style', 'datetime'] as $name) {
+            $this->assertTrue(CopiedBlocks::carried($name), $name);
+        }
+        $this->assertFalse(CopiedBlocks::carried('onclick'));
+        $this->assertFalse(CopiedBlocks::carried('srcdoc'));
+    }
+
+    #[Test]
     public function a_group_without_its_own_tag_only_loses_the_block_class(): void
     {
         $this->assertSame('<div class="row">x</div>', CopiedBlocks::drop_group_class('<div class="wp-block-group row">x</div>'));

@@ -103,12 +103,13 @@ class CopyFinish
     }
 
     /**
-     * A page as the store or demo made it (the template's starter pages): never saved again, at most the revision
-     * WordPress keeps of a new page. A page someone changed has a later save and another revision.
+     * A page as the store or demo made it in code (the template's starter pages): never opened in the page editor
+     * (WordPress marks every page it opens with _edit_lock) and with at most the one revision WordPress keeps of a new
+     * page. A page someone wrote or changed has the editor's mark or a later revision.
      */
     private static function never_edited(\WP_Post $page): bool
     {
-        return $page->post_modified_gmt === $page->post_date_gmt && count(wp_get_post_revisions($page->ID, ['fields' => 'ids', 'posts_per_page' => 2])) <= 1;
+        return '' === (string) get_post_meta($page->ID, '_edit_lock', true) && count(wp_get_post_revisions($page->ID, ['fields' => 'ids', 'posts_per_page' => 2])) <= 1;
     }
 
     private static function search_details(int $id, array $page, array $media): void
