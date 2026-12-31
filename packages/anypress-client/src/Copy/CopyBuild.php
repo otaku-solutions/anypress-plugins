@@ -1,0 +1,148 @@
+<?php
+
+namespace AnyPressClient\Copy;
+
+/**
+ * "A copy of my website", step 2 of 3: the copied pages are made in the page editor itself
+ * (wp-admin/post-new.php?post_type=page&anypress-copy=build), with each block's own createBlock and serialize, so every
+ * page is saved exactly as its blocks save themselves and opens in the editor without a single "invalid block". Then
+ * step 3 runs (CopyFinish). The routes give the page build the plan and save what it makes.
+ */
+class CopyBuild
+{
+    private const ROUTE = '/copy';
+    /** The query flag that turns the page editor into the copy's build screen. */
+    public const FLAG = 'anypress-copy';
+
+    public function __construct()
+    {
+        add_action('rest_api_init', [$this, 'routes']);
+        add_action('enqueue_block_editor_assets', [$this, 'build_screen']);
+    }
+
+    public static function allowed(): bool
+    {
+        return current_user_can('manage_options');
+    }
+
+    public function routes(): void
+    {
+        $ns = \AnyPressClient\Features\PluginBootstrap::API_V1_NAMESPACE;
+        register_rest_route($ns, self::ROUTE . '/plan', ['methods' => 'GET', 'callback' => [$this, 'plan'], 'permission_callback' => [self::class, 'allowed']]);
+        register_rest_route($ns, self::ROUTE . '/page', [
+            'methods' => 'POST',
+            'callback' => [$this, 'save_page'],
+            'permission_callback' => [self::class, 'allowed'],
+            'args' => [
+                'key' => ['type' => 'string', 'required' => true, 'pattern' => '^[a-z0-9_-]+$'],
+                'content' => ['type' => 'string', 'required' => true],
+                'invalid' => ['type' => 'integer', 'default' => 0],
+                'html' => ['type' => 'integer', 'default' => 0],
+            ],
+        ]);
+        register_rest_route($ns, self::ROUTE . '/finish', ['methods' => 'POST', 'callback' => [$this, 'finish'], 'permission_callback' => [self::class, 'allowed']]);
+    }
+
+    /** The page editor, opened with the flag, builds the copied pages (build.js) once its blocks are registered. */
+    public function build_screen(): void
+    {
+        if (empty($_GET[self::FLAG]) || !self::allowed()) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks the script; every save goes through the REST routes with their nonce.
+            return;
+        }
+        wp_enqueue_script('anypress-copy-build', CopiedSite::asset('build.js'), ['wp-blocks', 'wp-api-fetch', 'wp-data', 'wp-block-editor'], ANYPRESS_CLIENT_VERSION, true);
+        wp_localize_script('anypress-copy-build', 'anypressCopyBuild', [
+            'route' => '/' . \AnyPressClient\Features\PluginBootstrap::API_V1_NAMESPACE . self::ROUTE,
+            'home' => home_url('/'),
+            'done' => esc_html__('Your copied website is ready.', 'anypress-client'),
+            'working' => esc_html__('Making your copied pages', 'anypress-client'),
+        ]);
+    }
+
+    /**
+     * What the build needs: every page's blocks with the copied site's picture addresses moved to their Media Library
+     * copies (and their ids), each page's forms, the menus, in build order (home first, parents before their pages).
+     */
+    public function plan(): \WP_REST_Response
+    {
+        $read = CopyImport::saved();
+        $state = (array) get_option(CopyImport::STATE, []);
+        $media = (array) ($state['media'] ?? []);
+        $pages = [];
+        foreach ((array) ($read['pages'] ?? []) as $key => $page) {
+            $pages[(string) $key] = ['title' => self::title((string) ($page['title'] ?? '')), 'blocks' => self::remap((array) ($page['blocks'] ?? []), $media), 'menus' => self::remap((array) ($page['menus'] ?? []), $media)];
+        }
+        uksort($pages, static fn ($a, $b) => 'home' === $a ? -1 : ('home' === $b ? 1 : strcmp((string) $a, (string) $b)));
+        return new \WP_REST_Response(['pages' => $pages, 'forms' => (array) ($state['pageForms'] ?? []), 'menus' => (array) ($state['menus'] ?? []), 'media' => array_values($media)]);
+    }
+
+    /** A page's own title: the part of the copied site's title before " | Site name". */
+    public static function title(string $title): string
+    {
+        return trim(explode('|', $title)[0]);
+    }
+
+    /** Any copied picture address, anywhere in a value, becomes its Media Library copy's address. */
+    public static function remap($value, array $media)
+    {
+        if (is_string($value)) {
+            return $media[$value]['url'] ?? $value;
+        }
+        if (is_array($value)) {
+            return array_map(static fn ($v) => self::remap($v, $media), $value);
+        }
+        return $value;
+    }
+
+    /** Saves one built page at its place (parents first: a parent the copied site has no page for is a draft). */
+    public function save_page(\WP_REST_Request $request): \WP_REST_Response
+    {
+        $key = (string) $request['key'];
+        $read = CopyImport::saved();
+        if (!isset($read['pages'][$key])) {
+            return new \WP_REST_Response(['message' => 'No such copied page.'], 404);
+        }
+        $state = (array) get_option(CopyImport::STATE, []);
+        $ids = (array) ($state['pages'] ?? []);
+        $path = 'home' === $key ? [] : explode('__', $key);
+        $parent = 0;
+        $last = count($path) - 1;
+        for ($i = 0; $i < $last; $i++) {
+            $pkey = implode('__', array_slice($path, 0, $i + 1));
+            if (empty($ids[$pkey]) || !get_post((int) $ids[$pkey])) {
+                $ids[$pkey] = (int) wp_insert_post(['post_type' => 'page', 'post_status' => isset($read['pages'][$pkey]) ? 'publish' : 'draft', 'post_title' => ucfirst(str_replace('-', ' ', $path[$i])), 'post_name' => $path[$i], 'post_parent' => $parent]);
+            }
+            $parent = (int) $ids[$pkey];
+        }
+        $post = [
+            'post_type' => 'page',
+            'post_status' => 'publish',
+            'post_title' => self::title((string) $read['pages'][$key]['title']) ?: __('Home', 'anypress-client'),
+            'post_content' => (string) $request['content'],
+            'post_parent' => $parent,
+            'post_name' => $path ? end($path) : 'home-copy',
+            'page_template' => CopiedSite::TEMPLATE,
+        ];
+        if (!empty($ids[$key]) && get_post((int) $ids[$key])) {
+            $post['ID'] = (int) $ids[$key];
+        }
+        // Blocks were serialized by the editor: saved as they are, by someone who may edit the site's code anyway.
+        $id = wp_insert_post(wp_slash($post), true);
+        if (is_wp_error($id)) {
+            return new \WP_REST_Response(['message' => $id->get_error_message()], 500);
+        }
+        update_post_meta($id, '_wp_page_template', CopiedSite::TEMPLATE);
+        $ids[$key] = (int) $id;
+        $state['pages'] = $ids;
+        $state['checks'][$key] = ['invalid' => (int) $request['invalid'], 'html' => (int) $request['html']];
+        update_option(CopyImport::STATE, $state, false);
+        return new \WP_REST_Response(['id' => (int) $id, 'link' => get_permalink($id)]);
+    }
+
+    public function finish(): \WP_REST_Response
+    {
+        $result = (new CopyFinish())->run();
+        $state = (array) get_option(CopyImport::STATE, []);
+        $result['checks'] = (array) ($state['checks'] ?? []);
+        return new \WP_REST_Response($result);
+    }
+}

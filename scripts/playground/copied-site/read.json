@@ -1,0 +1,1085 @@
+{
+ "url": "http://stand-in.test/",
+ "pages": {
+  "home": {
+   "css": [
+    "http://stand-in.test/style.css"
+   ],
+   "bodyClass": "site-body",
+   "htmlClass": "site",
+   "htmlStyle": "",
+   "lang": "en",
+   "analytics": [],
+   "menus": {
+    "desktop": {
+     "items": [
+      {
+       "type": "link",
+       "label": "Home",
+       "url": "http://stand-in.test/"
+      },
+      {
+       "type": "submenu",
+       "label": "Studio",
+       "after": " ▾",
+       "liClass": "relative",
+       "buttonClass": "menu-top",
+       "outerClass": "drop",
+       "boxClass": "drop-box",
+       "heading": {
+        "tag": "p",
+        "className": "drop-head",
+        "text": "THE STUDIO"
+       },
+       "children": [
+        {
+         "type": "link",
+         "label": "About us",
+         "description": "Who makes the pieces",
+         "url": "http://stand-in.test/about",
+         "aClass": "drop-link",
+         "labelClass": "drop-label",
+         "descClass": "drop-desc"
+        }
+       ]
+      }
+     ]
+    },
+    "phone": {
+     "dialogClass": "phone-panel",
+     "label": "Menu",
+     "navClass": "phone-list",
+     "navLabel": "Main",
+     "ulClass": "",
+     "row": {
+      "className": "phone-row",
+      "brand": {
+       "text": "Harbor Lane Studio",
+       "url": "http://stand-in.test/",
+       "className": "brand"
+      }
+     },
+     "close": {
+      "className": "close",
+      "label": "Close menu",
+      "img": {
+       "src": "http://stand-in.test/close.svg",
+       "className": "",
+       "width": "24",
+       "height": "24",
+       "alt": ""
+      }
+     },
+     "after": "<p class=\"phone-note\">Open Tuesday to Saturday.</p>",
+     "images": [
+      "http://stand-in.test/close.svg",
+      "http://stand-in.test/chevron.svg"
+     ],
+     "items": [
+      {
+       "type": "link",
+       "label": "Home",
+       "url": "http://stand-in.test/"
+      },
+      {
+       "type": "submenu",
+       "label": "Studio",
+       "chevron": {
+        "src": "http://stand-in.test/chevron.svg",
+        "className": "chev",
+        "width": "16",
+        "height": "16"
+       },
+       "buttonClass": "phone-top",
+       "outerClass": "phone-sub",
+       "children": [
+        {
+         "type": "link",
+         "label": "About us",
+         "url": "http://stand-in.test/about"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "media": [
+    {
+     "url": "http://stand-in.test/hero.png",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/team.png",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/close.svg",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/chevron.svg",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/drawing/wave.svg",
+     "kind": "svg",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"40\" viewBox=\"0 0 120 40\"><path d=\"M0 20q15-15 30 0t30 0 30 0 30 0\" fill=\"none\" stroke=\"#c8643f\" stroke-width=\"3\"/></svg>"
+    }
+   ],
+   "url": "http://stand-in.test/",
+   "title": "Harbor Lane Studio | Handmade pottery",
+   "head": {
+    "description": "Handmade mugs, bowls and plates.",
+    "siteName": "Harbor Lane Studio"
+   },
+   "blocks": [
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "bar",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "header"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "<a href=\"http://stand-in.test/\">Harbor Lane Studio</a>"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/navigation",
+       "attrs": {
+        "ref": "menu:desktop",
+        "overlayMenu": "never",
+        "submenuVisibility": "hover",
+        "anypressAttrs": {
+         "menu": "desktop",
+         "navClass": "desk desk-only",
+         "label": "Main"
+        }
+       },
+       "inner": []
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "phone-only",
+        "layout": {
+         "type": "default"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/navigation",
+         "attrs": {
+          "ref": "menu:phone",
+          "overlayMenu": "always",
+          "submenuVisibility": "click",
+          "hasIcon": true,
+          "anypressAttrs": {
+           "menu": "phone",
+           "openButton": {
+            "className": "menu-button",
+            "html": "<span class=\"lines\">Menu</span>"
+           }
+          }
+         },
+         "inner": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "hero",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "section"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "hero-copy",
+        "layout": {
+         "type": "default"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/heading",
+         "attrs": {
+          "level": 1,
+          "content": "Handmade <span class=\"word\">mugs</span> for slow mornings.",
+          "className": "hero-title",
+          "anypressAttrs": {
+           "rotate": {
+            "className": "word",
+            "words": [
+             "mugs",
+             "bowls",
+             "plates"
+            ],
+            "ms": 2500
+           }
+          }
+         },
+         "inner": []
+        },
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "Small batches, glazed by hand."
+         },
+         "inner": []
+        },
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "<a href=\"http://stand-in.test/about\">See how we work</a>"
+         },
+         "inner": []
+        },
+        {
+         "name": "core/group",
+         "attrs": {
+          "className": "open-window",
+          "layout": {
+           "type": "default"
+          },
+          "anypressAttrs": {
+           "href": "http://stand-in.test/about",
+           "opens": {
+            "group": "kiln"
+           },
+           "tag": "a"
+          }
+         },
+         "inner": [
+          {
+           "name": "core/paragraph",
+           "attrs": {
+            "content": "Watch the kiln video",
+            "anypressAttrs": {
+             "tag": ""
+            }
+           },
+           "inner": []
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "name": "core/image",
+       "attrs": {
+        "url": "http://stand-in.test/hero.png",
+        "alt": "",
+        "className": "hero-pic",
+        "anypressAttrs": {
+         "tag": "img"
+        }
+       },
+       "inner": []
+      }
+     ]
+    },
+    {
+     "name": "core/image",
+     "attrs": {
+      "url": "http://stand-in.test/drawing/wave.svg",
+      "alt": "",
+      "className": "wave",
+      "anypressAttrs": {
+       "tag": "img"
+      }
+     },
+     "inner": []
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "plans",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "section"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/heading",
+       "attrs": {
+        "level": 2,
+        "content": "Studio time"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "plan",
+        "layout": {
+         "type": "default"
+        },
+        "anypressAttrs": {
+         "state": {
+          "group": "plans",
+          "k": 0,
+          "first": 0
+         },
+         "tag": "div"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/group",
+         "attrs": {
+          "className": "plan-tabs",
+          "layout": {
+           "type": "default"
+          },
+          "anypressAttrs": {
+           "tag": "div"
+          }
+         },
+         "inner": [
+          {
+           "name": "core/group",
+           "attrs": {
+            "className": "tab tab-on",
+            "layout": {
+             "type": "default"
+            },
+            "anypressAttrs": {
+             "type": "button",
+             "pick": {
+              "pick": 0
+             },
+             "tag": "button"
+            }
+           },
+           "inner": [
+            {
+             "name": "core/paragraph",
+             "attrs": {
+              "content": "Monthly",
+              "anypressAttrs": {
+               "tag": ""
+              }
+             },
+             "inner": []
+            }
+           ]
+          },
+          {
+           "name": "core/group",
+           "attrs": {
+            "className": "tab",
+            "layout": {
+             "type": "default"
+            },
+            "anypressAttrs": {
+             "type": "button",
+             "pick": {
+              "pick": 1
+             },
+             "tag": "button"
+            }
+           },
+           "inner": [
+            {
+             "name": "core/paragraph",
+             "attrs": {
+              "content": "Yearly",
+              "anypressAttrs": {
+               "tag": ""
+              }
+             },
+             "inner": []
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "$40 a month",
+          "className": "price"
+         },
+         "inner": []
+        }
+       ]
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "plan",
+        "layout": {
+         "type": "default"
+        },
+        "anypressAttrs": {
+         "state": {
+          "group": "plans",
+          "k": 1,
+          "first": 0
+         },
+         "tag": "div"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/group",
+         "attrs": {
+          "className": "plan-tabs",
+          "layout": {
+           "type": "default"
+          },
+          "anypressAttrs": {
+           "tag": "div"
+          }
+         },
+         "inner": [
+          {
+           "name": "core/group",
+           "attrs": {
+            "className": "tab",
+            "layout": {
+             "type": "default"
+            },
+            "anypressAttrs": {
+             "type": "button",
+             "pick": {
+              "pick": 0
+             },
+             "tag": "button"
+            }
+           },
+           "inner": [
+            {
+             "name": "core/paragraph",
+             "attrs": {
+              "content": "Monthly",
+              "anypressAttrs": {
+               "tag": ""
+              }
+             },
+             "inner": []
+            }
+           ]
+          },
+          {
+           "name": "core/group",
+           "attrs": {
+            "className": "tab tab-on",
+            "layout": {
+             "type": "default"
+            },
+            "anypressAttrs": {
+             "type": "button",
+             "pick": {
+              "pick": 1
+             },
+             "tag": "button"
+            }
+           },
+           "inner": [
+            {
+             "name": "core/paragraph",
+             "attrs": {
+              "content": "Yearly",
+              "anypressAttrs": {
+               "tag": ""
+              }
+             },
+             "inner": []
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "$400 a year",
+          "className": "price"
+         },
+         "inner": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "faq",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "section"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/heading",
+       "attrs": {
+        "level": 2,
+        "content": "Questions"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "q",
+        "layout": {
+         "type": "default"
+        },
+        "anypressAttrs": {
+         "type": "button",
+         "expand": {
+          "id": "faq-1",
+          "from": 0,
+          "first": true
+         },
+         "tag": "button"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "Do you take custom orders?",
+          "anypressAttrs": {
+           "tag": ""
+          }
+         },
+         "inner": []
+        }
+       ]
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "a",
+        "layout": {
+         "type": "default"
+        },
+        "anypressAttrs": {
+         "panel": {
+          "id": "faq-1",
+          "from": 0,
+          "first": true
+         },
+         "tag": "div"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "Yes, write to us with what you have in mind."
+         },
+         "inner": []
+        }
+       ]
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "q",
+        "layout": {
+         "type": "default"
+        },
+        "anypressAttrs": {
+         "type": "button",
+         "expand": {
+          "id": "faq-2",
+          "from": 0,
+          "first": false
+         },
+         "tag": "button"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "How long does a piece take?",
+          "anypressAttrs": {
+           "tag": ""
+          }
+         },
+         "inner": []
+        }
+       ]
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "a",
+        "layout": {
+         "type": "default"
+        },
+        "anypressAttrs": {
+         "panel": {
+          "id": "faq-2",
+          "from": 0,
+          "first": false
+         },
+         "tag": "div"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/paragraph",
+         "attrs": {
+          "content": "Most pieces are ready in two weeks."
+         },
+         "inner": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "signup",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "section"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/heading",
+       "attrs": {
+        "level": 2,
+        "content": "Notes from the studio"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "One short letter a month about what we are making."
+       },
+       "inner": []
+      },
+      {
+       "name": "fluentfom/guten-block",
+       "attrs": {},
+       "form": {
+        "fields": [
+         {
+          "type": "email",
+          "name": "email",
+          "label": "Your email",
+          "placeholder": "Your email",
+          "required": true,
+          "className": "field"
+         }
+        ],
+        "submit": {
+         "text": "Sign up",
+         "className": "go"
+        },
+        "className": "signup-form",
+        "turnstile": true,
+        "turnstileTheme": "dark",
+        "row": ""
+       },
+       "inner": []
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "window",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "dialog": {
+        "id": "kiln",
+        "group": "kiln"
+       },
+       "tag": "dialog"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/heading",
+       "attrs": {
+        "level": 2,
+        "content": "In the kiln"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "Every piece is fired twice, once to set the clay and once for the glaze."
+       },
+       "inner": []
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "foot",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "footer"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "Harbor Lane Studio · Made by hand in a small studio. <a href=\"http://stand-in.test/about\">About us</a>"
+       },
+       "inner": []
+      }
+     ]
+    }
+   ]
+  },
+  "about": {
+   "css": [
+    "http://stand-in.test/style.css"
+   ],
+   "bodyClass": "site-body",
+   "htmlClass": "site",
+   "htmlStyle": "",
+   "lang": "en",
+   "analytics": [],
+   "menus": {
+    "desktop": {
+     "items": [
+      {
+       "type": "link",
+       "label": "Home",
+       "url": "http://stand-in.test/"
+      },
+      {
+       "type": "submenu",
+       "label": "Studio",
+       "after": " ▾",
+       "liClass": "relative",
+       "buttonClass": "menu-top",
+       "outerClass": "drop",
+       "boxClass": "drop-box",
+       "heading": {
+        "tag": "p",
+        "className": "drop-head",
+        "text": "THE STUDIO"
+       },
+       "children": [
+        {
+         "type": "link",
+         "label": "About us",
+         "description": "Who makes the pieces",
+         "url": "http://stand-in.test/about",
+         "aClass": "drop-link",
+         "labelClass": "drop-label",
+         "descClass": "drop-desc"
+        }
+       ]
+      }
+     ]
+    },
+    "phone": {
+     "dialogClass": "phone-panel",
+     "label": "Menu",
+     "navClass": "phone-list",
+     "navLabel": "Main",
+     "ulClass": "",
+     "row": {
+      "className": "phone-row",
+      "brand": {
+       "text": "Harbor Lane Studio",
+       "url": "http://stand-in.test/",
+       "className": "brand"
+      }
+     },
+     "close": {
+      "className": "close",
+      "label": "Close menu",
+      "img": {
+       "src": "http://stand-in.test/close.svg",
+       "className": "",
+       "width": "24",
+       "height": "24",
+       "alt": ""
+      }
+     },
+     "after": "<p class=\"phone-note\">Open Tuesday to Saturday.</p>",
+     "images": [
+      "http://stand-in.test/close.svg",
+      "http://stand-in.test/chevron.svg"
+     ],
+     "items": [
+      {
+       "type": "link",
+       "label": "Home",
+       "url": "http://stand-in.test/"
+      },
+      {
+       "type": "submenu",
+       "label": "Studio",
+       "chevron": {
+        "src": "http://stand-in.test/chevron.svg",
+        "className": "chev",
+        "width": "16",
+        "height": "16"
+       },
+       "buttonClass": "phone-top",
+       "outerClass": "phone-sub",
+       "children": [
+        {
+         "type": "link",
+         "label": "About us",
+         "url": "http://stand-in.test/about"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "media": [
+    {
+     "url": "http://stand-in.test/hero.png",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/team.png",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/close.svg",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/chevron.svg",
+     "kind": "image"
+    },
+    {
+     "url": "http://stand-in.test/drawing/wave.svg",
+     "kind": "svg",
+     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"40\" viewBox=\"0 0 120 40\"><path d=\"M0 20q15-15 30 0t30 0 30 0 30 0\" fill=\"none\" stroke=\"#c8643f\" stroke-width=\"3\"/></svg>"
+    }
+   ],
+   "url": "http://stand-in.test/about",
+   "title": "About us | Harbor Lane Studio",
+   "head": {
+    "description": "Who makes the pieces.",
+    "ogImage": "http://stand-in.test/team.png"
+   },
+   "blocks": [
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "bar",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "header"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "<a href=\"http://stand-in.test/\">Harbor Lane Studio</a>"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/navigation",
+       "attrs": {
+        "ref": "menu:desktop",
+        "overlayMenu": "never",
+        "submenuVisibility": "hover",
+        "anypressAttrs": {
+         "menu": "desktop",
+         "navClass": "desk desk-only",
+         "label": "Main"
+        }
+       },
+       "inner": []
+      },
+      {
+       "name": "core/group",
+       "attrs": {
+        "className": "phone-only",
+        "layout": {
+         "type": "default"
+        }
+       },
+       "inner": [
+        {
+         "name": "core/navigation",
+         "attrs": {
+          "ref": "menu:phone",
+          "overlayMenu": "always",
+          "submenuVisibility": "click",
+          "hasIcon": true,
+          "anypressAttrs": {
+           "menu": "phone",
+           "openButton": {
+            "className": "menu-button",
+            "html": "<span class=\"lines\">Menu</span>"
+           }
+          }
+         },
+         "inner": []
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "hero",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "section"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/heading",
+       "attrs": {
+        "level": 1,
+        "content": "About us",
+        "className": "hero-title"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "Two potters, one kiln and a lot of tea."
+       },
+       "inner": []
+      },
+      {
+       "name": "core/image",
+       "attrs": {
+        "url": "http://stand-in.test/team.png",
+        "alt": "",
+        "className": "hero-pic",
+        "anypressAttrs": {
+         "tag": "img"
+        }
+       },
+       "inner": []
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "signup",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "section"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/heading",
+       "attrs": {
+        "level": 2,
+        "content": "Notes from the studio"
+       },
+       "inner": []
+      },
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "One short letter a month about what we are making."
+       },
+       "inner": []
+      },
+      {
+       "name": "fluentfom/guten-block",
+       "attrs": {},
+       "form": {
+        "fields": [
+         {
+          "type": "email",
+          "name": "email",
+          "label": "Your email",
+          "placeholder": "Your email",
+          "required": true,
+          "className": "field"
+         }
+        ],
+        "submit": {
+         "text": "Sign up",
+         "className": "go"
+        },
+        "className": "signup-form",
+        "turnstile": true,
+        "turnstileTheme": "dark",
+        "row": ""
+       },
+       "inner": []
+      }
+     ]
+    },
+    {
+     "name": "core/group",
+     "attrs": {
+      "className": "foot",
+      "layout": {
+       "type": "default"
+      },
+      "anypressAttrs": {
+       "tag": "footer"
+      }
+     },
+     "inner": [
+      {
+       "name": "core/paragraph",
+       "attrs": {
+        "content": "Harbor Lane Studio · Made by hand in a small studio. <a href=\"http://stand-in.test/about\">About us</a>"
+       },
+       "inner": []
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

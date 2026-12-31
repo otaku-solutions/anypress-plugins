@@ -659,6 +659,59 @@ jobs:
           name: offers
           path: scripts/playground/shots/offers/
 
+  playground-copied-site:
+    # AnyPress Client's "A copy of my website" on a Playground store of the website site type: a stand-in website's
+    # read imported (stylesheets, pictures, a Fluent Forms sign-up with Cloudflare's box, menus), its pages built in the
+    # page editor in a real browser with no invalid or Custom HTML block, then its menus, tabs, answers, rotating words
+    # and window clicked through, and a page that isn't a copy left alone.
+    name: anypress-client copied website on WordPress Playground (website)
+    # Playwright 1.63's --with-deps installs font packages ubuntu-26.04 (now ubuntu-latest on some runners) no longer has.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Checkout the store template
+        uses: actions/checkout@v4
+        with:
+          repository: otaku-solutions/anypress-api
+          path: waas-provisioning-api
+          sparse-checkout: |
+            templates/anypress-store/roles.json
+          sparse-checkout-cone-mode: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+          tools: composer:v2
+      - name: Composer install
+        working-directory: packages/anypress-client
+        run: composer install --no-dev --no-interaction --no-progress
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: scripts/playground/package-lock.json
+      - name: Install Playground and Playwright
+        working-directory: scripts/playground
+        run: |
+          npm ci
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Copied website test
+        working-directory: scripts/playground
+        env:
+          ANYPRESS_API_DIR: ${{ github.workspace }}/waas-provisioning-api
+          SHOTS: ${{ github.workspace }}/scripts/playground/shots/copied-site
+        run: npm run copied-site
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: copied-site
+          path: scripts/playground/shots/copied-site/
+
   playground-courses:
     # The course switch (wp anypress course switch and its abilities): LearnDash courses, students and progress into
     # FluentCommunity courses, on a Playground store of the community site type, with the store's FluentCommunity and

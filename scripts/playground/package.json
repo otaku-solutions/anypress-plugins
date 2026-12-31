@@ -57,7 +57,8 @@
     "headless-fluentcart": "node headless-fluentcart.mjs",
     "headless-fluentcart-stripe": "node headless-fluentcart-stripe.mjs",
     "headless-fluentcart-paypal": "node headless-fluentcart-paypal.mjs",
-    "launch-check": "node launch-check.mjs"
+    "launch-check": "node launch-check.mjs",
+    "copied-site": "node copied-site.mjs"
   },
   "dependencies": {
     "@wp-playground/cli": "3.1.72"

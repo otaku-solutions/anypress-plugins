@@ -1,0 +1,8 @@
+/* The editor's canvas for a copied page: full width with no page padding, since the copied site lays out its own
+   sections; a picture or video fills the box that carries the copied classes. */
+.editor-styles-wrapper{padding:0}
+.editor-styles-wrapper .is-root-container>*{max-width:none!important;margin-left:0!important;margin-right:0!important}
+.editor-styles-wrapper :is(figure.wp-block-image>img,figure.wp-block-video>video){display:block;width:100%;height:100%;object-fit:inherit}
+/* The editor adds the theme's fonts and colours for text after these styles; text takes the copied site's values back
+   (its styles sit in cascade layers, which plain theme rules would otherwise always beat). */
+:root :is(body,h1,h2,h3,h4,h5,h6,p,a,li,button,figcaption,blockquote){font-family:revert-layer;font-size:revert-layer;line-height:revert-layer;font-weight:revert-layer;letter-spacing:revert-layer;color:revert-layer;background-color:revert-layer}

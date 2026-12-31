@@ -1,0 +1,136 @@
+<?php
+
+namespace AnyPressClient\Copy;
+
+/**
+ * "A copy of my website", step 3 of 3, after the pages are built: each copied page takes the copied site's address
+ * (a sample page in the way goes to the bin, so it can be restored), links between copied pages go to the copies,
+ * each page gets its own search title, description and sharing picture (Rank Math), and the copied home page becomes
+ * the home page, with the site's name and icon.
+ */
+class CopyFinish
+{
+    public function run(): array
+    {
+        $read = CopyImport::saved();
+        $state = (array) get_option(CopyImport::STATE, []);
+        $ids = (array) ($state['pages'] ?? []);
+        $media = (array) ($state['media'] ?? []);
+        $log = [];
+        $links = [];
+        $origin = '';
+        foreach ($ids as $key => $id) {
+            $page = $read['pages'][$key] ?? null;
+            $post = get_post((int) $id);
+            if (!is_array($page) || !$post) {
+                continue; // A parent page the copied site has no page of its own for.
+            }
+            $origin = $origin ?: (string) preg_replace('#^(https?://[^/]+).*$#', '$1', (string) $page['url']);
+            $path = 'home' === $key ? [] : explode('__', (string) $key);
+            if ($path) {
+                $log = array_merge($log, self::take_address($post, (string) end($path), '/' . implode('/', $path)));
+            }
+            $links[rtrim((string) wp_parse_url((string) $page['url'], PHP_URL_PATH), '/')] = (string) get_permalink((int) $id);
+            self::search_details((int) $id, $page, $media);
+            if ('home' === $key) {
+                self::home((int) $id, (array) ($page['head'] ?? []), $media);
+            }
+        }
+        $replaced = self::links($links, $origin, array_merge(array_values($ids), array_values((array) ($state['menus'] ?? []))));
+        $addresses = [];
+        foreach ($ids as $key => $id) {
+            if (isset($read['pages'][$key])) {
+                $addresses[$key] = (string) get_permalink((int) $id);
+            }
+        }
+        return ['pages' => count($links), 'linksReplaced' => $replaced, 'links' => $addresses, 'log' => $log];
+    }
+
+    /** The page takes its address; a sample page holding it goes to the bin, a picture's own page is renamed. */
+    private static function take_address(\WP_Post $page, string $want, string $path): array
+    {
+        if ($page->post_name === $want) {
+            return [];
+        }
+        $log = [];
+        $in = get_posts(['post_type' => ['page', 'attachment'], 'name' => $want, 'post_parent' => (int) $page->post_parent, 'post_status' => 'any', 'numberposts' => -1, 'exclude' => [$page->ID]]);
+        foreach ($in as $other) {
+            if ('attachment' === $other->post_type) {
+                wp_update_post(['ID' => $other->ID, 'post_name' => $want . '-picture']);
+            } else {
+                wp_trash_post($other->ID);
+                $log[] = 'Page moved to the bin: ' . $other->post_title . ' (' . $path . ')';
+            }
+        }
+        wp_update_post(['ID' => $page->ID, 'post_name' => $want]);
+        return $log;
+    }
+
+    private static function search_details(int $id, array $page, array $media): void
+    {
+        $head = (array) ($page['head'] ?? []);
+        update_post_meta($id, 'rank_math_title', (string) ($page['title'] ?? ''));
+        if (!empty($head['description'])) {
+            update_post_meta($id, 'rank_math_description', (string) $head['description']);
+        }
+        $og = (string) ($head['ogImage'] ?? '');
+        if ('' !== $og && isset($media[$og])) {
+            update_post_meta($id, 'rank_math_facebook_image', $media[$og]['url']);
+            update_post_meta($id, 'rank_math_facebook_image_id', $media[$og]['id']);
+            update_post_meta($id, 'rank_math_twitter_use_facebook', 'on');
+        }
+    }
+
+    private static function home(int $id, array $head, array $media): void
+    {
+        update_option('show_on_front', 'page');
+        update_option('page_on_front', $id);
+        if (!empty($head['siteName'])) {
+            update_option('blogname', (string) $head['siteName']);
+            $titles = (array) get_option('rank-math-options-titles', []);
+            $titles['website_name'] = (string) $head['siteName'];
+            $titles['knowledgegraph_name'] = (string) $head['siteName'];
+            update_option('rank-math-options-titles', $titles);
+        }
+        $icon = (string) ($head['icon'] ?? '');
+        if ('' !== $icon && isset($media[$icon])) {
+            update_option('site_icon', (int) $media[$icon]['id']);
+        }
+    }
+
+    /**
+     * Links to a copied page, anywhere in the copied pages and menus, go to the copy. Longest addresses first, so
+     * /book/partnerships is not taken for /book; an address ends at a quote, #, ?, &, < or a backslash.
+     */
+    private static function links(array $links, string $origin, array $posts): int
+    {
+        if ('' === $origin) {
+            return 0;
+        }
+        uksort($links, static fn ($a, $b) => strlen((string) $b) - strlen((string) $a));
+        $replaced = 0;
+        foreach ($posts as $pid) {
+            $post = get_post((int) $pid);
+            if (!$post) {
+                continue;
+            }
+            $content = self::relink($post->post_content, $links, $origin, $replaced);
+            if ($content !== $post->post_content) {
+                wp_update_post(wp_slash(['ID' => $post->ID, 'post_content' => $content]));
+            }
+        }
+        return $replaced;
+    }
+
+    /** Content with the copied site's links to its own pages pointing at their copies. */
+    public static function relink(string $content, array $links, string $origin, int &$replaced = 0): string
+    {
+        foreach ($links as $path => $to) {
+            $content = (string) preg_replace_callback('#' . preg_quote($origin . $path, '#') . '/?(?=["\'\\\\\#?&<]|$)#', static function () use ($to, &$replaced) {
+                $replaced++;
+                return $to;
+            }, $content);
+        }
+        return $content;
+    }
+}
