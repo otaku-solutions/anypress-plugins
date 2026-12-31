@@ -62,9 +62,12 @@ class CopyFinish
             }
             if ('attachment' === $other->post_type) {
                 wp_update_post(['ID' => $other->ID, 'post_name' => $want . '-picture']);
-            } else {
+            } elseif (self::is_sample($other) || self::never_edited($other)) {
                 wp_trash_post($other->ID);
-                $log[] = 'Page moved to the bin: ' . $other->post_title . ' (' . $path . ')';
+                $log[] = 'Page nobody changed moved to the bin: ' . $other->post_title . ' (' . $path . ')';
+            } else {
+                // Someone's own page keeps the address; WordPress gives the copy the next free one.
+                $log[] = 'Your page ' . $other->post_title . ' keeps ' . $path . '; the copied page gets an address of its own.';
             }
         }
         wp_update_post(['ID' => $page->ID, 'post_name' => $want]);
@@ -80,9 +83,8 @@ class CopyFinish
         $log = [];
         // Published pages are few, and get_posts loads their meta in one query.
         foreach (get_posts(['post_type' => 'page', 'post_status' => 'publish', 'numberposts' => -1]) as $page) {
-            $mark = (string) get_post_meta($page->ID, '_anypress_sample', true);
-            if ('' === $mark || in_array($page->ID, $ours, true) || $mark !== md5($page->post_content)) {
-                continue; // Not a sample page, the copy's own, or changed by someone: theirs now.
+            if (in_array($page->ID, $ours, true) || !self::is_sample($page)) {
+                continue; // The copy's own, not a sample page, or changed by someone: theirs now.
             }
             wp_trash_post($page->ID);
             if ((int) get_option('page_for_posts') === $page->ID) {
@@ -91,6 +93,22 @@ class CopyFinish
             $log[] = 'Sample page moved to the bin: ' . $page->post_title;
         }
         return $log;
+    }
+
+    /** A demo's sample page still holding the words the demo wrote (its _anypress_sample md5). */
+    private static function is_sample(\WP_Post $page): bool
+    {
+        $mark = (string) get_post_meta($page->ID, '_anypress_sample', true);
+        return '' !== $mark && md5($page->post_content) === $mark;
+    }
+
+    /**
+     * A page as the store or demo made it (the template's starter pages): never saved again, at most the revision
+     * WordPress keeps of a new page. A page someone changed has a later save and another revision.
+     */
+    private static function never_edited(\WP_Post $page): bool
+    {
+        return $page->post_modified_gmt === $page->post_date_gmt && count(wp_get_post_revisions($page->ID, ['fields' => 'ids', 'posts_per_page' => 2])) <= 1;
     }
 
     private static function search_details(int $id, array $page, array $media): void

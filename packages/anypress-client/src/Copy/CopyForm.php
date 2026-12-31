@@ -12,8 +12,11 @@ class CopyForm
     /** Copied field types => Fluent Forms elements. */
     private const ELEMENTS = ['email' => 'input_email', 'textarea' => 'textarea', 'number' => 'input_number', 'url' => 'input_url'];
 
-    /** Makes the form; returns its id. `$turnstile` is the box's theme ('' for no box). */
-    public function make(array $f, int $n, string $turnstile): int
+    /**
+     * Makes the form, or writes it into form `$id` when that form still exists (a new import keeps the form, its id on
+     * pages and its entries); returns its id. `$turnstile` is the box's theme ('' for no box).
+     */
+    public function make(array $f, int $n, string $turnstile, int $id = 0): int
     {
         $defaults = fluentformLoadFile('Services/FormBuilder/DefaultElements.php');
         $built = [];
@@ -30,7 +33,7 @@ class CopyForm
                 }
             }
         }
-        $form = (new \FluentForm\App\Services\Form\FormService())->store(['predefined' => 'blank_form', 'type' => 'form']);
+        $form = ($id ? \FluentForm\App\Models\Form::find($id) : null) ?: (new \FluentForm\App\Services\Form\FormService())->store(['predefined' => 'blank_form', 'type' => 'form']);
         $structure = json_decode((string) $form->form_fields, true);
         $structure['fields'] = $built;
         $structure['submitButton']['settings']['button_ui']['text'] = (string) ($f['submit']['text'] ?? __('Send', 'anypress-client'));

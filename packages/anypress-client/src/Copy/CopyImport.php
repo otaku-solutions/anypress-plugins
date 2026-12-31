@@ -31,6 +31,7 @@ class CopyImport
     /** The read's own copies of the website's files: address => name under $kept_base. */
     private array $kept = [];
     private string $kept_base = '';
+    private int $stylesheets_wanted = 0;
 
     /**
      * Runs the import. Returns a summary with `ok` false (and why in `log`) when a stylesheet or a picture could not be
@@ -59,6 +60,8 @@ class CopyImport
         file_put_contents($this->dir . '/read.json', (string) wp_json_encode(['url' => $read['url'] ?? $home['url'] ?? '', 'pages' => $pages])); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
 
         $state = (array) get_option(self::STATE, []);
+        $state['ready'] = false; // Until this import has brought everything in.
+        update_option(self::STATE, $state, false);
         $css = $this->stylesheets(array_values(array_unique(array_merge(...array_map(static fn ($p) => (array) ($p['css'] ?? []), array_values($pages))))));
         update_option(CopiedSite::LOOK, [
             'css' => $css,
@@ -76,11 +79,14 @@ class CopyImport
         }
         $state['media'] = $this->media($all, (array) ($state['media'] ?? []));
         [$state['forms'], $state['pageForms']] = $this->forms($pages, (array) ($state['forms'] ?? []));
+        $forms = array_values($state['forms']);
         $this->analytics($home);
         [$state['menus'], $state['menuLooks'], $state['pageMenus']] = $this->menus($pages, $state['media'], (array) ($state['menus'] ?? []), (array) ($state['menuLooks'] ?? []));
+        // Every stylesheet and every picture, or no page is built from it (CopyBuild asks for `ready`).
+        $ok = $css && count($css) === $this->stylesheets_wanted && count(array_intersect_key($state['media'], $all)) === count($all);
+        $state['ready'] = $ok;
         update_option(self::STATE, $state, false);
-        $ok = (bool) $css && count(array_intersect_key($state['media'], $all)) === count($all);
-        return ['ok' => $ok, 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => $state['forms'], 'menus' => $state['menus'], 'log' => $this->log];
+        return ['ok' => $ok, 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => $forms, 'menus' => $state['menus'], 'log' => $this->log];
     }
 
     /** The read saved by the last import, for the page build. */
@@ -131,6 +137,7 @@ class CopyImport
     /** Each stylesheet copied into uploads, with every file it points at (fonts, pictures) beside it. */
     private function stylesheets(array $urls): array
     {
+        $this->stylesheets_wanted = count($urls);
         $css = [];
         foreach ($urls as $i => $url) {
             $body = $this->get((string) $url);
@@ -255,10 +262,6 @@ class CopyImport
         foreach ($pages as $key => $p) {
             self::find_forms((array) ($p['blocks'] ?? []), (string) $key, $found);
         }
-        foreach ($old as $id) {
-            \FluentForm\App\Models\FormMeta::where('form_id', (int) $id)->delete();
-            \FluentForm\App\Models\Form::where('id', (int) $id)->delete();
-        }
         $sig = static fn (array $f): string => md5((string) wp_json_encode([$f['fields'] ?? [], $f['submit'] ?? []]));
         // Turnstile's box shows only once Cloudflare's script has run, so one page's read can miss it: the same form has
         // the box when any page's read found it, in the theme (dark or light) a read saw.
@@ -273,14 +276,22 @@ class CopyImport
         $per = [];
         foreach ($found as $f) {
             if (!isset($ids[$sig($f)])) {
-                $ids[$sig($f)] = (new CopyForm())->make($f, count($ids) + 1, $box[$sig($f)] ?? '');
+                // The same form as last time is written into the same Fluent Forms form, keeping its entries.
+                $ids[$sig($f)] = (new CopyForm())->make($f, count($ids) + 1, $box[$sig($f)] ?? '', (int) ($old[$sig($f)] ?? 0));
             }
             $per[$f['page']][] = $ids[$sig($f)];
+        }
+        // A form the website no longer has goes, unless people have sent it: then it stays with their entries.
+        foreach (array_diff(array_map('intval', $old), $ids) as $gone) {
+            if (0 === \FluentForm\App\Models\Submission::where('form_id', $gone)->count()) {
+                \FluentForm\App\Models\FormMeta::where('form_id', $gone)->delete();
+                \FluentForm\App\Models\Form::where('id', $gone)->delete();
+            }
         }
         if ($box) {
             CopyForm::turnstile_test_keys((string) reset($box));
         }
-        return [array_values($ids), $per];
+        return [$ids, $per];
     }
 
     private static function find_forms(array $blocks, string $key, array &$found): void

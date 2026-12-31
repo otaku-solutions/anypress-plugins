@@ -198,6 +198,26 @@ try {
         [, $again] = $m->invoke($i, ['a1' => $look('A'), 'a2' => $look('A'), 'b1' => $look('B'), 'b2' => $look('B'), 'b3' => $look('B')], [], $ids, $kept);
         echo wp_json_encode(['before' => $kept['desktop'], 'after' => $again['desktop']]);`);
     check(Object.keys(looks.before).every((sig) => looks.after[sig] === looks.before[sig]) && new Set(Object.values(looks.after)).size === 2, 'menu looks keep their own menus when a second import ranks them the other way');
+    // A second import of the same forms writes into the same Fluent Forms forms (their ids on pages, their entries).
+    const forms = await php(`$m = new ReflectionMethod(\\AnyPressClient\\Copy\\CopyImport::class, 'forms'); $state = get_option(\\AnyPressClient\\Copy\\CopyImport::STATE);
+        [$again] = $m->invoke(new \\AnyPressClient\\Copy\\CopyImport(), json_decode(file_get_contents('/wordpress/copy-read.json'), true)['pages'], $state['forms']);
+        echo wp_json_encode(['before' => array_values($state['forms']), 'after' => array_values($again), 'there' => array_map(fn ($id) => (bool) \\FluentForm\\App\\Models\\Form::find($id), array_values($again))]);`);
+    check(JSON.stringify(forms.before) === JSON.stringify(forms.after) && forms.there.every(Boolean), `a new import keeps the copied forms (${forms.after.join(', ')})`);
+    // Nothing is built from an import that did not bring everything in.
+    const gate = await php(`$s = get_option(\\AnyPressClient\\Copy\\CopyImport::STATE); update_option(\\AnyPressClient\\Copy\\CopyImport::STATE, ['ready' => false] + $s, false);
+        $r = rest_do_request(new WP_REST_Request('GET', '/' . \\AnyPressClient\\Features\\PluginBootstrap::API_V1_NAMESPACE . '/copy/plan'));
+        update_option(\\AnyPressClient\\Copy\\CopyImport::STATE, $s, false); echo wp_json_encode(['status' => $r->get_status()]);`);
+    check(409 === gate.status, `the page build refuses a copy whose import was incomplete (${gate.status})`);
+    // A copied page taking its address: a demo's untouched sample page there goes to the bin, someone's own page stays.
+    const address = await php(`$mk = fn ($t, $slug, $c) => get_post(wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => $t, 'post_name' => $slug, 'post_content' => $c]));
+        $sample = $mk('Sample Team', 'check-team', 'Sample words'); update_post_meta($sample->ID, '_anypress_sample', md5('Sample words'));
+        $own = get_post(wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Our Story', 'post_name' => 'check-story', 'post_content' => 'Our words', 'post_date' => '2026-06-01 10:00:00']));
+        wp_update_post(['ID' => $own->ID, 'post_content' => 'Our own words']); // Changed later in the editor.
+        $starter = $mk('Pricing', 'check-pricing', 'Starter words'); // Made by the store, never changed.
+        $m = new ReflectionMethod(\\AnyPressClient\\Copy\\CopyFinish::class, 'take_address');
+        $m->invoke(null, $mk('Team', 'team-copy', ''), 'check-team', '/check-team'); $copy = $mk('Story', 'story-copy', ''); $m->invoke(null, $copy, 'check-story', '/check-story'); $m->invoke(null, $mk('Pricing', 'pricing-copy', ''), 'check-pricing', '/check-pricing');
+        echo wp_json_encode(['sample' => get_post_status($sample->ID), 'own' => get_post($own->ID)->post_status . ' ' . get_post($own->ID)->post_name, 'copy' => get_post($copy->ID)->post_name, 'starter' => get_post_status($starter->ID)]);`);
+    check('trash' === address.sample && 'trash' === address.starter && 'publish check-story' === address.own && 'check-story' !== address.copy, `a copied page's address: untouched sample and starter pages binned, an edited page kept (${address.own}), copy at ${address.copy}`);
 
     const sample = await php(`echo wp_json_encode(['id' => (int) get_page_by_path('sample-page')?->ID]);`);
     // A demo's own sample pages, marked as the store template's Playground sample marks them: one as the demo wrote

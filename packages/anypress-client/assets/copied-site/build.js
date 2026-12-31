@@ -84,13 +84,23 @@
 		const plan = await apiFetch( { path: cfg.route + '/plan' } );
 		const keys = Object.keys( plan.pages );
 		const pages = {};
-		for ( const [ i, key ] of keys.entries() ) {
-			say( `${ cfg.working }: ${ i + 1 } / ${ keys.length }` );
+		// Every page is made and checked before any is saved: a page missing a piece, or with a block the editor
+		// can't open, stops the build and nothing is published.
+		for ( const key of keys ) {
 			const missing = [];
 			const content = blocks.serialize( make( plan, key, plan.pages[ key ], missing ) );
-			const counts = check( content );
+			pages[ key ] = { ...check( content ), missing, content };
+		}
+		const wrong = keys.filter( ( key ) => pages[ key ].missing.length || pages[ key ].invalid || pages[ key ].html );
+		if ( wrong.length ) {
+			window.anypressCopyResult = { pages };
+			throw new Error( cfg.stopped + ' ' + wrong.map( ( key ) => `${ key } (${ [ ...pages[ key ].missing, pages[ key ].invalid && `${ pages[ key ].invalid } invalid`, pages[ key ].html && `${ pages[ key ].html } HTML` ].filter( Boolean ).join( ', ' ) })` ).join( '; ' ) );
+		}
+		for ( const [ i, key ] of keys.entries() ) {
+			say( `${ cfg.working }: ${ i + 1 } / ${ keys.length }` );
+			const { content, ...counts } = pages[ key ];
 			const saved = await apiFetch( { path: cfg.route + '/page', method: 'POST', data: { key, content, invalid: counts.invalid, html: counts.html } } );
-			pages[ key ] = { ...counts, missing, id: saved.id, link: saved.link };
+			pages[ key ] = { ...counts, id: saved.id, link: saved.link };
 		}
 		const finished = await apiFetch( { path: cfg.route + '/finish', method: 'POST' } );
 		window.anypressCopyResult = { pages, finished };
@@ -99,7 +109,7 @@
 	};
 
 	window.addEventListener( 'load', () => run().catch( ( error ) => {
-		window.anypressCopyResult = { error: String( ( error && error.message ) || error ) };
+		window.anypressCopyResult = { ...( window.anypressCopyResult || {} ), error: String( ( error && error.message ) || error ) };
 		say( window.anypressCopyResult.error );
 	} ) );
 }() );

@@ -55,6 +55,7 @@ class CopyBuild
             'home' => home_url('/'),
             'done' => esc_html__('Your copied website is ready.', 'anypress-client'),
             'working' => esc_html__('Making your copied pages', 'anypress-client'),
+            'stopped' => esc_html__('Nothing was published: these copied pages are missing pieces:', 'anypress-client'),
         ]);
     }
 
@@ -64,6 +65,10 @@ class CopyBuild
      */
     public function plan(): \WP_REST_Response
     {
+        $wait = self::not_ready();
+        if ($wait) {
+            return $wait;
+        }
         $read = CopyImport::saved();
         $state = (array) get_option(CopyImport::STATE, []);
         $media = (array) ($state['media'] ?? []);
@@ -96,6 +101,10 @@ class CopyBuild
     /** Saves one built page at its place (parents first: a parent the copied site has no page for is a draft). */
     public function save_page(\WP_REST_Request $request): \WP_REST_Response
     {
+        $wait = self::not_ready();
+        if ($wait) {
+            return $wait;
+        }
         $key = (string) $request['key'];
         $read = CopyImport::saved();
         if (!isset($read['pages'][$key])) {
@@ -140,9 +149,20 @@ class CopyBuild
 
     public function finish(): \WP_REST_Response
     {
+        $wait = self::not_ready();
+        if ($wait) {
+            return $wait;
+        }
         $result = (new CopyFinish())->run();
         $state = (array) get_option(CopyImport::STATE, []);
         $result['checks'] = (array) ($state['checks'] ?? []);
         return new \WP_REST_Response($result);
+    }
+
+    /** The answer while the last import did not bring everything in: nothing is built from an incomplete copy. */
+    private static function not_ready(): ?\WP_REST_Response
+    {
+        $state = (array) get_option(CopyImport::STATE, []);
+        return empty($state['ready']) ? new \WP_REST_Response(['message' => __('The last import of the website did not bring in every stylesheet and picture, so no page is built from it. Import it again.', 'anypress-client')], 409) : null;
     }
 }
