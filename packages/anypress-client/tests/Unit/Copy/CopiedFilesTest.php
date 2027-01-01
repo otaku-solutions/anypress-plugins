@@ -54,6 +54,8 @@ class CopiedFilesTest extends TestCase
             'outside stylesheet' => '<svg ' . self::SVG . '><style>@import url(https://evil.example/a.css);</style></svg>',
             'outside picture in a style' => '<svg ' . self::SVG . '><rect style="fill:url(https://evil.example/a.png)"/></svg>',
             'entities' => '<!DOCTYPE svg [<!ENTITY x "y">]><svg ' . self::SVG . '>&x;</svg>',
+            // A comment whose characters are the bytes `<svg` in UTF-16, so only the decoded document shows the doctype.
+            'entities in UTF-16' => "\xFF\xFE" . mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE svg [<!ENTITY x "<script>alert(1)</script>">]><!--' . mb_chr(0x733C) . mb_chr(0x6776) . '--><svg ' . self::SVG . '>&x;</svg>', 'UTF-16LE', 'UTF-8'),
             'not a drawing' => '<html><svg ' . self::SVG . '/></html>',
             'broken markup' => '<svg ' . self::SVG . '><rect>',
             'outside stylesheet by processing instruction' => '<?xml version="1.0"?><?xml-stylesheet type="text/css" href="https://evil.example/a.css"?><svg ' . self::SVG . '/>',

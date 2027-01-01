@@ -346,7 +346,8 @@ class CopyImport
         $loaded = $doc->loadXML($svg, LIBXML_NONET);
         libxml_clear_errors();
         libxml_use_internal_errors($was);
-        if (!$loaded || !$doc->documentElement || 'svg' !== $doc->documentElement->localName) {
+        // No doctype once decoded (a UTF-16 file hides `<!DOCTYPE` from the check on its bytes): its entities could hold script.
+        if (!$loaded || null !== $doc->doctype || !$doc->documentElement || 'svg' !== $doc->documentElement->localName) {
             return false;
         }
         // No processing instruction (an xml-stylesheet loads a stylesheet from anywhere); the XML declaration isn't one.
