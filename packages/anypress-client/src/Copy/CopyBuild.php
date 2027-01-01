@@ -13,6 +13,8 @@ class CopyBuild
     private const ROUTE = '/copy';
     /** The query flag that turns the page editor into the copy's build screen. */
     public const FLAG = 'anypress-copy';
+    /** The lock an import's last write and a finish hold, so neither runs into the other (WordPress's upgrader lock). */
+    private const LOCK = 'anypress_copied_site';
 
     public function __construct()
     {
@@ -154,25 +156,71 @@ class CopyBuild
         $ids[$key] = (int) $id;
         $state['pages'] = $ids;
         $state['checks'][$key] = ['invalid' => (int) $request['invalid'], 'html' => (int) $request['html']];
+        // The finish waits for every page of this import to be saved (the import empties the list).
+        $state['saved'][$key] = true;
         update_option(CopyImport::STATE, $state, false);
         return new \WP_REST_Response(['id' => (int) $id, 'link' => get_permalink($id)]);
     }
 
     public function finish(\WP_REST_Request $request): \WP_REST_Response
     {
-        $wait = self::not_ready((string) $request['token']);
-        return $wait ?: new \WP_REST_Response(self::finish_once());
+        return self::finish_once((string) $request['token']);
     }
 
-    /** Step 3, once per import: afterwards its build link, plan and saves are refused until the next import. */
-    public static function finish_once(): array
+    /**
+     * Step 3, once per import, after every one of its pages is saved: afterwards its build link, plan and saves are
+     * refused until the next import. A finish whose links could not all be written can run again. `null` as the token:
+     * the site's own command line.
+     */
+    public static function finish_once(?string $token): \WP_REST_Response
+    {
+        $done = self::locked(static fn () => self::not_ready($token) ?? self::unsaved() ?? self::finish_now());
+        return $done ?? new \WP_REST_Response(['message' => __('The copy is being imported or finished right now. Try again in a minute.', 'anypress-client')], 409);
+    }
+
+    /** The answer while a page of this import was not saved yet: the finish would give addresses to half a copy. */
+    private static function unsaved(): ?\WP_REST_Response
+    {
+        $state = (array) get_option(CopyImport::STATE, []);
+        $missing = array_diff(array_map('strval', array_keys((array) (CopyImport::saved()['pages'] ?? []))), array_map('strval', array_keys((array) ($state['saved'] ?? []))));
+        /* translators: %s: the copied pages not built yet, such as "home, about". */
+        return $missing ? new \WP_REST_Response(['message' => sprintf(__('These copied pages are not built yet: %s. Open the build link to build them.', 'anypress-client'), implode(', ', $missing))], 409) : null;
+    }
+
+    private static function finish_now(): \WP_REST_Response
     {
         $result = (new CopyFinish())->run();
         $state = (array) get_option(CopyImport::STATE, []);
+        $result['checks'] = (array) ($state['checks'] ?? []);
+        if ($result['linksFailed'] > 0) {
+            return new \WP_REST_Response(['message' => __('Some copied pages could not be saved with their new links. Finish the copy again.', 'anypress-client')] + $result, 500);
+        }
+        [$state, $retired] = CopyImport::retire($state);
         $state['build'] = '';
         update_option(CopyImport::STATE, $state, false);
-        $result['checks'] = (array) ($state['checks'] ?? []);
-        return $result;
+        $result['log'] = array_merge($result['log'], $retired);
+        return new \WP_REST_Response($result);
+    }
+
+    /**
+     * Runs $work while no other import or finish writes the copy's state, waiting up to $wait seconds for one that
+     * does. Null when it could not start. A lock older than an hour was left by a request that died.
+     */
+    public static function locked(callable $work, int $wait = 0)
+    {
+        require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+        $until = time() + $wait;
+        while (!\WP_Upgrader::create_lock(self::LOCK)) {
+            if (time() >= $until) {
+                return null;
+            }
+            sleep(1);
+        }
+        try {
+            return $work();
+        } finally {
+            \WP_Upgrader::release_lock(self::LOCK);
+        }
     }
 
     /**

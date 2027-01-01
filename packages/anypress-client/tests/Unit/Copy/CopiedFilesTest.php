@@ -35,6 +35,12 @@ class CopiedFilesTest extends TestCase
         $this->assertSame('png', CopyImport::sniff($png));
         $this->assertSame('woff2', CopyImport::sniff('wOF2' . str_repeat("\0", 40)));
         $this->assertSame('svg', CopyImport::sniff('<svg ' . self::SVG . '/>'));
+        // TrueType with either signature, and Embedded OpenType ("LP" at byte 34): kept as asset_is() accepts them.
+        $this->assertSame('ttf', CopyImport::sniff("\x00\x01\x00\x00" . str_repeat("\0", 40)));
+        $this->assertSame('ttf', CopyImport::sniff('true' . str_repeat("\0", 40)));
+        $eot = str_repeat("\x01", 34) . 'LP' . str_repeat("\0", 40);
+        $this->assertSame('eot', CopyImport::sniff($eot));
+        $this->assertTrue(CopyImport::asset_is(CopyImport::sniff($eot), $eot));
         $this->assertSame('', CopyImport::sniff('<?php echo 1;'));
         $this->assertSame('', CopyImport::sniff('<html><body>page</body></html>'));
     }

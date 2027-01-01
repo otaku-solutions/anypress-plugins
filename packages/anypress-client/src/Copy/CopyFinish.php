@@ -38,14 +38,14 @@ class CopyFinish
             self::search_details((int) $id, $page, $media);
         }
         $log = array_merge($log, self::retire_sample(array_map('intval', array_values($ids))));
-        $replaced = self::links($links, $origin, array_merge(array_values($ids), ...array_map('array_values', array_values((array) ($state['menuLooks'] ?? [])))));
+        [$replaced, $failed] = self::links($links, $origin, array_merge(array_values($ids), ...array_map('array_values', array_values((array) ($state['menuLooks'] ?? [])))));
         $addresses = [];
         foreach ($ids as $key => $id) {
             if (isset($read['pages'][$key])) {
                 $addresses[$key] = (string) get_permalink((int) $id);
             }
         }
-        return ['pages' => count($links), 'linksReplaced' => $replaced, 'links' => $addresses, 'log' => $log];
+        return ['pages' => count($links), 'linksReplaced' => $replaced, 'linksFailed' => $failed, 'links' => $addresses, 'log' => $log];
     }
 
     /** The page takes its address; a sample page holding it goes to the bin, a picture's own page is renamed. */
@@ -102,23 +102,33 @@ class CopyFinish
         return '' !== $mark && md5($page->post_content) === $mark;
     }
 
-    /** The store template's starter pages' addresses (anypress-patterns.php makes them once, on a new store). */
-    private const STARTER_SLUGS = ['home', 'services', 'about', 'contact'];
+    /** The store template's starter pages, by address: the starter page patterns each is made from (anypress-patterns.php). */
+    private const STARTERS = [
+        'home' => ['anypress/home-website', 'anypress/home-store', 'anypress/home-bookings', 'anypress/home-community'],
+        'services' => ['anypress/services'],
+        'about' => ['anypress/about'],
+        'contact' => ['anypress/contact'],
+    ];
 
     /**
-     * One of the store template's starter pages as the store made it: at a starter page's address, made when the store
-     * made its starter pages (the `anypress_starter_pages_made` time), never opened in the page editor (WordPress marks
-     * every page it opens with _edit_lock) and with at most the one revision WordPress keeps of a new page. Any other
-     * page (written in the editor, or made through the REST API or an agent) is someone's own.
+     * One of the store template's starter pages as the store made it: on a store that made its starter pages, at a
+     * starter page's address, and still holding exactly the words of the starter pattern it is made from, as this store
+     * registers it. Any other page (changed in the editor, or made through the REST API or an agent with words of its
+     * own) is someone's own. Where the patterns are not registered (the command line), no page counts as a starter.
      */
     private static function is_starter(\WP_Post $page): bool
     {
-        $made = (int) get_option('anypress_starter_pages_made', 0);
-        return $made > 0
-            && in_array($page->post_name, self::STARTER_SLUGS, true)
-            && abs((int) strtotime($page->post_date_gmt . ' UTC') - $made) <= HOUR_IN_SECONDS
-            && '' === (string) get_post_meta($page->ID, '_edit_lock', true)
-            && count(wp_get_post_revisions($page->ID, ['fields' => 'ids', 'posts_per_page' => 2])) <= 1;
+        if ((int) get_option('anypress_starter_pages_made', 0) <= 0) {
+            return false;
+        }
+        $registry = \WP_Block_Patterns_Registry::get_instance();
+        foreach (self::STARTERS[$page->post_name] ?? [] as $name) {
+            $pattern = $registry->get_registered($name);
+            if ($pattern && trim((string) $pattern['content']) === trim($page->post_content)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function search_details(int $id, array $page, array $media): void
@@ -157,24 +167,26 @@ class CopyFinish
      * Links to a copied page, anywhere in the copied pages and menus, go to the copy. Longest addresses first, so
      * /book/partnerships is not taken for /book; an address ends at a quote, #, ?, &, < or a backslash.
      */
-    private static function links(array $links, string $origin, array $posts): int
+    /** @return array{0: int, 1: int} The links changed, and the pages and menus that could not be saved with theirs. */
+    private static function links(array $links, string $origin, array $posts): array
     {
         if ('' === $origin) {
-            return 0;
+            return [0, 0];
         }
         uksort($links, static fn ($a, $b) => strlen((string) $b) - strlen((string) $a));
         $replaced = 0;
+        $failed = 0;
         foreach ($posts as $pid) {
             $post = get_post((int) $pid);
-            if (!$post) {
+            $count = 0;
+            $content = $post ? self::relink($post->post_content, $links, $origin, $count) : '';
+            if ($count && is_wp_error(wp_update_post(wp_slash(['ID' => $post->ID, 'post_content' => $content]), true))) {
+                $failed++;
                 continue;
             }
-            $content = self::relink($post->post_content, $links, $origin, $replaced);
-            if ($content !== $post->post_content) {
-                wp_update_post(wp_slash(['ID' => $post->ID, 'post_content' => $content]));
-            }
+            $replaced += $count;
         }
-        return $replaced;
+        return [$replaced, $failed];
     }
 
     /** Content with the copied site's links to its own pages pointing at their copies. */

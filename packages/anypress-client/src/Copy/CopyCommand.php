@@ -43,12 +43,12 @@ class CopyCommand
      */
     public function finish(): void
     {
-        // As the page build's own finish: only a complete import whose pages were not finished yet.
-        $wait = CopyBuild::not_ready();
-        if ($wait) {
-            WP_CLI::error((string) ($wait->get_data()['message'] ?? 'Nothing to finish.'));
+        // As the page build's own finish: only a complete import, all of whose pages are built, and only once.
+        $done = CopyBuild::finish_once(null);
+        if (200 !== $done->get_status()) {
+            WP_CLI::error((string) ($done->get_data()['message'] ?? 'Nothing to finish.'));
         }
-        WP_CLI::line((string) wp_json_encode(CopyBuild::finish_once(), JSON_PRETTY_PRINT));
+        WP_CLI::line((string) wp_json_encode($done->get_data(), JSON_PRETTY_PRINT));
         WP_CLI::success('Finished.');
     }
 }

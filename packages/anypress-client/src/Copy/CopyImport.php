@@ -38,6 +38,10 @@ class CopyImport
     private int $last_status = 0;
     /** Stylesheets being copied, so one that imports itself (or a loop of them) ends. */
     private array $open_css = [];
+    /** This import's own look folder, where its stylesheets and the ones they import are written. */
+    private string $stage = '';
+    /** Stylesheets this import has already copied: address => their copy's address (each is downloaded once per import). */
+    private array $done_css = [];
 
     /** File types a stylesheet may point at that are kept beside it in uploads. */
     private const ASSET_TYPES = ['woff2', 'woff', 'ttf', 'otf', 'eot', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico', 'cur', 'css'];
@@ -81,9 +85,11 @@ class CopyImport
         update_option(self::STATE, $state, false);
         file_put_contents($this->dir . '/read.json', (string) wp_json_encode(['url' => $read['url'] ?? $home['url'] ?? '', 'pages' => $pages])); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
 
-        // The stylesheets go into a folder of their own: the live copy keeps its look until this import is complete.
-        $stage = 'look-' . wp_generate_password(12, false);
-        $css = $this->stylesheets(array_values(array_unique(array_merge(...array_map(static fn ($p) => (array) ($p['css'] ?? []), array_values($pages))))), $stage);
+        // The stylesheets, and the ones they import, go into a folder of their own: the live copy keeps its look until
+        // this import is complete.
+        $this->stage = 'look-' . wp_generate_password(12, false);
+        $this->done_css = [];
+        $css = $this->stylesheets(array_values(array_unique(array_merge(...array_map(static fn ($p) => (array) ($p['css'] ?? []), array_values($pages))))));
         $all = [];
         foreach ($pages as $p) {
             foreach ((array) ($p['media'] ?? []) as $m) {
@@ -91,29 +97,91 @@ class CopyImport
             }
         }
         $state['media'] = $this->media($all, (array) ($state['media'] ?? []));
-        [$forms_by_sig, $state['pageForms'], $gone] = $this->forms($pages, (array) ($state['forms'] ?? []));
-        $forms = array_values($forms_by_sig);
+        [$forms_by_sig, $page_forms, $gone] = $this->forms($pages, (array) ($state['forms'] ?? []));
         $this->analytics($home);
-        [$state['menus'], $state['menuLooks'], $state['pageMenus']] = $this->menus($pages, $state['media'], (array) ($state['menus'] ?? []), (array) ($state['menuLooks'] ?? []));
+        // New menu posts: the published pages keep using the menus they have until this import's pages are built.
+        $menus = $this->menus($pages, $state['media']);
         // Every stylesheet, every file they use and every picture, or no page is built from it (CopyBuild asks for `ready`).
         $ok = $css && count($css) === $this->stylesheets_wanted && 0 === $this->asset_failures && count(array_intersect_key($state['media'], $all)) === count($all);
-        // An incomplete import removes no form: the pages still show the forms the last complete import made.
-        $state['forms'] = $ok ? $forms_by_sig : $forms_by_sig + (array) ($state['forms'] ?? []);
-        if ($ok) {
-            $this->look($home, $css, $stage);
-            $this->drop_forms($gone);
-        } else {
-            $this->drop_folder($stage);
-        }
-        $state['ready'] = $ok;
-        // The page build runs once, for this import, from the build link it hands out (CopyBuild checks the token).
-        $state['build'] = $ok ? self::token($token) : '';
-        update_option(self::STATE, $state, false);
-        $result = ['ok' => $ok, 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => $forms, 'menus' => $state['menus'], 'log' => $this->log];
-        if ($ok) {
+        $state = $this->commit($ok, $token, ['home' => $home, 'css' => $css, 'media' => $state['media'], 'forms' => $forms_by_sig, 'pageForms' => $page_forms, 'gone' => $gone], $menus);
+        $result = ['ok' => !empty($state['ready']), 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => array_values($forms_by_sig), 'menus' => $menus[0], 'log' => $this->log];
+        if ($result['ok']) {
             $result['build'] = CopyBuild::link($state['build']);
         }
         return $result;
+    }
+
+    /**
+     * This import's look and results into the copy's state, while no finish runs (CopyBuild::locked). A complete import
+     * arms its build; the menus and forms the published pages use stay until its pages are built (CopyBuild::finish_once
+     * retires them). An incomplete one removes its new look and menus and no form: the pages keep what the last complete
+     * import made.
+     */
+    private function commit(bool $ok, string $token, array $made, array $menus): array
+    {
+        $state = CopyBuild::locked(function () use ($ok, $token, $made, $menus) {
+            $ok = $ok && $this->look($made['home'], $made['css']);
+            $state = (array) get_option(self::STATE, []);
+            $state['media'] = $made['media'];
+            $state['forms'] = $ok ? $made['forms'] : $made['forms'] + (array) ($state['forms'] ?? []);
+            $state['ready'] = $ok;
+            $state['build'] = $ok ? self::token($token) : '';
+            if ($ok) {
+                $state['retire'] = array_values(array_unique(array_merge((array) ($state['retire'] ?? []), self::menu_posts($state))));
+                $state['gone'] = array_values(array_unique(array_merge((array) ($state['gone'] ?? []), $made['gone'])));
+                [$state['menus'], $state['menuLooks'], $state['pageMenus']] = $menus;
+                $state['pageForms'] = $made['pageForms'];
+                $state['saved'] = [];
+                $state['checks'] = [];
+            }
+            update_option(self::STATE, $state, false);
+            return $state;
+        }, MINUTE_IN_SECONDS);
+        if (null === $state) {
+            $this->log[] = 'The copy was being finished at the same time: import again.';
+            $state = ['ready' => false, 'build' => '', 'media' => $made['media']];
+        }
+        if (empty($state['ready'])) {
+            $this->drop_folder($this->stage);
+            self::remove_menus(self::menu_posts(['menuLooks' => $menus[1]]));
+        }
+        return $state;
+    }
+
+    /** Every menu post a copy's state holds (the main menus and each look's). */
+    private static function menu_posts(array $state): array
+    {
+        $ids = array_values((array) ($state['menus'] ?? []));
+        foreach ((array) ($state['menuLooks'] ?? []) as $looks) {
+            $ids = array_merge($ids, array_values((array) $looks));
+        }
+        return array_values(array_unique(array_filter(array_map('intval', $ids))));
+    }
+
+    private static function remove_menus(array $ids): void
+    {
+        foreach ($ids as $id) {
+            if ('wp_navigation' === get_post_type($id)) {
+                wp_delete_post($id, true);
+            }
+        }
+    }
+
+    /**
+     * Once an import's pages are built and finished: the menus and forms the pages used before go (menus to the bin,
+     * forms only when nobody sent them). Returns the state without them and what was done.
+     */
+    public static function retire(array $state): array
+    {
+        foreach (array_diff(array_map('intval', (array) ($state['retire'] ?? [])), self::menu_posts($state)) as $id) {
+            if ('wp_navigation' === get_post_type($id)) {
+                wp_trash_post($id);
+            }
+        }
+        $log = self::drop_forms(array_diff(array_map('intval', (array) ($state['gone'] ?? [])), array_map('intval', (array) ($state['forms'] ?? []))));
+        $state['retire'] = [];
+        $state['gone'] = [];
+        return [$state, $log];
     }
 
     /** The build link's token: the one the caller chose (letters and digits, 16 to 64), or a new one. */
@@ -122,25 +190,33 @@ class CopyImport
         return preg_match('/^[A-Za-z0-9]{16,64}$/', $token) ? $token : wp_generate_password(32, false);
     }
 
-    /** The new look goes live: the staged stylesheets, then the last look's folder is removed. */
-    private function look(array $home, array $css, string $stage): void
+    /**
+     * The new look goes live: the staged stylesheets, then the last look's folder is removed, only once the saved look
+     * names the new folder (a failed write leaves the live look, and its files, as they were).
+     */
+    private function look(array $home, array $css): bool
     {
         $before = (string) (CopiedSite::look()['stage'] ?? '');
         update_option(CopiedSite::LOOK, [
             'css' => $css,
-            'stage' => $stage,
+            'stage' => $this->stage,
             'bodyClass' => (string) ($home['bodyClass'] ?? ''),
             'htmlClass' => (string) ($home['htmlClass'] ?? ''),
             'htmlStyle' => (string) ($home['htmlStyle'] ?? ''),
             'from' => (string) ($home['url'] ?? ''),
             'imported' => (string) time(),
         ]);
-        if ('' !== $before && $before !== $stage) {
+        if ((string) (CopiedSite::look()['stage'] ?? '') !== $this->stage) {
+            $this->log[] = 'The new look could not be saved: the copy keeps its current look.';
+            return false;
+        }
+        if ('' !== $before && $before !== $this->stage) {
             $this->drop_folder($before);
         }
+        return true;
     }
 
-    /** Removes one staged look's folder (its stylesheets only: the files they use are shared). */
+    /** Removes one staged look's folder (its stylesheets and the ones they import; the fonts and pictures are shared). */
     private function drop_folder(string $stage): void
     {
         if (!preg_match('/^look-[A-Za-z0-9]{12}$/', $stage) || !is_dir($this->dir . '/' . $stage)) {
@@ -199,8 +275,9 @@ class CopyImport
     }
 
     /** Each stylesheet copied into this import's own folder, with every file it points at (fonts, pictures) beside it. */
-    private function stylesheets(array $urls, string $stage): array
+    private function stylesheets(array $urls): array
     {
+        $stage = $this->stage;
         $this->stylesheets_wanted = count($urls);
         wp_mkdir_p($this->dir . '/' . $stage);
         $css = [];
@@ -233,18 +310,12 @@ class CopyImport
         $abs = \WP_Http::make_absolute_url($ref, $from);
         $name = substr(md5($abs), 0, 10) . '-' . sanitize_file_name(basename((string) wp_parse_url($abs, PHP_URL_PATH)));
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
-        if ('' !== $ext && !in_array($ext, self::ASSET_TYPES, true)) {
-            // Only fonts, pictures and stylesheets are written into uploads: never a file the server might run or open as a page.
-            $this->log[] = 'File left out (not a font, picture or stylesheet): ' . $abs;
+        if ($this->left_out($abs, $ext)) {
             return $whole;
         }
-        if (isset($this->open_css[$abs])) {
-            $this->log[] = 'Stylesheet imports itself, left as it is: ' . $abs;
-            return $whole;
-        }
-        $kept = $this->kept_asset($name, $ext);
-        if ($kept) {
-            return 'url(' . $this->base . '/assets/' . $kept . ')';
+        $copy = $this->done_css[$abs] ?? $this->kept_asset($name, $ext);
+        if ('' !== $copy) {
+            return 'url(' . $copy . ')';
         }
         $file = $this->get($abs);
         if (null === $file) {
@@ -259,26 +330,54 @@ class CopyImport
         }
         $name .= str_ends_with($name, '.' . $ext) ? '' : '.' . $ext;
         if ('css' === $ext) {
-            $this->open_css[$abs] = true;
-            $file = $this->rewrite_css($file, $abs);
-            unset($this->open_css[$abs]);
+            return 'url(' . $this->imported_css($abs, $name, $file) . ')';
         }
         file_put_contents($this->dir . '/assets/' . $name, $file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
         return 'url(' . $this->base . '/assets/' . $name . ')';
     }
 
-    /** A file already brought in by an earlier stylesheet (stylesheets are copied again: what they import may change). */
+    /** Only fonts, pictures and stylesheets are written into uploads, and a stylesheet importing itself is left as it is. */
+    private function left_out(string $abs, string $ext): bool
+    {
+        if ('' !== $ext && !in_array($ext, self::ASSET_TYPES, true)) {
+            // Never a file the server might run or open as a page.
+            $this->log[] = 'File left out (not a font, picture or stylesheet): ' . $abs;
+            return true;
+        }
+        if (isset($this->open_css[$abs])) {
+            $this->log[] = 'Stylesheet imports itself, left as it is: ' . $abs;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * A stylesheet another one imports, copied into this import's look folder (so a failed import leaves the live
+     * look's as they were), once per import however many sheets import it.
+     */
+    private function imported_css(string $abs, string $name, string $body): string
+    {
+        $this->open_css[$abs] = true;
+        $body = $this->rewrite_css($body, $abs);
+        unset($this->open_css[$abs]);
+        file_put_contents($this->dir . '/' . $this->stage . '/' . $name, $body); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
+        $this->done_css[$abs] = $this->base . '/' . $this->stage . '/' . $name;
+        return $this->done_css[$abs];
+    }
+
+    /**
+     * The address of a font or picture already brought in by an earlier stylesheet ('' for none, and for stylesheets:
+     * they are copied again by each import, as what they import may change).
+     */
     private function kept_asset(string $name, string $ext): string
     {
         if ('css' === $ext) {
             return '';
         }
-        if ('' !== $ext) {
-            return file_exists($this->dir . '/assets/' . $name) ? $name : '';
-        }
-        foreach (self::ASSET_TYPES as $type) {
-            if ('css' !== $type && file_exists($this->dir . '/assets/' . $name . '.' . $type)) {
-                return $name . '.' . $type;
+        $types = '' !== $ext ? [''] : array_map(static fn ($t) => '.' . $t, array_diff(self::ASSET_TYPES, ['css']));
+        foreach ($types as $type) {
+            if (file_exists($this->dir . '/assets/' . $name . $type)) {
+                return $this->base . '/assets/' . $name . $type;
             }
         }
         return '';
@@ -299,7 +398,7 @@ class CopyImport
     /** The kept type a file without an extension is: a font or a picture by its content ('' for anything else). */
     public static function sniff(string $body): string
     {
-        $magic = ['wOF2' => 'woff2', 'wOFF' => 'woff', 'OTTO' => 'otf', "\x00\x01\x00\x00" => 'ttf'];
+        $magic = ['wOF2' => 'woff2', 'wOFF' => 'woff', 'OTTO' => 'otf', "\x00\x01\x00\x00" => 'ttf', 'true' => 'ttf'];
         if (isset($magic[substr($body, 0, 4)])) {
             return $magic[substr($body, 0, 4)];
         }
@@ -307,6 +406,9 @@ class CopyImport
         $images = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/gif' => 'gif', 'image/webp' => 'webp', 'image/avif' => 'avif', 'image/vnd.microsoft.icon' => 'ico', 'image/x-icon' => 'ico'];
         if (isset($images[$type])) {
             return $images[$type];
+        }
+        if ('LP' === substr($body, 34, 2)) {
+            return 'eot'; // An Embedded OpenType font's header says "LP" at byte 34.
         }
         return str_contains(substr(ltrim($body), 0, 512), '<svg') ? 'svg' : '';
     }
@@ -505,21 +607,29 @@ class CopyImport
             }
             $per[$f['page']][] = $ids[$sig($f)];
         }
-        // Forms the website no longer has: removed only once the whole import is complete (drop_forms).
+        // Forms the website no longer has: removed only once this import's pages are built (retire).
         return [$ids, $per, array_values(array_diff(array_map('intval', $old), array_map('intval', $ids)))];
     }
 
-    /** A form the website no longer has goes, unless people have sent it: then it stays, with their entries. */
-    private function drop_forms(array $gone): void
+    /**
+     * A form the website no longer has goes, unless people have sent it: then it stays, with their entries (a replacing
+     * form has other fields, so its entries are not moved into it). Returns what was kept.
+     */
+    private static function drop_forms(array $gone): array
     {
+        $log = [];
+        if (!class_exists('\FluentForm\App\Models\Form')) {
+            return $log;
+        }
         foreach (array_unique(array_filter($gone)) as $id) {
             if (0 === \FluentForm\App\Models\Submission::where('form_id', $id)->count()) {
                 \FluentForm\App\Models\FormMeta::where('form_id', $id)->delete();
                 \FluentForm\App\Models\Form::where('id', $id)->delete();
             } elseif (\FluentForm\App\Models\Form::find($id)) {
-                $this->log[] = 'Form ' . $id . ' is no longer on the website; it stays in Fluent Forms with its entries.';
+                $log[] = 'Form ' . $id . ' is no longer on the website; it stays in Fluent Forms with its entries.';
             }
         }
+        return $log;
     }
 
     private static function find_forms(array $blocks, string $key, array &$found): void
@@ -563,9 +673,10 @@ class CopyImport
      * @return array{0: array<string, int>, 1: array<string, array<string, int>>, 2: array<string, array<string, int>>}
      *   The main menus, every look's menu by its fingerprint, and the pages that use another look.
      */
-    private function menus(array $pages, array $media, array $ids, array $looks): array
+    private function menus(array $pages, array $media): array
     {
         $titles = ['desktop' => __('Main menu', 'anypress-client'), 'phone' => __('Phone menu', 'anypress-client')];
+        $ids = [];
         $pageMenus = [];
         $kept = [];
         foreach ($titles as $which => $title) {
@@ -576,27 +687,13 @@ class CopyImport
                     $groups[md5((string) wp_json_encode($items))][] = (string) $key;
                 }
             }
-            if (!$groups) {
-                continue;
-            }
             // Most pages first; on a tie, a look the home page doesn't use (the home page is the one drawn over a photo).
             uasort($groups, static fn ($a, $b) => (count($b) - count($a)) ?: ((int) in_array('home', $a, true) - (int) in_array('home', $b, true)));
             $n = 0;
-            $before = array_map('intval', (array) ($looks[$which] ?? []));
-            $taken = [];
             foreach ($groups as $sig => $keys) {
                 $items = (array) $pages[$keys[0]]['menus'][$which]['items'];
-                $post = ['post_type' => 'wp_navigation', 'post_status' => 'publish', 'post_title' => $n ? sprintf('%1$s (%2$d)', $title, $n + 1) : $title, 'post_content' => serialize_blocks(CopyMenuItems::blocks($items, $media))];
-                // Each look keeps its own menu post; the main menu's post only if no other look holds it.
-                $old = (int) ($before[$sig] ?? 0);
-                if (!$old && !$n && !in_array((int) ($ids[$which] ?? 0), $before, true)) {
-                    $old = (int) ($ids[$which] ?? 0);
-                }
-                if ($old && !in_array($old, $taken, true) && get_post($old)) {
-                    $post['ID'] = $old;
-                }
-                $id = (int) wp_insert_post(wp_slash($post));
-                $taken[] = $id;
+                // A new post for each look: the menus the published pages use are left as they are until the build.
+                $id = (int) wp_insert_post(wp_slash(['post_type' => 'wp_navigation', 'post_status' => 'publish', 'post_title' => $n ? sprintf('%1$s (%2$d)', $title, $n + 1) : $title, 'post_content' => serialize_blocks(CopyMenuItems::blocks($items, $media))]));
                 $kept[$which][$sig] = $id;
                 if ($n) {
                     foreach ($keys as $key) {
