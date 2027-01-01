@@ -12,7 +12,7 @@ Plugin Name: AnyPress Client
 Plugin URI: https://anypress.io
 Description: Runs on each AnyPress website: one-click login from the storefront, turns plugins on or off to match the store's plan (roles), and lets the AnyPress connector edit the site's design and content.
 Author: Otaku Solutions
-Version: 2.67.0
+Version: 2.68.0
 Author URI: https://otakusolutions.io
 Update URI: anypress-client
 Requires at least: 6.9
@@ -25,7 +25,7 @@ Text Domain: anypress-client
 define( 'ANYPRESS_CLIENT_SLUG', 'anypress-client' );
 define( 'ANYPRESS_CLIENT_BASENAME', plugin_basename( __FILE__ ) );
 define( 'ANYPRESS_CLIENT_UPDATE_URI', 'anypress-client' );
-define( 'ANYPRESS_CLIENT_VERSION', '2.67.0' );
+define( 'ANYPRESS_CLIENT_VERSION', '2.68.0' );
 define( 'ANYPRESS_CLIENT_TEXTDOMAIN', 'anypress-client' );
 
 use AnyPressClient\Api\AdminLogin;
@@ -151,6 +151,13 @@ if (!wp_doing_ajax()) {
     new \AnyPressClient\Features\PatternPreview();
     // FluentCommunity's notification emails (private message previews, private spaces' posts) stay out of FluentSMTP's log.
     new \AnyPressClient\Features\CommunityMailLog();
+    // Pages copied from the owner's old website: drawn with that website's own look, menus and controls.
+    new \AnyPressClient\Copy\CopiedSite();
+    // Making the copy: bringing in a website read, building its pages in the page editor, then finishing them.
+    new \AnyPressClient\Copy\CopyBuild();
+    if (defined('WP_CLI') && WP_CLI) {
+        \WP_CLI::add_command('anypress copy', \AnyPressClient\Copy\CopyCommand::class);
+    }
     // The website assistant beside the page editor and the Site Editor, opened from the admin bar too.
     new EditorAssistant();
 

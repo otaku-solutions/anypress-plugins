@@ -1,0 +1,22 @@
+/* A copied page: only the copied website's own stylesheets lay it out, so WordPress's wrappers step aside. */
+.wp-site-blocks,.wp-block-post-content,.wp-site-blocks>.wp-block-template-part{display:contents}
+/* A copied form: Fluent Forms' own boxes step aside, so its fields and button sit in the copied row as on the old site. */
+.anypress-copy-form form,.anypress-copy-form fieldset,.anypress-copy-form .ff-el-group,.anypress-copy-form .ff-el-input--content{display:contents}
+.anypress-copy-form .ff-el-input--label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Cloudflare's check box goes on its own line under the fields and button, as on the old site. */
+.anypress-copy-form{flex-wrap:wrap}
+.anypress-copy-form .ff-el-group:has(.ff-el-turnstile){display:block;order:9;width:100%;contain:inline-size}
+/* Copied menus: WordPress's own menu styles stay off, so these show a dropdown while its button is open, and the phone
+   panel while it is open; the rest is the copied site's look. */
+.anypress-copy-nav .wp-block-navigation__submenu-container{display:none}
+.anypress-copy-nav [aria-expanded=true]~.wp-block-navigation__submenu-container{display:revert-layer}
+.anypress-copy-nav--desktop :is(.anypress-copy-nav__box,.anypress-copy-nav__items,.anypress-copy-nav__items>li){display:contents}
+.anypress-copy-nav .wp-block-navigation__responsive-container:not(.is-menu-open){display:none}
+.anypress-copy-nav .wp-block-navigation__responsive-container.is-menu-open{position:fixed;inset:0;z-index:100000}
+.anypress-copy-nav :is(.wp-block-navigation__responsive-close,.wp-block-navigation__responsive-container-content){display:contents}
+.anypress-copy-nav--phone [aria-expanded=true]>img{transform:rotate(180deg)}
+html.has-modal-open{overflow:hidden}
+/* Still pictures stand in for animations for visitors who turn motion off. */
+.anypress-copy-still{display:none}
+.anypress-copy-state[hidden],.anypress-copy-shut{display:none!important}
+@media (prefers-reduced-motion:reduce){.anypress-copy-motion{display:none!important}.anypress-copy-still{display:revert-layer!important}}
