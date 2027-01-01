@@ -15,7 +15,7 @@ import { captureEmails, clearEmails, listEmails } from './emails.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOST = resolve(HERE, '../../packages/anypress-host');
-const FS_VERSION = process.env.FLUENT_SUPPORT || '2.5.2';
+const FS_VERSION = process.env.FLUENT_SUPPORT || '2.5.3';
 // A test secret only, made up here.
 const SECRET = `whsec_${Buffer.alloc(24, 9).toString('base64')}`;
 
