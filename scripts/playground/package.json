@@ -60,6 +60,6 @@
     "launch-check": "node launch-check.mjs"
   },
   "dependencies": {
-    "@wp-playground/cli": "3.1.72"
+    "@wp-playground/cli": "3.1.73"
   }
 }
