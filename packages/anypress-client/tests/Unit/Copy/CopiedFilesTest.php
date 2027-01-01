@@ -21,6 +21,25 @@ class CopiedFilesTest extends TestCase
     }
 
     #[Test]
+    public function a_drawing_may_point_at_its_own_parts_however_the_address_is_quoted(): void
+    {
+        foreach (['url(#g)', "url('#g')", 'url( "#g")', "url( '#g' )"] as $ref) {
+            $this->assertTrue(CopyImport::plain_svg('<?xml version="1.0" encoding="UTF-8"?><svg ' . self::SVG . ' xmlns:xlink="http://www.w3.org/1999/xlink" xml:space="preserve"><defs><linearGradient id="g"/></defs><rect aria-hidden="true" data-name="r" style="fill:' . htmlspecialchars($ref) . '" clip-path="' . htmlspecialchars($ref) . '"/><use xlink:href="#g"/></svg>'), $ref);
+        }
+    }
+
+    #[Test]
+    public function a_file_without_an_extension_is_named_by_what_it_is(): void
+    {
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=');
+        $this->assertSame('png', CopyImport::sniff($png));
+        $this->assertSame('woff2', CopyImport::sniff('wOF2' . str_repeat("\0", 40)));
+        $this->assertSame('svg', CopyImport::sniff('<svg ' . self::SVG . '/>'));
+        $this->assertSame('', CopyImport::sniff('<?php echo 1;'));
+        $this->assertSame('', CopyImport::sniff('<html><body>page</body></html>'));
+    }
+
+    #[Test]
     public function a_drawing_that_runs_or_loads_anything_is_left_out(): void
     {
         $bad = [
@@ -37,6 +56,11 @@ class CopiedFilesTest extends TestCase
             'entities' => '<!DOCTYPE svg [<!ENTITY x "y">]><svg ' . self::SVG . '>&x;</svg>',
             'not a drawing' => '<html><svg ' . self::SVG . '/></html>',
             'broken markup' => '<svg ' . self::SVG . '><rect>',
+            'outside stylesheet by processing instruction' => '<?xml version="1.0"?><?xml-stylesheet type="text/css" href="https://evil.example/a.css"?><svg ' . self::SVG . '/>',
+            'any other processing instruction' => '<svg ' . self::SVG . '><?php echo 1; ?></svg>',
+            'attribute no drawing has' => '<svg ' . self::SVG . '><rect formaction="https://evil.example"/></svg>',
+            'xlink attribute other than href' => '<svg ' . self::SVG . ' xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:show="new" href="#a"/></svg>',
+            'outside address after a quote and spaces' => '<svg ' . self::SVG . '><rect style="fill:url( \'https://evil.example/a.png\')"/></svg>',
         ];
         foreach ($bad as $what => $svg) {
             $this->assertFalse(CopyImport::plain_svg($svg), $what);

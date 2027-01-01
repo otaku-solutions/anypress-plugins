@@ -32,7 +32,7 @@ class CopiedBlocks
             // A group keeps its own tag; only WordPress's own class goes.
             $content = self::drop_group_class($content);
         }
-        if (!is_array($attrs) || '' === $content || str_starts_with($name, 'core/navigation')) {
+        if (!is_array($attrs) || '' === $content || str_starts_with($name, 'core/navigation') || !self::in_copy()) {
             return $content;
         }
         if (isset($attrs['tag']) && is_string($attrs['tag'])) {
@@ -53,6 +53,18 @@ class CopiedBlocks
             self::carry($tags, $attrs);
         }
         return $tags->get_updated_html();
+    }
+
+    /**
+     * Whether blocks are drawn for a copied page: the page itself (or its preview), or a copied page's blocks rendered
+     * through the REST API. A page moved to another template keeps its blocks' `anypressAttrs`; they do nothing there.
+     */
+    public static function in_copy(): bool
+    {
+        if (CopiedSite::here()) {
+            return true;
+        }
+        return function_exists('wp_is_serving_rest_request') && wp_is_serving_rest_request() && CopiedSite::is_copied(get_the_ID());
     }
 
     /** A group's markup without WordPress's own `wp-block-group` class on its outer tag. */

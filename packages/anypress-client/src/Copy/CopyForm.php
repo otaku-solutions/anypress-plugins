@@ -108,16 +108,30 @@ class CopyForm
     }
 
     /**
-     * Cloudflare's check box needs the site's own Cloudflare keys, which a copy cannot carry: until the owner adds theirs
-     * (Fluent Forms > Global Settings > Turnstile), the box runs on Cloudflare's published test keys (always passes).
+     * Cloudflare's check box needs the site's own Cloudflare keys, which a copy cannot carry. With the owner's keys in
+     * Fluent Forms (Global Settings > Turnstile) the box is added. On a test site (WordPress Playground, a local or
+     * development site) it runs on Cloudflare's published test keys, which always pass. On a real site without keys
+     * the box is left off, so no form runs on keys that check nothing. Returns whether the box can be added.
      */
-    public static function turnstile_test_keys(string $theme): void
+    public static function turnstile(string $theme): bool
     {
         if (get_option('_fluentform_turnstile_details')) {
-            return;
+            return true;
+        }
+        if (!self::test_site()) {
+            return false;
         }
         update_option('_fluentform_turnstile_details', ['siteKey' => '1x00000000000000000000AA', 'secretKey' => '1x0000000000000000000000000000000AA', 'invisible' => 'no', 'appearance' => 'always', 'theme' => $theme], false);
         update_option('_fluentform_turnstile_keys_status', true, false);
         update_option('_fluentform_turnstile_enabled', 'yes', false);
+        return true;
+    }
+
+    /** A site for trying things: WordPress Playground (PHP built for WebAssembly), or a local or development site. */
+    public static function test_site(): bool
+    {
+        $test = in_array(wp_get_environment_type(), ['local', 'development'], true) || str_contains(strtolower(php_uname()), 'emscripten') || str_contains(strtolower(php_uname('m')), 'wasm');
+        /** Whether this site is a test site, where a copy's forms may use Cloudflare's always-passing test keys. */
+        return (bool) apply_filters('anypress_copied_site_test_site', $test);
     }
 }

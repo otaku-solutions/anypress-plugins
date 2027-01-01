@@ -32,6 +32,12 @@ class CopyImport
     private array $kept = [];
     private string $kept_base = '';
     private int $stylesheets_wanted = 0;
+    /** Files a stylesheet uses that could not be downloaded for a reason other than the website not having them. */
+    private int $asset_failures = 0;
+    /** The HTTP status of the last download (0: it never got an answer). */
+    private int $last_status = 0;
+    /** Stylesheets being copied, so one that imports itself (or a loop of them) ends. */
+    private array $open_css = [];
 
     /** File types a stylesheet may point at that are kept beside it in uploads. */
     private const ASSET_TYPES = ['woff2', 'woff', 'ttf', 'otf', 'eot', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'svg', 'ico', 'cur', 'css'];
@@ -40,11 +46,15 @@ class CopyImport
     /** Drawing elements: shapes, text, paint servers, clipping, masks and filters. */
     private const SVG_ELEMENTS = ['svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'metadata', 'style', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'textPath', 'linearGradient', 'radialGradient', 'stop', 'pattern', 'clipPath', 'mask', 'marker', 'filter', 'feBlend', 'feColorMatrix', 'feComponentTransfer', 'feComposite', 'feConvolveMatrix', 'feDiffuseLighting', 'feDisplacementMap', 'feDistantLight', 'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feGaussianBlur', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset', 'fePointLight', 'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence'];
 
+    /** Drawing attributes: geometry, presentation, text, paint servers, filters, masks and markers (no events, no scripts). */
+    private const SVG_ATTRIBUTES = ['id', 'class', 'style', 'lang', 'tabindex', 'role', 'focusable', 'version', 'baseProfile', 'viewBox', 'preserveAspectRatio', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'fx', 'fy', 'fr', 'd', 'points', 'pathLength', 'transform', 'href', 'fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'opacity', 'color', 'display', 'visibility', 'overflow', 'clip-path', 'clip-rule', 'clipPathUnits', 'mask', 'maskUnits', 'maskContentUnits', 'mask-type', 'filter', 'filterUnits', 'primitiveUnits', 'gradientUnits', 'gradientTransform', 'spreadMethod', 'offset', 'stop-color', 'stop-opacity', 'patternUnits', 'patternContentUnits', 'patternTransform', 'marker-start', 'marker-mid', 'marker-end', 'markerWidth', 'markerHeight', 'markerUnits', 'refX', 'refY', 'orient', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant', 'font-stretch', 'letter-spacing', 'word-spacing', 'text-anchor', 'text-decoration', 'dominant-baseline', 'alignment-baseline', 'baseline-shift', 'writing-mode', 'direction', 'unicode-bidi', 'dx', 'dy', 'rotate', 'textLength', 'lengthAdjust', 'startOffset', 'method', 'spacing', 'side', 'in', 'in2', 'result', 'mode', 'operator', 'k1', 'k2', 'k3', 'k4', 'stdDeviation', 'edgeMode', 'values', 'type', 'tableValues', 'slope', 'intercept', 'amplitude', 'exponent', 'radius', 'scale', 'xChannelSelector', 'yChannelSelector', 'baseFrequency', 'numOctaves', 'seed', 'stitchTiles', 'flood-color', 'flood-opacity', 'lighting-color', 'surfaceScale', 'diffuseConstant', 'specularConstant', 'specularExponent', 'kernelMatrix', 'kernelUnitLength', 'order', 'divisor', 'bias', 'targetX', 'targetY', 'preserveAlpha', 'azimuth', 'elevation', 'z', 'pointsAtX', 'pointsAtY', 'pointsAtZ', 'limitingConeAngle', 'color-interpolation', 'color-interpolation-filters', 'color-rendering', 'shape-rendering', 'text-rendering', 'image-rendering', 'vector-effect', 'paint-order', 'mix-blend-mode', 'isolation', 'transform-origin', 'transform-box', 'requiredExtensions', 'systemLanguage', 'media', 'title'];
+
     /**
      * Runs the import. Returns a summary with `ok` false (and why in `log`) when a stylesheet or a picture could not be
-     * brought in: a copy without them is not a copy, so no page is built from it.
+     * brought in: a copy without them is not a copy, so no page is built from it. A complete import hands out the link
+     * that builds its pages (`build`), with `$token` in it when the caller chose one (a demo knows its link in advance).
      */
-    public function run(array $read): array
+    public function run(array $read, string $token = ''): array
     {
         // A whole website's files take minutes to bring in, paced for its server: no time limit, as WordPress's importer.
         if (function_exists('set_time_limit')) {
@@ -64,20 +74,16 @@ class CopyImport
         $this->dir = $up['basedir'] . '/' . self::FOLDER;
         $this->base = $up['baseurl'] . '/' . self::FOLDER;
         wp_mkdir_p($this->dir . '/assets');
+        // Nothing is built from this import until it has brought everything in: not ready before its read is written.
+        $state = (array) get_option(self::STATE, []);
+        $state['ready'] = false;
+        $state['build'] = '';
+        update_option(self::STATE, $state, false);
         file_put_contents($this->dir . '/read.json', (string) wp_json_encode(['url' => $read['url'] ?? $home['url'] ?? '', 'pages' => $pages])); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
 
-        $state = (array) get_option(self::STATE, []);
-        $state['ready'] = false; // Until this import has brought everything in.
-        update_option(self::STATE, $state, false);
-        $css = $this->stylesheets(array_values(array_unique(array_merge(...array_map(static fn ($p) => (array) ($p['css'] ?? []), array_values($pages))))));
-        update_option(CopiedSite::LOOK, [
-            'css' => $css,
-            'bodyClass' => (string) ($home['bodyClass'] ?? ''),
-            'htmlClass' => (string) ($home['htmlClass'] ?? ''),
-            'htmlStyle' => (string) ($home['htmlStyle'] ?? ''),
-            'from' => (string) ($home['url'] ?? ''),
-            'imported' => (string) time(),
-        ]);
+        // The stylesheets go into a folder of their own: the live copy keeps its look until this import is complete.
+        $stage = 'look-' . wp_generate_password(12, false);
+        $css = $this->stylesheets(array_values(array_unique(array_merge(...array_map(static fn ($p) => (array) ($p['css'] ?? []), array_values($pages))))), $stage);
         $all = [];
         foreach ($pages as $p) {
             foreach ((array) ($p['media'] ?? []) as $m) {
@@ -85,17 +91,65 @@ class CopyImport
             }
         }
         $state['media'] = $this->media($all, (array) ($state['media'] ?? []));
-        [$state['forms'], $state['pageForms']] = $this->forms($pages, (array) ($state['forms'] ?? []));
-        $forms = array_values($state['forms']);
+        [$forms_by_sig, $state['pageForms'], $gone] = $this->forms($pages, (array) ($state['forms'] ?? []));
+        $forms = array_values($forms_by_sig);
         $this->analytics($home);
         [$state['menus'], $state['menuLooks'], $state['pageMenus']] = $this->menus($pages, $state['media'], (array) ($state['menus'] ?? []), (array) ($state['menuLooks'] ?? []));
-        // Every stylesheet and every picture, or no page is built from it (CopyBuild asks for `ready`).
-        $ok = $css && count($css) === $this->stylesheets_wanted && count(array_intersect_key($state['media'], $all)) === count($all);
+        // Every stylesheet, every file they use and every picture, or no page is built from it (CopyBuild asks for `ready`).
+        $ok = $css && count($css) === $this->stylesheets_wanted && 0 === $this->asset_failures && count(array_intersect_key($state['media'], $all)) === count($all);
+        // An incomplete import removes no form: the pages still show the forms the last complete import made.
+        $state['forms'] = $ok ? $forms_by_sig : $forms_by_sig + (array) ($state['forms'] ?? []);
+        if ($ok) {
+            $this->look($home, $css, $stage);
+            $this->drop_forms($gone);
+        } else {
+            $this->drop_folder($stage);
+        }
         $state['ready'] = $ok;
-        // The page build runs once for this import: the build screen starts nothing without it (CopyBuild).
-        $state['build'] = $ok;
+        // The page build runs once, for this import, from the build link it hands out (CopyBuild checks the token).
+        $state['build'] = $ok ? self::token($token) : '';
         update_option(self::STATE, $state, false);
-        return ['ok' => $ok, 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => $forms, 'menus' => $state['menus'], 'log' => $this->log];
+        $result = ['ok' => $ok, 'pages' => count($pages), 'css' => count($css), 'media' => count(array_intersect_key($state['media'], $all)), 'of' => count($all), 'forms' => $forms, 'menus' => $state['menus'], 'log' => $this->log];
+        if ($ok) {
+            $result['build'] = CopyBuild::link($state['build']);
+        }
+        return $result;
+    }
+
+    /** The build link's token: the one the caller chose (letters and digits, 16 to 64), or a new one. */
+    private static function token(string $token): string
+    {
+        return preg_match('/^[A-Za-z0-9]{16,64}$/', $token) ? $token : wp_generate_password(32, false);
+    }
+
+    /** The new look goes live: the staged stylesheets, then the last look's folder is removed. */
+    private function look(array $home, array $css, string $stage): void
+    {
+        $before = (string) (CopiedSite::look()['stage'] ?? '');
+        update_option(CopiedSite::LOOK, [
+            'css' => $css,
+            'stage' => $stage,
+            'bodyClass' => (string) ($home['bodyClass'] ?? ''),
+            'htmlClass' => (string) ($home['htmlClass'] ?? ''),
+            'htmlStyle' => (string) ($home['htmlStyle'] ?? ''),
+            'from' => (string) ($home['url'] ?? ''),
+            'imported' => (string) time(),
+        ]);
+        if ('' !== $before && $before !== $stage) {
+            $this->drop_folder($before);
+        }
+    }
+
+    /** Removes one staged look's folder (its stylesheets only: the files they use are shared). */
+    private function drop_folder(string $stage): void
+    {
+        if (!preg_match('/^look-[A-Za-z0-9]{12}$/', $stage) || !is_dir($this->dir . '/' . $stage)) {
+            return;
+        }
+        foreach ((array) glob($this->dir . '/' . $stage . '/*.css') as $file) {
+            wp_delete_file((string) $file);
+        }
+        rmdir($this->dir . '/' . $stage); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- the copy's own empty folder in uploads.
     }
 
     /** The read saved by the last import, for the page build. */
@@ -140,13 +194,15 @@ class CopyImport
             $this->last = microtime(true);
         }
         $r = wp_safe_remote_get($url, ['timeout' => 60]);
-        return (!is_wp_error($r) && 200 === wp_remote_retrieve_response_code($r)) ? wp_remote_retrieve_body($r) : null;
+        $this->last_status = is_wp_error($r) ? 0 : (int) wp_remote_retrieve_response_code($r);
+        return 200 === $this->last_status ? wp_remote_retrieve_body($r) : null;
     }
 
-    /** Each stylesheet copied into uploads, with every file it points at (fonts, pictures) beside it. */
-    private function stylesheets(array $urls): array
+    /** Each stylesheet copied into this import's own folder, with every file it points at (fonts, pictures) beside it. */
+    private function stylesheets(array $urls, string $stage): array
     {
         $this->stylesheets_wanted = count($urls);
+        wp_mkdir_p($this->dir . '/' . $stage);
         $css = [];
         foreach ($urls as $i => $url) {
             $body = $this->get((string) $url);
@@ -154,11 +210,19 @@ class CopyImport
                 $this->log[] = 'Stylesheet missing: ' . $url;
                 continue;
             }
-            $body = (string) preg_replace_callback('#url\(\s*([\'"]?)([^\'")]+)\1\s*\)#', fn ($m) => $this->asset($m[0], $m[2], (string) $url), $body);
-            file_put_contents($this->dir . '/site-' . $i . '.css', $body); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
-            $css[] = $this->base . '/site-' . $i . '.css';
+            $this->open_css = [(string) $url => true];
+            file_put_contents($this->dir . '/' . $stage . '/site-' . $i . '.css', $this->rewrite_css($body, (string) $url)); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
+            $css[] = $this->base . '/' . $stage . '/site-' . $i . '.css';
         }
         return $css;
+    }
+
+    /** A stylesheet with the files it uses (imported stylesheets, fonts, pictures) moved to their copies in uploads. */
+    private function rewrite_css(string $body, string $from): string
+    {
+        // `@import "x.css"` is `@import url("x.css")`: one form to copy.
+        $body = (string) preg_replace('#@import\s+([\'"])([^\'"]+)\1#i', '@import url($1$2$1)', $body);
+        return (string) preg_replace_callback('#url\(\s*([\'"]?)([^\'")]+)\1\s*\)#', fn ($m) => $this->asset($m[0], trim($m[2]), $from), $body);
     }
 
     private function asset(string $whole, string $ref, string $from): string
@@ -169,24 +233,82 @@ class CopyImport
         $abs = \WP_Http::make_absolute_url($ref, $from);
         $name = substr(md5($abs), 0, 10) . '-' . sanitize_file_name(basename((string) wp_parse_url($abs, PHP_URL_PATH)));
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
-        if (!in_array($ext, self::ASSET_TYPES, true)) {
+        if ('' !== $ext && !in_array($ext, self::ASSET_TYPES, true)) {
             // Only fonts, pictures and stylesheets are written into uploads: never a file the server might run or open as a page.
             $this->log[] = 'File left out (not a font, picture or stylesheet): ' . $abs;
             return $whole;
         }
-        if (!file_exists($this->dir . '/assets/' . $name)) {
-            $file = $this->get($abs);
-            if (null === $file) {
-                $this->log[] = 'File missing: ' . $abs;
-                return $whole;
-            }
-            if (!self::asset_is($ext, $file)) {
-                $this->log[] = 'File left out (not the font, picture or stylesheet its name says): ' . $abs;
-                return $whole;
-            }
-            file_put_contents($this->dir . '/assets/' . $name, $file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
+        if (isset($this->open_css[$abs])) {
+            $this->log[] = 'Stylesheet imports itself, left as it is: ' . $abs;
+            return $whole;
         }
+        $kept = $this->kept_asset($name, $ext);
+        if ($kept) {
+            return 'url(' . $this->base . '/assets/' . $kept . ')';
+        }
+        $file = $this->get($abs);
+        if (null === $file) {
+            $this->missing($abs);
+            return $whole;
+        }
+        // A file without an extension is named by what it is; one that is none of the kept types stays out.
+        $ext = '' !== $ext ? $ext : self::sniff($file);
+        if ('' === $ext || !self::asset_is($ext, $file)) {
+            $this->log[] = 'File left out (not the font, picture or stylesheet its name says): ' . $abs;
+            return $whole;
+        }
+        $name .= str_ends_with($name, '.' . $ext) ? '' : '.' . $ext;
+        if ('css' === $ext) {
+            $this->open_css[$abs] = true;
+            $file = $this->rewrite_css($file, $abs);
+            unset($this->open_css[$abs]);
+        }
+        file_put_contents($this->dir . '/assets/' . $name, $file); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- the copy's own files in uploads.
         return 'url(' . $this->base . '/assets/' . $name . ')';
+    }
+
+    /** A file already brought in by an earlier stylesheet (stylesheets are copied again: what they import may change). */
+    private function kept_asset(string $name, string $ext): string
+    {
+        if ('css' === $ext) {
+            return '';
+        }
+        if ('' !== $ext) {
+            return file_exists($this->dir . '/assets/' . $name) ? $name : '';
+        }
+        foreach (self::ASSET_TYPES as $type) {
+            if ('css' !== $type && file_exists($this->dir . '/assets/' . $name . '.' . $type)) {
+                return $name . '.' . $type;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * A file that could not be downloaded: the website not having it (404, 410, and other refusals of the page itself)
+     * is logged, as the live site shows the same gap; no answer, a timeout, a server error or too many requests mean
+     * the copy is incomplete.
+     */
+    private function missing(string $abs): void
+    {
+        $gap = $this->last_status >= 400 && $this->last_status < 500 && 429 !== $this->last_status;
+        $this->log[] = ($gap ? 'File missing on the website (' . $this->last_status . '): ' : 'File not downloaded (' . ($this->last_status ?: 'no answer') . '): ') . $abs;
+        $this->asset_failures += $gap ? 0 : 1;
+    }
+
+    /** The kept type a file without an extension is: a font or a picture by its content ('' for anything else). */
+    public static function sniff(string $body): string
+    {
+        $magic = ['wOF2' => 'woff2', 'wOFF' => 'woff', 'OTTO' => 'otf', "\x00\x01\x00\x00" => 'ttf'];
+        if (isset($magic[substr($body, 0, 4)])) {
+            return $magic[substr($body, 0, 4)];
+        }
+        $type = (string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($body);
+        $images = ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/gif' => 'gif', 'image/webp' => 'webp', 'image/avif' => 'avif', 'image/vnd.microsoft.icon' => 'ico', 'image/x-icon' => 'ico'];
+        if (isset($images[$type])) {
+            return $images[$type];
+        }
+        return str_contains(substr(ltrim($body), 0, 512), '<svg') ? 'svg' : '';
     }
 
     /** Whether a file a stylesheet points at is what its type says: a font's signature, a picture, a plain drawing or plain CSS. */
@@ -227,6 +349,10 @@ class CopyImport
         if (!$loaded || !$doc->documentElement || 'svg' !== $doc->documentElement->localName) {
             return false;
         }
+        // No processing instruction (an xml-stylesheet loads a stylesheet from anywhere); the XML declaration isn't one.
+        if ((new \DOMXPath($doc))->query('//processing-instruction()')->length) {
+            return false;
+        }
         foreach ($doc->getElementsByTagName('*') as $el) {
             if (self::SVG_NS !== $el->namespaceURI || !in_array($el->localName, self::SVG_ELEMENTS, true)) {
                 return false;
@@ -235,7 +361,7 @@ class CopyImport
                 return false;
             }
             foreach ($el->attributes as $at) {
-                if (!in_array((string) $at->namespaceURI, ['', self::XLINK_NS, 'http://www.w3.org/XML/1998/namespace'], true) || str_starts_with(strtolower($at->localName), 'on')) {
+                if (!self::svg_attribute($at)) {
                     return false;
                 }
                 if ('href' === $at->localName && !str_starts_with(trim($at->value), '#')) {
@@ -249,10 +375,24 @@ class CopyImport
         return true;
     }
 
+    /** A drawing's attribute: one of the drawing attributes, in no namespace, or xlink's href and title, or xml's. */
+    private static function svg_attribute(\DOMAttr $at): bool
+    {
+        $ns = (string) $at->namespaceURI;
+        if ('' === $ns) {
+            return in_array($at->localName, self::SVG_ATTRIBUTES, true) || (bool) preg_match('/^(aria-[a-z]+|data-[a-z0-9-]+)$/', $at->localName);
+        }
+        if (self::XLINK_NS === $ns) {
+            return in_array($at->localName, ['href', 'title'], true);
+        }
+        return 'http://www.w3.org/XML/1998/namespace' === $ns && in_array($at->localName, ['space', 'lang'], true);
+    }
+
     /** CSS in a drawing that loads nothing from outside it: no @import and url() only to the drawing's own parts. */
     private static function plain_css(string $css): bool
     {
-        return !preg_match('/@import|javascript:|url\(\s*[\'"]?\s*(?!#)/i', $css);
+        // Possessive: the space and quote before the address are never given back, so `url( '#g')` is checked at `#`.
+        return !preg_match('/@import|javascript:|url\(\s*+[\'"]?+\s*+(?!#)/i', $css);
     }
 
     /** The original file behind a resized copy from Next.js's picture route (/_next/image?url=...). */
@@ -335,7 +475,7 @@ class CopyImport
     private function forms(array $pages, array $old): array
     {
         if (!class_exists('\FluentForm\App\Services\Form\FormService')) {
-            return [[], []];
+            return [[], [], []];
         }
         $found = [];
         foreach ($pages as $key => $p) {
@@ -351,6 +491,10 @@ class CopyImport
                 $box[$sig($f)] = $theme ?: ($box[$sig($f)] ?? 'auto');
             }
         }
+        if ($box && !CopyForm::turnstile((string) reset($box))) {
+            $this->log[] = "Cloudflare's check box left off the forms: add the site's own Turnstile keys in Fluent Forms, then import again.";
+            $box = [];
+        }
         $ids = [];
         $per = [];
         foreach ($found as $f) {
@@ -360,17 +504,21 @@ class CopyImport
             }
             $per[$f['page']][] = $ids[$sig($f)];
         }
-        // A form the website no longer has goes, unless people have sent it: then it stays with their entries.
-        foreach (array_diff(array_map('intval', $old), $ids) as $gone) {
-            if (0 === \FluentForm\App\Models\Submission::where('form_id', $gone)->count()) {
-                \FluentForm\App\Models\FormMeta::where('form_id', $gone)->delete();
-                \FluentForm\App\Models\Form::where('id', $gone)->delete();
+        // Forms the website no longer has: removed only once the whole import is complete (drop_forms).
+        return [$ids, $per, array_values(array_diff(array_map('intval', $old), array_map('intval', $ids)))];
+    }
+
+    /** A form the website no longer has goes, unless people have sent it: then it stays, with their entries. */
+    private function drop_forms(array $gone): void
+    {
+        foreach (array_unique(array_filter($gone)) as $id) {
+            if (0 === \FluentForm\App\Models\Submission::where('form_id', $id)->count()) {
+                \FluentForm\App\Models\FormMeta::where('form_id', $id)->delete();
+                \FluentForm\App\Models\Form::where('id', $id)->delete();
+            } elseif (\FluentForm\App\Models\Form::find($id)) {
+                $this->log[] = 'Form ' . $id . ' is no longer on the website; it stays in Fluent Forms with its entries.';
             }
         }
-        if ($box) {
-            CopyForm::turnstile_test_keys((string) reset($box));
-        }
-        return [$ids, $per];
     }
 
     private static function find_forms(array $blocks, string $key, array &$found): void

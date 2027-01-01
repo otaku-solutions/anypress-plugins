@@ -125,4 +125,34 @@ class CopiedSiteTest extends TestCase
         $this->assertSame('', CopiedBlocks::frame_source(['anypressAttrs' => ['src' => 'javascript:alert(1)']]));
         $this->assertSame('<p></p>', CopiedBlocks::retag('<p></p>', 'core/paragraph', 'iframe', ['anypressAttrs' => ['src' => 'http://example.com/']]));
     }
+
+    #[Test]
+    public function a_page_moved_to_another_template_draws_its_blocks_as_they_are(): void
+    {
+        Functions\when('is_admin')->justReturn(false);
+        Functions\when('is_singular')->justReturn(true);
+        Functions\when('get_queried_object_id')->justReturn(8);
+        Functions\when('get_the_ID')->justReturn(8);
+        Functions\when('wp_is_serving_rest_request')->justReturn(false);
+        Functions\when('get_page_template_slug')->justReturn('');
+        $blocks = (new \ReflectionClass(CopiedBlocks::class))->newInstanceWithoutConstructor();
+        $attrs = ['anypressAttrs' => ['tag' => '', 'expand' => ['open' => true], 'data-x' => '1']];
+        $this->assertSame('<p>words</p>', $blocks->render('<p>words</p>', ['blockName' => 'core/paragraph', 'attrs' => $attrs]));
+        $this->assertSame('<div class="wp-block-group">x</div>', $blocks->render('<div class="wp-block-group">x</div>', ['blockName' => 'core/group', 'attrs' => ['anypressAttrs' => ['tag' => 'section']]]));
+        $this->assertFalse(CopiedBlocks::in_copy());
+    }
+
+    #[Test]
+    public function a_copied_page_drawn_through_the_rest_api_is_a_copy(): void
+    {
+        Functions\when('is_admin')->justReturn(false);
+        Functions\when('is_singular')->justReturn(false);
+        Functions\when('get_queried_object_id')->justReturn(0);
+        Functions\when('wp_is_serving_rest_request')->justReturn(true);
+        Functions\when('get_the_ID')->justReturn(7);
+        Functions\when('get_page_template_slug')->alias(fn ($post) => 7 === $post ? 'copied-page' : '');
+        $this->assertTrue(CopiedBlocks::in_copy());
+        $blocks = (new \ReflectionClass(CopiedBlocks::class))->newInstanceWithoutConstructor();
+        $this->assertSame('words', $blocks->render('<p>words</p>', ['blockName' => 'core/paragraph', 'attrs' => ['anypressAttrs' => ['tag' => '']]]));
+    }
 }

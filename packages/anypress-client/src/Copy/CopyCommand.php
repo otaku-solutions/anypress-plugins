@@ -6,30 +6,32 @@ use WP_CLI;
 
 /**
  * "A copy of my website": brings in a read of another website, then finishes the copy once its pages are built in the
- * page editor (wp-admin/post-new.php?post_type=page&anypress-copy=build).
+ * page editor (the build link the import prints).
  */
 class CopyCommand
 {
     /**
      * Brings in a website read: stylesheets, pictures, videos, drawings and animations, forms and menus.
      *
-     * Run it as an administrator (--user=<admin login>). Then open the page editor with ?anypress-copy=build to make
-     * the pages.
+     * Run it as an administrator (--user=<admin login>). Then open the build link it prints to make the pages.
      *
      * ## OPTIONS
      *
      * <file>
      * : The read, as JSON ({"url": ..., "pages": {"home": {...}, ...}}).
      *
+     * [--build-token=<token>]
+     * : The token in the build link (16 to 64 letters and digits), for a caller that opens the link itself. A new one otherwise.
+     *
      * @subcommand import
      */
-    public function import(array $args): void
+    public function import(array $args, array $assoc = []): void
     {
         $read = json_decode((string) file_get_contents($args[0]), true); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a local file named on the command line.
         if (!is_array($read)) {
             WP_CLI::error('The file is not a website read.');
         }
-        $result = (new CopyImport())->run($read);
+        $result = (new CopyImport())->run($read, (string) ($assoc['build-token'] ?? ''));
         WP_CLI::line((string) wp_json_encode($result, JSON_PRETTY_PRINT));
         $result['ok'] ? WP_CLI::success('Imported. Build the pages next.') : WP_CLI::error('The copy is missing stylesheets or pictures.');
     }
@@ -41,7 +43,12 @@ class CopyCommand
      */
     public function finish(): void
     {
-        WP_CLI::line((string) wp_json_encode((new CopyFinish())->run(), JSON_PRETTY_PRINT));
+        // As the page build's own finish: only a complete import whose pages were not finished yet.
+        $wait = CopyBuild::not_ready();
+        if ($wait) {
+            WP_CLI::error((string) ($wait->get_data()['message'] ?? 'Nothing to finish.'));
+        }
+        WP_CLI::line((string) wp_json_encode(CopyBuild::finish_once(), JSON_PRETTY_PRINT));
         WP_CLI::success('Finished.');
     }
 }

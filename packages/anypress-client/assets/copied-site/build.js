@@ -1,5 +1,5 @@
 /**
- * "A copy of my website", step 2: runs in the page editor (post-new.php?post_type=page&anypress-copy=build). Makes each
+ * "A copy of my website", step 2: runs in the page editor (the import's build link, with its token). Makes each
  * copied page with the blocks' own createBlock and serialize, checks every block parses back as valid, saves it, then
  * runs step 3 and shows the result. window.anypressCopyResult holds the result for tests.
  */
@@ -81,7 +81,7 @@
 	const run = async () => {
 		say( cfg.working + '…' );
 		await wait();
-		const plan = await apiFetch( { path: cfg.route + '/plan' } );
+		const plan = await apiFetch( { path: cfg.route + '/plan?token=' + encodeURIComponent( cfg.token ) } );
 		const keys = Object.keys( plan.pages );
 		const pages = {};
 		// Every page is made and checked before any is saved: a page missing a piece, or with a block the editor
@@ -99,10 +99,10 @@
 		for ( const [ i, key ] of keys.entries() ) {
 			say( `${ cfg.working }: ${ i + 1 } / ${ keys.length }` );
 			const { content, ...counts } = pages[ key ];
-			const saved = await apiFetch( { path: cfg.route + '/page', method: 'POST', data: { key, content, invalid: counts.invalid, html: counts.html } } );
+			const saved = await apiFetch( { path: cfg.route + '/page', method: 'POST', data: { key, content, invalid: counts.invalid, html: counts.html, token: cfg.token } } );
 			pages[ key ] = { ...counts, id: saved.id, link: saved.link };
 		}
-		const finished = await apiFetch( { path: cfg.route + '/finish', method: 'POST' } );
+		const finished = await apiFetch( { path: cfg.route + '/finish', method: 'POST', data: { token: cfg.token } } );
 		window.anypressCopyResult = { pages, finished };
 		say( cfg.done );
 		if ( new URLSearchParams( window.location.search ).get( 'then' ) === 'home' ) window.location.href = cfg.home;

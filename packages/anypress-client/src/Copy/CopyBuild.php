@@ -4,7 +4,7 @@ namespace AnyPressClient\Copy;
 
 /**
  * "A copy of my website", step 2 of 3: the copied pages are made in the page editor itself
- * (wp-admin/post-new.php?post_type=page&anypress-copy=build), with each block's own createBlock and serialize, so every
+ * (wp-admin/post-new.php?post_type=page&anypress-copy=<the import's token>, the link the import hands out), with each block's own createBlock and serialize, so every
  * page is saved exactly as its blocks save themselves and opens in the editor without a single "invalid block". Then
  * step 3 runs (CopyFinish). The routes give the page build the plan and save what it makes.
  */
@@ -28,7 +28,9 @@ class CopyBuild
     public function routes(): void
     {
         $ns = \AnyPressClient\Features\PluginBootstrap::API_V1_NAMESPACE;
-        register_rest_route($ns, self::ROUTE . '/plan', ['methods' => 'GET', 'callback' => [$this, 'plan'], 'permission_callback' => [self::class, 'allowed']]);
+        // Every step names the import it builds (the build link's token): a step from another import, or none, is refused.
+        $token = ['token' => ['type' => 'string', 'required' => true, 'pattern' => '^[A-Za-z0-9]{16,64}$']];
+        register_rest_route($ns, self::ROUTE . '/plan', ['methods' => 'GET', 'callback' => [$this, 'plan'], 'permission_callback' => [self::class, 'allowed'], 'args' => $token]);
         register_rest_route($ns, self::ROUTE . '/page', [
             'methods' => 'POST',
             'callback' => [$this, 'save_page'],
@@ -38,20 +40,29 @@ class CopyBuild
                 'content' => ['type' => 'string', 'required' => true],
                 'invalid' => ['type' => 'integer', 'default' => 0],
                 'html' => ['type' => 'integer', 'default' => 0],
-            ],
+            ] + $token,
         ]);
-        register_rest_route($ns, self::ROUTE . '/finish', ['methods' => 'POST', 'callback' => [$this, 'finish'], 'permission_callback' => [self::class, 'allowed']]);
+        register_rest_route($ns, self::ROUTE . '/finish', ['methods' => 'POST', 'callback' => [$this, 'finish'], 'permission_callback' => [self::class, 'allowed'], 'args' => $token]);
+    }
+
+    /** The link that builds an import's pages: the page editor with the import's token. */
+    public static function link(string $token): string
+    {
+        return admin_url('post-new.php?post_type=page&' . self::FLAG . '=' . rawurlencode($token));
     }
 
     /** The page editor, opened with the flag, builds the copied pages (build.js) once its blocks are registered. */
     public function build_screen(): void
     {
-        if (empty($_GET[self::FLAG]) || !self::allowed() || self::not_ready()) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks the script; every save goes through the REST routes with their nonce.
+        // Only the link the import handed out starts the build: its token is the import's, unguessable and used once.
+        $token = isset($_GET[self::FLAG]) ? sanitize_text_field(wp_unslash($_GET[self::FLAG])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- the token is the check; every save goes through the REST routes with their nonce.
+        if ('' === $token || !self::allowed() || self::not_ready($token)) {
             return;
         }
         wp_enqueue_script('anypress-copy-build', CopiedSite::asset('build.js'), ['wp-blocks', 'wp-api-fetch', 'wp-data', 'wp-block-editor'], ANYPRESS_CLIENT_VERSION, true);
         wp_localize_script('anypress-copy-build', 'anypressCopyBuild', [
             'route' => '/' . \AnyPressClient\Features\PluginBootstrap::API_V1_NAMESPACE . self::ROUTE,
+            'token' => $token,
             'home' => home_url('/'),
             'done' => esc_html__('Your copied website is ready.', 'anypress-client'),
             'working' => esc_html__('Making your copied pages', 'anypress-client'),
@@ -63,9 +74,9 @@ class CopyBuild
      * What the build needs: every page's blocks with the copied site's picture addresses moved to their Media Library
      * copies (and their ids), each page's forms, the menus, in build order (home first, parents before their pages).
      */
-    public function plan(): \WP_REST_Response
+    public function plan(\WP_REST_Request $request): \WP_REST_Response
     {
-        $wait = self::not_ready();
+        $wait = self::not_ready((string) $request['token']);
         if ($wait) {
             return $wait;
         }
@@ -101,7 +112,7 @@ class CopyBuild
     /** Saves one built page at its place (parents first: a parent the copied site has no page for is a draft). */
     public function save_page(\WP_REST_Request $request): \WP_REST_Response
     {
-        $wait = self::not_ready();
+        $wait = self::not_ready((string) $request['token']);
         if ($wait) {
             return $wait;
         }
@@ -147,31 +158,38 @@ class CopyBuild
         return new \WP_REST_Response(['id' => (int) $id, 'link' => get_permalink($id)]);
     }
 
-    public function finish(): \WP_REST_Response
+    public function finish(\WP_REST_Request $request): \WP_REST_Response
     {
-        $wait = self::not_ready();
-        if ($wait) {
-            return $wait;
-        }
+        $wait = self::not_ready((string) $request['token']);
+        return $wait ?: new \WP_REST_Response(self::finish_once());
+    }
+
+    /** Step 3, once per import: afterwards its build link, plan and saves are refused until the next import. */
+    public static function finish_once(): array
+    {
         $result = (new CopyFinish())->run();
         $state = (array) get_option(CopyImport::STATE, []);
-        // Built: opening the build screen again (a link someone sends) builds nothing until the next import.
-        $state['build'] = false;
+        $state['build'] = '';
         update_option(CopyImport::STATE, $state, false);
         $result['checks'] = (array) ($state['checks'] ?? []);
-        return new \WP_REST_Response($result);
+        return $result;
     }
 
     /**
      * The answer while there is nothing to build: the last import did not bring everything in (nothing is built from an
      * incomplete copy), or its pages were already built (each import is built once, by the import that asked for it).
      */
-    private static function not_ready(): ?\WP_REST_Response
+    public static function not_ready(?string $token = null): ?\WP_REST_Response
     {
         $state = (array) get_option(CopyImport::STATE, []);
         if (empty($state['ready'])) {
             return new \WP_REST_Response(['message' => __('The last import of the website did not bring in every stylesheet and picture, so no page is built from it. Import it again.', 'anypress-client')], 409);
         }
-        return empty($state['build']) ? new \WP_REST_Response(['message' => __('These copied pages are already built. Import the website again to build them again.', 'anypress-client')], 409) : null;
+        $build = is_string($state['build'] ?? null) ? $state['build'] : '';
+        if ('' === $build) {
+            return new \WP_REST_Response(['message' => __('These copied pages are already built. Import the website again to build them again.', 'anypress-client')], 409);
+        }
+        // null: the site's own command line, run by someone who can already change anything.
+        return null === $token || hash_equals($build, $token) ? null : new \WP_REST_Response(['message' => __('This build belongs to another import of the website. Open the build link from the latest import.', 'anypress-client')], 409);
     }
 }

@@ -2,11 +2,12 @@
 // the Website site type's plugins the copy uses (Fluent Forms, FluentCRM, FluentSnippets, AM LottiePlayer, Rank Math)
 // from wordpress.org, and AnyPress Client from this checkout with ANYPRESS_TENANT_ROLES=website. Runs the three steps
 // as an owner would: `wp anypress copy import` (here through its class), the page build in the page editor
-// (post-new.php?anypress-copy=build) in a real browser, which also finishes the copy, then checks:
+// (the build link the import hands out) in a real browser, which also finishes the copy, then checks:
 // - every stylesheet and picture came in, forms and menus were made;
 // - every page saved with no invalid block, no Custom HTML block and nothing left out;
 // - a copied page loads the copied stylesheets and only them, with its menus, switches and answers working;
-// - a page that isn't copied is left as it was.
+// - a page that isn't copied is left as it was;
+// - the build runs only from its own import's link, once; an import that fails part way changes nothing.
 //
 //   cd scripts/playground && npm ci
 //   npm run copied-site                      # the stand-in website in copied-site/ (served by this test)
@@ -183,6 +184,9 @@ const browser = await chromium.launch();
 try {
     // Step 1: the import.
     const imported = await php(`echo wp_json_encode((new \\AnyPressClient\\Copy\\CopyImport())->run(json_decode(file_get_contents('/wordpress/copy-read.json'), true)));`);
+    const buildLink = imported.build || '';
+    const token = new URL(buildLink || 'http://x/?anypress-copy=').searchParams.get('anypress-copy') || '';
+    check(/^[A-Za-z0-9]{32}$/.test(token), 'the import hands out its own build link, with a token of its own');
     if (!READ) {
         const kept = Object.entries(read.files.map);
         const wanted = (await php(`echo wp_json_encode(file(is_file('/wordpress/http-asked.txt') ? '/wordpress/http-asked.txt' : '/dev/null', FILE_IGNORE_NEW_LINES));`)).map((u) => new URL(u).pathname);
@@ -205,20 +209,26 @@ try {
     check(JSON.stringify(forms.before) === JSON.stringify(forms.after) && forms.there.every(Boolean), `a new import keeps the copied forms (${forms.after.join(', ')})`);
     // Nothing is built from an import that did not bring everything in.
     const gate = await php(`$s = get_option(\\AnyPressClient\\Copy\\CopyImport::STATE); update_option(\\AnyPressClient\\Copy\\CopyImport::STATE, ['ready' => false] + $s, false);
-        $r = rest_do_request(new WP_REST_Request('GET', '/' . \\AnyPressClient\\Features\\PluginBootstrap::API_V1_NAMESPACE . '/copy/plan'));
+        $q = new WP_REST_Request('GET', '/' . \\AnyPressClient\\Features\\PluginBootstrap::API_V1_NAMESPACE . '/copy/plan'); $q->set_param('token', '${token}'); $r = rest_do_request($q);
         update_option(\\AnyPressClient\\Copy\\CopyImport::STATE, $s, false); echo wp_json_encode(['status' => $r->get_status()]);`);
     check(409 === gate.status, `the page build refuses a copy whose import was incomplete (${gate.status})`);
+    // Each step names its import: another import's token, or none, is refused, and the right one is not used up by it.
+    const bound = await php(`$ns = '/' . \\AnyPressClient\\Features\\PluginBootstrap::API_V1_NAMESPACE . '/copy/'; $ask = function ($m, $route, $t) use ($ns) { $q = new WP_REST_Request($m, $ns . $route); if (null !== $t) { $q->set_param('token', $t); } return rest_do_request($q)->get_status(); };
+        echo wp_json_encode(['none' => $ask('GET', 'plan', null), 'other' => $ask('GET', 'plan', 'OtherImport0000000000000000000000'), 'finish' => $ask('POST', 'finish', 'OtherImport0000000000000000000000'), 'page' => $ask('POST', 'page', 'OtherImport0000000000000000000000'), 'own' => $ask('GET', 'plan', '${token}'), 'armed' => get_option(\\AnyPressClient\\Copy\\CopyImport::STATE)['build'] === '${token}']);`);
+    check(400 === bound.none && 409 === bound.other && 409 === bound.finish && 400 === bound.page && 200 === bound.own && bound.armed, `plan, page and finish from another import are refused, and leave this import's build armed (${JSON.stringify(bound)})`);
     // A copied page taking its address: a demo's untouched sample page there goes to the bin, someone's own page stays.
     const address = await php(`$mk = fn ($t, $slug, $c) => get_post(wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => $t, 'post_name' => $slug, 'post_content' => $c]));
         $sample = $mk('Sample Team', 'check-team', 'Sample words'); update_post_meta($sample->ID, '_anypress_sample', md5('Sample words'));
         $own = get_post(wp_insert_post(['post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Our Story', 'post_name' => 'check-story', 'post_content' => 'Our words', 'post_date' => '2026-06-01 10:00:00']));
         wp_update_post(['ID' => $own->ID, 'post_content' => 'Our own words']); update_post_meta($own->ID, '_edit_lock', time() . ':1'); // Changed later in the editor.
-        $starter = $mk('Pricing', 'check-pricing', 'Starter words'); // Made by the store, never changed.
+        update_option('anypress_starter_pages_made', time()); $starter = $mk('Services', 'services', 'Starter words'); // The store's starter page, never changed.
         $written = $mk('Prices', 'check-prices', 'Written in one go'); update_post_meta($written->ID, '_edit_lock', time() . ':1'); // Someone's own, written once in the editor.
+        $agent = $mk('Pricing', 'check-pricing', 'Made through the REST API'); // Someone's own, made without the editor.
         $m = new ReflectionMethod(\\AnyPressClient\\Copy\\CopyFinish::class, 'take_address');
-        $m->invoke(null, $mk('Team', 'team-copy', ''), 'check-team', '/check-team'); $copy = $mk('Story', 'story-copy', ''); $m->invoke(null, $copy, 'check-story', '/check-story'); $m->invoke(null, $mk('Pricing', 'pricing-copy', ''), 'check-pricing', '/check-pricing'); $m->invoke(null, $mk('Prices', 'prices-copy', ''), 'check-prices', '/check-prices');
-        echo wp_json_encode(['sample' => get_post_status($sample->ID), 'own' => get_post($own->ID)->post_status . ' ' . get_post($own->ID)->post_name, 'copy' => get_post($copy->ID)->post_name, 'starter' => get_post_status($starter->ID), 'written' => get_post_status($written->ID)]);`);
-    check('trash' === address.sample && 'trash' === address.starter && 'publish check-story' === address.own && 'publish' === address.written && 'check-story' !== address.copy, `a copied page's address: untouched sample and starter pages binned, pages someone wrote kept (${address.own}, ${address.written}), copy at ${address.copy}`);
+        $m->invoke(null, $mk('Team', 'team-copy', ''), 'check-team', '/check-team'); $copy = $mk('Story', 'story-copy', ''); $m->invoke(null, $copy, 'check-story', '/check-story'); $m->invoke(null, $mk('Services', 'services-copy', ''), 'services', '/services'); $m->invoke(null, $mk('Pricing', 'pricing-copy', ''), 'check-pricing', '/check-pricing'); $m->invoke(null, $mk('Prices', 'prices-copy', ''), 'check-prices', '/check-prices');
+        echo wp_json_encode(['sample' => get_post_status($sample->ID), 'own' => get_post($own->ID)->post_status . ' ' . get_post($own->ID)->post_name, 'copy' => get_post($copy->ID)->post_name, 'starter' => get_post_status($starter->ID), 'written' => get_post_status($written->ID), 'agent' => get_post($agent->ID)->post_status . ' ' . get_post($agent->ID)->post_name]);
+        wp_delete_post($starter->ID, true); delete_option('anypress_starter_pages_made');`);
+    check('trash' === address.sample && 'trash' === address.starter && 'publish check-story' === address.own && 'publish' === address.written && 'publish check-pricing' === address.agent && 'check-story' !== address.copy, `a copied page's address: untouched sample and starter pages binned, pages someone wrote or made through the API kept (${address.own}, ${address.written}, ${address.agent}), copy at ${address.copy}`);
 
     const sample = await php(`echo wp_json_encode(['id' => (int) get_page_by_path('sample-page')?->ID]);`);
     // A demo's own sample pages, marked as the store template's Playground sample marks them: one as the demo wrote
@@ -234,9 +244,29 @@ try {
     await page.fill('#user_pass', 'password');
     await Promise.all([page.waitForURL(/wp-admin/), page.click('#wp-submit')]);
 
+    // A build link without the import's token starts nothing, even while the build is waiting to run.
+    await page.goto(`${SITE}/wp-admin/post-new.php?post_type=page&anypress-copy=build`, { waitUntil: 'load', timeout: 120000 });
+    await page.waitForTimeout(2000);
+    check(!(await page.evaluate(() => !!window.anypressCopyBuild)), 'a build link without the import\'s token starts nothing while the build waits');
+    // A page with a piece the editor can't make stops the build before any page is saved; the build can run again.
+    const saves = [];
+    page.on('request', (r) => r.url().includes('copy%2Fpage') || r.url().includes('/copy/page') ? saves.push(r.url()) : null);
+    await page.route(/copy(%2F|\/)plan/, async (route) => {
+        const answer = await route.fetch();
+        const plan = await answer.json();
+        plan.pages[Object.keys(plan.pages).pop()].blocks.push({ name: 'nobody/unregistered', attrs: {}, inner: [] });
+        await route.fulfill({ response: answer, json: plan });
+    });
+    await page.goto(buildLink, { waitUntil: 'load', timeout: 600000 });
+    await page.waitForFunction(() => window.anypressCopyResult, null, { timeout: 600000, polling: 500 });
+    const stopped = await page.evaluate(() => window.anypressCopyResult);
+    check(!!stopped.error && stopped.error.includes('nobody/unregistered') && saves.length === 0, `a page with a piece that can't be made stops the build before any page is saved (${saves.length} saved: ${stopped.error})`);
+    await page.unroute(/copy(%2F|\/)plan/);
+    saves.length = 0;
+
     // Step 2 and 3: the page build in the page editor, which finishes the copy.
-    await page.goto(`${SITE}/wp-admin/post-new.php?post_type=page&anypress-copy=build`, { waitUntil: 'load', timeout: 600000 });
-    if (!page.url().includes('anypress-copy=build')) throw new Error(`the build screen did not open (${page.url()})`);
+    await page.goto(buildLink, { waitUntil: 'load', timeout: 600000 });
+    if (!page.url().includes(`anypress-copy=${token}`)) throw new Error(`the build screen did not open (${page.url()})`);
     await page.waitForFunction(() => window.anypressCopyResult, null, { timeout: 1800000, polling: 1000 });
     const built = await page.evaluate(() => window.anypressCopyResult);
     check(!built.error, `the page build ran${built.error ? `: ${built.error}` : ''}`);
@@ -245,11 +275,11 @@ try {
     }
     check(built.finished?.pages === Object.keys(read.pages).length, `the finish gave ${built.finished?.pages} pages their addresses and changed ${built.finished?.linksReplaced} links to the copies`);
     // Built once per import: the same build link opened again (sent by someone else) starts nothing.
-    await page.goto(`${SITE}/wp-admin/post-new.php?post_type=page&anypress-copy=build`, { waitUntil: 'load', timeout: 120000 });
+    await page.goto(buildLink, { waitUntil: 'load', timeout: 120000 });
     await page.waitForTimeout(3000);
     const again = await page.evaluate(() => ({ script: !!window.anypressCopyBuild, result: !!window.anypressCopyResult }));
-    const replan = await php(`$r = rest_do_request(new WP_REST_Request('GET', '/' . \\AnyPressClient\\Features\\PluginBootstrap::API_V1_NAMESPACE . '/copy/plan')); echo wp_json_encode(['status' => $r->get_status()]);`);
-    check(!again.script && !again.result && 409 === replan.status, `the build link does nothing once the copy is built (plan answers ${replan.status})`);
+    const replan = await php(`$q = new WP_REST_Request('GET', '/' . \\AnyPressClient\\Features\\PluginBootstrap::API_V1_NAMESPACE . '/copy/plan'); $q->set_param('token', '${token}'); $r = rest_do_request($q); $cli = \\AnyPressClient\\Copy\\CopyBuild::not_ready(); echo wp_json_encode(['status' => $r->get_status(), 'cli' => $cli ? $cli->get_status() : 0]);`);
+    check(!again.script && !again.result && 409 === replan.status && 409 === replan.cli, `the build link does nothing once the copy is built (plan answers ${replan.status}, and \`wp anypress copy finish\` is refused too)`);
     // A stylesheet's url() to a file that isn't a font, picture or stylesheet, or isn't what its name says, is never written.
     const kept = await php(`$i = new \\AnyPressClient\\Copy\\CopyImport(); $d = new ReflectionProperty($i, 'dir'); $dir = wp_upload_dir()['basedir'] . '/anypress-check'; wp_mkdir_p($dir . '/assets'); $d->setValue($i, $dir);
         add_filter('pre_http_request', static fn ($pre, $args, $url) => str_starts_with($url, 'http://stand-in.test/') ? ['headers' => [], 'body' => '<?php echo 1;', 'response' => ['code' => 200, 'message' => 'OK'], 'cookies' => [], 'filename' => null] : $pre, 5, 3);
@@ -257,6 +287,40 @@ try {
         foreach (['payload.php', 'page.html', 'fake.png'] as $f) { $out[$f] = $m->invoke($i, 'url(' . $f . ')', $f, 'http://stand-in.test/style.css'); }
         echo wp_json_encode(['out' => $out, 'log' => (new ReflectionProperty($i, 'log'))->getValue($i), 'files' => array_values(array_diff(scandir($dir . '/assets'), ['.', '..']))]);`);
     check(0 === kept.files.length && kept.out['payload.php'] === 'url(payload.php)' && kept.log.some((l) => l.includes('its name says') && l.includes('fake.png')), `files a stylesheet points at that aren't fonts or pictures, or aren't what their names say, stay out of uploads (${kept.log.join(' | ')})`);
+
+    // Stylesheets a stylesheet imports (quoted or url(), nested, relative to the sheet that imports them, one that imports
+    // itself back left as it is), a picture without an extension named by what it is, a file the website doesn't have
+    // only logged, and one that never came making the import incomplete.
+    const nested = await php(`$i = new \\AnyPressClient\\Copy\\CopyImport(); $dir = wp_upload_dir()['basedir'] . '/anypress-nested'; wp_mkdir_p($dir . '/assets');
+        (new ReflectionProperty($i, 'dir'))->setValue($i, $dir); (new ReflectionProperty($i, 'base'))->setValue($i, 'http://copy.test/up');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+        $files = ['a.css' => '@import "b.css"; @import url(\\'sub/c.css\\'); .a{background:url(pic)}', 'b.css' => '@import url(a.css); .b{color:red}', 'sub/c.css' => '.c{background:url(../pic)}', 'pic' => $png];
+        add_filter('pre_http_request', static function ($pre, $args, $url) use ($files) {
+            if (!str_starts_with($url, 'http://nested.test/')) { return $pre; }
+            $path = substr($url, strlen('http://nested.test/'));
+            if ('slow.png' === $path) { return new WP_Error('http_request_failed', 'Operation timed out'); }
+            return ['headers' => [], 'body' => $files[$path] ?? '', 'response' => ['code' => isset($files[$path]) ? 200 : 404, 'message' => ''], 'cookies' => [], 'filename' => null];
+        }, 5, 3);
+        (new ReflectionProperty($i, 'open_css'))->setValue($i, ['http://nested.test/a.css' => true]);
+        $m = new ReflectionMethod($i, 'rewrite_css'); $f = new ReflectionProperty($i, 'asset_failures');
+        $a = $m->invoke($i, $files['a.css'], 'http://nested.test/a.css'); $before = $f->getValue($i);
+        $gone = $m->invoke($i, '.g{background:url(gone.png)}', 'http://nested.test/a.css'); $afterGone = $f->getValue($i);
+        $m->invoke($i, '.s{background:url(slow.png)}', 'http://nested.test/a.css');
+        $written = array_values(array_diff(scandir($dir . '/assets'), ['.', '..'])); $read = [];
+        foreach ($written as $w) { $read[$w] = file_get_contents($dir . '/assets/' . $w); }
+        echo wp_json_encode(['a' => $a, 'gone' => $gone, 'files' => $read, 'log' => (new ReflectionProperty($i, 'log'))->getValue($i), 'before' => $before, 'afterGone' => $afterGone, 'after' => $f->getValue($i)]);`);
+    const sheet = (part) => Object.entries(nested.files).find(([n]) => n.endsWith(part)) || ['', ''];
+    const pics = Object.keys(nested.files).filter((n) => n.endsWith('-pic.png'));
+    check(!nested.a.includes('nested.test') && sheet('-b.css')[1].includes('url(a.css)') && sheet('-c.css')[1].includes('/assets/' + pics[0]) && pics.length === 1 && nested.log.some((l) => l.includes('imports itself')),
+        `stylesheets it imports, quoted or url(), nested and relative to their own sheet, are copied, and one importing itself back is left as it is (${Object.keys(nested.files).join(', ')})`);
+    check(0 === nested.before && 0 === nested.afterGone && nested.gone.includes('gone.png') && 1 === nested.after, `a file the website doesn't have is only logged; one that never came makes the import incomplete (${nested.log.filter((l) => !l.includes('imports')).join(' | ')})`);
+
+    // Cloudflare's always-passing test keys only on a test site such as this one; a real site's forms get no check box.
+    const keys = await php(`$saved = get_option('_fluentform_turnstile_details'); delete_option('_fluentform_turnstile_details');
+        $test = \\AnyPressClient\\Copy\\CopyForm::test_site(); add_filter('anypress_copied_site_test_site', '__return_false');
+        $real = \\AnyPressClient\\Copy\\CopyForm::turnstile('light'); $left = get_option('_fluentform_turnstile_details');
+        update_option('_fluentform_turnstile_details', $saved, false); echo wp_json_encode(['test' => $test, 'real' => $real, 'left' => $left]);`);
+    check(keys.test && false === keys.real && false === keys.left, `Cloudflare's test keys go on a test site only (Playground is one: ${keys.test}; a real site gets none: ${keys.real})`);
 
     // A copied page as a visitor sees it.
     const visitor = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -349,6 +413,34 @@ try {
         const own = await view.evaluate(() => [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => l.id));
         check(!own.some((id) => id.startsWith('anypress-copied')), 'a page that isn\'t a copy loads none of the copied styles');
     }
+
+    // A contributor can't put script onto a copied page: this plugin's own directives and unknown attributes in a block's
+    // anypressAttrs never reach the page, even once an editor publishes it.
+    const low = await php(`$u = wp_insert_user(['user_login' => 'contrib-check', 'user_pass' => wp_generate_password(), 'role' => 'contributor']); wp_set_current_user($u);
+        $attrs = ['data-wp-bind--srcdoc' => 'state.x', 'data-wp-context' => '{"x":"<script>alert(1)</script>"}', 'data-wp-interactive' => 'core/x', 'DATA-WP-ON--CLICK' => 'actions.x', 'srcdoc' => '<script>alert(1)</script>', 'onclick' => 'alert(1)', 'data-note' => 'kept'];
+        $id = wp_insert_post(wp_slash(['post_type' => 'page', 'post_status' => 'pending', 'post_title' => 'Contributor check', 'post_name' => 'contributor-check', 'page_template' => \\AnyPressClient\\Copy\\CopiedSite::TEMPLATE, 'post_content' => '<!-- wp:group ' . serialize_block_attributes(['anypressAttrs' => $attrs]) . ' --><div class="wp-block-group"><p>x</p></div><!-- /wp:group -->']));
+        wp_set_current_user(1); update_post_meta($id, '_wp_page_template', \\AnyPressClient\\Copy\\CopiedSite::TEMPLATE); wp_update_post(['ID' => $id, 'post_status' => 'publish']);
+        echo wp_json_encode(['id' => $id, 'user' => $u, 'link' => get_permalink($id)]);`);
+    await view.goto(low.link, { waitUntil: 'load' });
+    const lowHtml = await view.evaluate(() => document.querySelector('[data-note]')?.outerHTML || '');
+    await php(`wp_delete_post(${low.id}, true); require_once ABSPATH . 'wp-admin/includes/user.php'; wp_delete_user(${low.user}); echo '{}';`);
+    check(lowHtml.includes('data-note="kept"') && !/data-wp-|srcdoc|onclick/i.test(lowHtml), `a contributor's directives and script attributes on a copied page are dropped (${lowHtml})`);
+
+    // An import that fails part way changes nothing: the look, its stylesheets and the forms stay as they were.
+    const failedImport = await php(`$look = get_option(\\AnyPressClient\\Copy\\CopiedSite::LOOK); $state = get_option(\\AnyPressClient\\Copy\\CopyImport::STATE);
+        $dir = wp_upload_dir()['basedir'] . '/anypress-copied-site/' . $look['stage']; $sums = [];
+        foreach (glob($dir . '/*.css') as $f) { $sums[basename($f)] = md5_file($f); }
+        $read = json_decode(file_get_contents('/wordpress/copy-read.json'), true); $sheet = reset($read['pages'])['css'][0];
+        // The stylesheet fails wherever it is fetched from: the website, or the copy the read kept of it.
+        $bad = array_filter([wp_parse_url($sheet, PHP_URL_PATH), isset($read['files']['map'][$sheet]) ? '/' . $read['files']['map'][$sheet] : '']);
+        add_filter('pre_http_request', static fn ($pre, $args, $url) => in_array('/' . basename((string) wp_parse_url($url, PHP_URL_PATH)), $bad, true) ? ['headers' => [], 'body' => '', 'response' => ['code' => 500, 'message' => ''], 'cookies' => [], 'filename' => null] : $pre, 20, 3);
+        $strip = function ($blocks) use (&$strip) { $out = []; foreach ((array) $blocks as $b) { if (is_array($b) && isset($b['form'])) { continue; } if (is_array($b) && isset($b['inner'])) { $b['inner'] = $strip($b['inner']); } $out[] = $b; } return $out; };
+        foreach ($read['pages'] as $k => $p) { $read['pages'][$k]['blocks'] = $strip($p['blocks'] ?? []); }
+        $result = (new \\AnyPressClient\\Copy\\CopyImport())->run($read); $after = [];
+        foreach (glob($dir . '/*.css') as $f) { $after[basename($f)] = md5_file($f); }
+        $formsThere = array_map(static fn ($id) => (bool) wpFluent()->table('fluentform_forms')->find($id), array_values($state['forms']));
+        echo wp_json_encode(['ok' => $result['ok'], 'look' => get_option(\\AnyPressClient\\Copy\\CopiedSite::LOOK) === $look, 'css' => $sums === $after && count($sums) > 0, 'forms' => $formsThere, 'build' => $result['build'] ?? null]);`);
+    check(false === failedImport.ok && failedImport.look && failedImport.css && failedImport.forms.length > 0 && failedImport.forms.every(Boolean) && !failedImport.build, `an import whose stylesheet failed keeps the look, its stylesheets and the forms, and hands out no build link (${JSON.stringify(failedImport)})`);
 } catch (error) {
     check(false, String(error?.stack || error));
 }

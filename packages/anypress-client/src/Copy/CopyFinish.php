@@ -62,7 +62,7 @@ class CopyFinish
             }
             if ('attachment' === $other->post_type) {
                 wp_update_post(['ID' => $other->ID, 'post_name' => $want . '-picture']);
-            } elseif (self::is_sample($other) || self::never_edited($other)) {
+            } elseif (self::is_sample($other) || self::is_starter($other)) {
                 wp_trash_post($other->ID);
                 $log[] = 'Page nobody changed moved to the bin: ' . $other->post_title . ' (' . $path . ')';
             } else {
@@ -102,14 +102,23 @@ class CopyFinish
         return '' !== $mark && md5($page->post_content) === $mark;
     }
 
+    /** The store template's starter pages' addresses (anypress-patterns.php makes them once, on a new store). */
+    private const STARTER_SLUGS = ['home', 'services', 'about', 'contact'];
+
     /**
-     * A page as the store or demo made it in code (the template's starter pages): never opened in the page editor
-     * (WordPress marks every page it opens with _edit_lock) and with at most the one revision WordPress keeps of a new
-     * page. A page someone wrote or changed has the editor's mark or a later revision.
+     * One of the store template's starter pages as the store made it: at a starter page's address, made when the store
+     * made its starter pages (the `anypress_starter_pages_made` time), never opened in the page editor (WordPress marks
+     * every page it opens with _edit_lock) and with at most the one revision WordPress keeps of a new page. Any other
+     * page (written in the editor, or made through the REST API or an agent) is someone's own.
      */
-    private static function never_edited(\WP_Post $page): bool
+    private static function is_starter(\WP_Post $page): bool
     {
-        return '' === (string) get_post_meta($page->ID, '_edit_lock', true) && count(wp_get_post_revisions($page->ID, ['fields' => 'ids', 'posts_per_page' => 2])) <= 1;
+        $made = (int) get_option('anypress_starter_pages_made', 0);
+        return $made > 0
+            && in_array($page->post_name, self::STARTER_SLUGS, true)
+            && abs((int) strtotime($page->post_date_gmt . ' UTC') - $made) <= HOUR_IN_SECONDS
+            && '' === (string) get_post_meta($page->ID, '_edit_lock', true)
+            && count(wp_get_post_revisions($page->ID, ['fields' => 'ids', 'posts_per_page' => 2])) <= 1;
     }
 
     private static function search_details(int $id, array $page, array $media): void
